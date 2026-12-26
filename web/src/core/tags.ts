@@ -1,7 +1,8 @@
 import { argumentsOf, namesOf, type Argument, type Param } from './args';
 import { allCommands, DEFAULT_COMMAND_CHAR, expressions, parse } from './parser';
 import { ancestors, isPage, isTemplateFor, isWithin, joinPath, parentOf, textKind } from './paths';
-import { lineAt, type Span } from './positions';
+import { lineAt, read, type Span } from './positions';
+import { isForReaders, labelOf, titleIn } from './titles';
 
 /** Where a tag function is written, and what can be told from that without running it. */
 export interface Definition {
@@ -69,6 +70,7 @@ export interface SourceFacts {
   readonly definitions: readonly Definition[];
   readonly requires: readonly string[];
   readonly uses: readonly (Use & { readonly name: string })[];
+  readonly title: string | null;
 }
 
 const SETUP = 'pollen.rkt';
@@ -77,9 +79,10 @@ export function analyse(path: string, content: string, commandChar: string): Sou
   const text = content.replace(/\r\n?/g, '\n');
   if (path.endsWith('.rkt')) {
     const forms = expressions(text);
-    return { path, commandChar, definitions: definitionsIn(path, text, forms), requires: requiresIn(path, text, forms), uses: [] };
+    return { path, commandChar, definitions: definitionsIn(path, text, forms), requires: requiresIn(path, text, forms), uses: [], title: null };
   }
-  const uses = allCommands(parse(text, commandChar).nodes).flatMap((command) => {
+  const parsed = parse(text, commandChar);
+  const uses = allCommands(parsed.nodes).flatMap((command) => {
     const name = command.head && text.slice(command.head.from, command.head.to);
     if (!name || !/^[^\s()[\]{}"'`,;#|\d][^\s()[\]{}"'`,;|]*$/.test(name)) return []; // Racket code
     if (!command.datums && !command.body) return []; // a variable
@@ -88,7 +91,7 @@ export function analyse(path: string, content: string, commandChar: string): Sou
     }));
     return [{ name, path, from: command.from, source: text.slice(command.from, command.to), args }];
   });
-  return { path, commandChar, definitions: [], requires: [], uses };
+  return { path, commandChar, definitions: [], requires: [], uses, title: titleIn(path, text, parsed) };
 }
 
 function definitionsIn(path: string, text: string, forms: readonly Span[]): Definition[] {
@@ -174,10 +177,6 @@ function resolvePath(directory: string, relative: string): string | null {
   return names.join('/');
 }
 
-function read(text: string, { from, to }: Span): string {
-  return text.slice(from, to);
-}
-
 /** The setting in a pollen.rkt, read without running it. */
 export function commandCharIn(setup: string | undefined): string {
   return /\(define\s+command-char\s+#\\(\S)/u.exec(setup ?? '')?.[1] ?? DEFAULT_COMMAND_CHAR;
@@ -196,6 +195,7 @@ export class TagIndex {
   readonly #sources: ReadonlyMap<string, SourceFacts>;
   readonly #visible = new Map<string | null, ReadonlyMap<string, Definition>>();
   readonly #byId: ReadonlyMap<string, Tag>;
+  #directoriesWithPages: ReadonlySet<string> | undefined;
 
   constructor(sources: ReadonlyMap<string, SourceFacts>) {
     this.#sources = sources;
@@ -227,9 +227,19 @@ export class TagIndex {
     return this.#byId.get(id);
   }
 
+  /** Which tag a name stands for in a file, even if nothing else is known about it. */
+  idFor(name: string, path: string): string {
+    return idOf(name, this.#visibleFrom(path).get(name) ?? null);
+  }
+
+  /** Whether the project has a function of this name for a file. */
+  isDefined(name: string, path: string): boolean {
+    return this.#visibleFrom(path).has(name);
+  }
+
   /** What a name means in a file. */
   lookUp(name: string, path: string): Tag | undefined {
-    return this.#byId.get(idOf(name, this.#visibleFrom(path).get(name) ?? null));
+    return this.#byId.get(this.idFor(name, path));
   }
 
   /** The tags that a file can use. */
@@ -249,6 +259,21 @@ export class TagIndex {
 
   commandCharOf(path: string): string {
     return this.#sources.get(path)?.commandChar ?? DEFAULT_COMMAND_CHAR;
+  }
+
+  /** What a page calls itself. Null for other files, and without a title. */
+  /** What to call a file. */
+  labelOf(path: string): string {
+    return labelOf(path, this.titleOf(path));
+  }
+
+  titleOf(path: string): string | null {
+    return this.#sources.get(path)?.title ?? null;
+  }
+
+  /** The directories with web pages in them, at any depth. */
+  get directoriesWithPages(): ReadonlySet<string> {
+    return (this.#directoriesWithPages ??= new Set([...this.#sources.keys()].filter(isForReaders).flatMap(ancestors)));
   }
 
   /** A page to show a tag in: `preferred`, or any that can use it. */

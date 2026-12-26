@@ -1,4 +1,5 @@
-import type { Workspace } from './workspace';
+import { isProse } from './paths';
+import { shownLayout, type Workspace } from './workspace';
 
 /**
  * Something the user can do. Buttons, keyboard shortcuts, the search box and
@@ -20,6 +21,8 @@ const saveKind = (workspace: Workspace) => workspace.state.get().document?.state
 const inConflict = (workspace: Workspace) => saveKind(workspace) === 'conflict';
 const hasSelection = (workspace: Workspace) => workspace.state.get().selected !== null;
 const hasPage = (workspace: Workspace) => workspace.state.get().page !== null;
+/** Whether the open file is the one whose page is shown. */
+const isOnPage = (workspace: Workspace) => hasPage(workspace) && workspace.state.get().page === workspace.state.get().document;
 const isRunning = (workspace: Workspace) => workspace.server.state.get().status === 'running';
 const isRendering = (workspace: Workspace) => workspace.server.state.get().rendering?.status === 'running';
 const always = () => true;
@@ -52,10 +55,11 @@ const list = [
   },
   {
     id: 'view.page',
-    title: 'Show only the page',
+    title: 'Page only',
     group: 'View',
-    isEnabled: hasPage,
-    run: (workspace) => { workspace.setLayout('page'); },
+    shortcut: 'Mod+E',
+    isEnabled: isOnPage,
+    run: (workspace) => { workspace.toggleLayout('page'); },
   },
   {
     id: 'find',
@@ -134,36 +138,60 @@ const list = [
     run: (workspace) => { workspace.askForDelete(); },
   },
   {
-    id: 'view.source',
-    title: 'Show only the source',
+    id: 'view.both',
+    title: 'Side by side',
     group: 'View',
-    isEnabled: always,
-    run: (workspace) => { workspace.setLayout('source'); },
+    shortcut: 'Mod+\\',
+    isEnabled: (workspace) => hasPage(workspace) && !workspace.state.get().isNarrow,
+    run: (workspace) => { workspace.toggleLayout('both'); },
   },
   {
-    id: 'view.both',
-    title: 'Show source and page',
+    id: 'view.sideBar',
+    title: 'Your files',
     group: 'View',
+    shortcut: 'Mod+B',
     isEnabled: always,
-    run: (workspace) => { workspace.setLayout('both'); },
+    run: (workspace) => { workspace.toggleSideBar(); },
+  },
+  {
+    id: 'view.source',
+    title: 'Show source',
+    group: 'View',
+    shortcut: 'Mod+Shift+E',
+    isEnabled: (workspace) => {
+      const state = workspace.state.get();
+      return state.screen === 'write' && shownLayout(state) !== 'page' && state.document !== null && isProse(state.document.path);
+    },
+    run: (workspace) => { workspace.togglePlain(); },
+  },
+  {
+    id: 'document.editSelected',
+    title: 'Edit in the text',
+    group: 'Document',
+    hidden: true,
+    isEnabled: (workspace) => {
+      const state = workspace.state.get();
+      return shownLayout(state) === 'page' && state.page?.state.get().selected !== null;
+    },
+    run: (workspace) => workspace.editSelected(),
   },
   {
     id: 'view.write',
-    title: 'Go to the text',
+    title: 'Back to writing',
     group: 'View',
     isEnabled: always,
-    run: (workspace) => { workspace.showScreen('write'); },
+    run: (workspace) => { workspace.setLayout('text'); },
   },
   {
     id: 'view.tags',
-    title: 'Go to the tags',
+    title: 'My tags',
     group: 'View',
     isEnabled: always,
-    run: (workspace) => { workspace.showScreen('tags'); },
+    run: (workspace) => { workspace.showScreen(workspace.state.get().screen === 'tags' ? 'write' : 'tags'); },
   },
   {
     id: 'view.server',
-    title: 'Go to the server',
+    title: 'Server and activity',
     group: 'View',
     isEnabled: always,
     run: (workspace) => { workspace.showScreen('server'); },

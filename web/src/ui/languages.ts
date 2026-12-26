@@ -27,12 +27,6 @@ export function languageAround(path: string): LanguageDescription | null {
   return LanguageDescription.matchFilename(LANGUAGES, file) ?? LanguageDescription.matchFilename(LANGUAGES, file.toLowerCase());
 }
 
-export function describeLanguage(path: string): string {
-  if (hostFile(path) === null) return 'Pollen';
-  const name = languageAround(path)?.name ?? 'Text';
-  return hasCommands(path) ? `${name} with Pollen` : name;
-}
-
 /** What CodeMirror needs for a file. A promise if its language was not used before. */
 export function languageSupport(path: string, commandChar: string): LanguageSupport | null | Promise<LanguageSupport> {
   const description = languageAround(path);

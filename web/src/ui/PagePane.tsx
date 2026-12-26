@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { previewUrl } from '../core/api';
+import { fileUrl, previewUrl } from '../core/api';
 import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
 import { elementOfSpan, spanOfElement } from '../core/match';
 import { EXAMPLE, withBase } from '../core/page';
 import { allCommands, parse } from '../core/parser';
-import { nameOf } from '../core/paths';
 import { reportedSpan } from '../core/trace';
-import type { Workspace } from '../core/workspace';
+import type { Layout, Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
-import { Choice } from './controls';
+import { IconButton } from './controls';
+import { Icon } from './icons';
 import { useStore } from './useStore';
 
 const WIDTHS = [
-  { value: 'fit', title: 'Fit', pixels: null },
+  { value: 'fit', title: 'Fit the window', pixels: null },
   { value: 'phone', title: 'Phone', pixels: 390 },
   { value: 'tablet', title: 'Tablet', pixels: 820 },
   { value: 'desktop', title: 'Desktop', pixels: 1280 },
 ] as const;
+type Width = (typeof WIDTHS)[number]['value'];
 
 const SELECTED = 'data-pollen-rock-selected';
 
@@ -24,15 +25,24 @@ const STYLE = `
   [${SELECTED}]{background-color:#FFDD77!important;color:#1D2A24!important;scroll-margin:80px}
   ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px;scroll-margin:80px}`;
 
-export function PagePane({ session, workspace }: { session: DocumentSession; workspace: Workspace }) {
+/** The page beside its text, or alone. Then there is room to look at it as on other screens. */
+export function PagePane({ session, workspace, layout }: {
+  session: DocumentSession;
+  workspace: Workspace;
+  layout: Exclude<Layout, 'text'>;
+}) {
   const state = useStore(session.state);
   const drafts = useStore(workspace.draft.state);
-  const { layout } = useStore(workspace.state);
-  const [width, setWidth] = useState<(typeof WIDTHS)[number]['value']>('fit');
+  const { document: open } = useStore(workspace.state);
+  const { index } = useStore(workspace.library.state);
+  const [chosen, setChosen] = useState<Width>('fit');
   const [room, setRoom] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
   const { preview, trace, path, selected } = state;
+  const isAlone = layout === 'page';
+  const width = isAlone ? chosen : 'fit';
   const draft = drafts?.params.path === path ? drafts : null;
 
   const area = useCallback((element: HTMLDivElement | null) => {
@@ -58,21 +68,46 @@ export function PagePane({ session, workspace }: { session: DocumentSession; wor
     found.setAttribute(SELECTED, '');
     found.scrollIntoView({ block: 'nearest' });
   }, [session]);
-  useEffect(markSelected, [markSelected, selected, trace]);
+
+  /** Puts the details of the selected command next to what it made, where there is the most room. */
+  const placeDetails = useCallback(() => {
+    const element = popover.current;
+    const area = element?.offsetParent;
+    if (!element || !area || !frame.current) return;
+    const outer = area.getBoundingClientRect();
+    const sheet = frame.current.getBoundingClientRect();
+    const scale = sheet.width / (frame.current.offsetWidth || 1);
+    const found = frame.current.contentDocument?.querySelector(`[${SELECTED}]`)?.getBoundingClientRect();
+    const top = sheet.top - outer.top + (found?.top ?? 0) * scale;
+    const bottom = sheet.top - outer.top + (found?.bottom ?? 0) * scale;
+    const left = sheet.left - outer.left + (found?.left ?? 16) * scale;
+    const isBelow = outer.height - bottom >= top;
+    const room = (isBelow ? outer.height - bottom : top) - GAP - (isBelow ? TOOLBAR : 0);
+    Object.assign(element.style, {
+      left: `${String(Math.max(GAP, Math.min(left, outer.width - element.offsetWidth - GAP)))}px`,
+      top: isBelow ? `${String(bottom + GAP)}px` : 'auto',
+      bottom: isBelow ? 'auto' : `${String(outer.height - top + GAP)}px`,
+      maxHeight: `${String(Math.max(160, room))}px`,
+    });
+  }, []);
+  useEffect(markSelected, [markSelected, selected, trace, layout, width]);
+  useEffect(placeDetails, [placeDetails, selected, trace, layout, width, room]);
 
   const onLoad = () => {
     const page = frame.current?.contentWindow;
     if (!page) return;
     addStyle(page.document);
     page.scrollTo(0, scroll.current); // stay at the same place when the page is rendered again
-    page.addEventListener('scroll', () => { scroll.current = page.scrollY; });
+    page.addEventListener('scroll', () => { scroll.current = page.scrollY; placeDetails(); });
     page.document.addEventListener('click', (event) => { selectClicked(event, session); }, true);
     markSelected();
+    placeDetails();
   };
 
   const pixels = WIDTHS.find(({ value }) => value === width)?.pixels ?? null;
   const scale = pixels !== null && room > 0 ? Math.min(1, room / pixels) : 1;
   const size = pixels === null ? undefined : { width: pixels, height: `${String(100 / scale)}%`, transform: `scale(${String(scale)})` };
+  const sheet = pixels === null ? undefined : { width: pixels * scale };
   const draftHtml = draft?.result?.html ?? null;
   // While something is being chosen, the unfinished command in the source is no news
   const problem = draft
@@ -81,20 +116,51 @@ export function PagePane({ session, workspace }: { session: DocumentSession; wor
 
   return (
     <section className="page-pane" aria-label="Page">
-      <header>
-        <h2 title={preview?.output}>{preview ? nameOf(preview.output) : 'Page'}</h2>
-        {trace?.status === 'running' && <span role="status">Running…</span>}
-        <Choice label="Width of the page" options={WIDTHS} value={width} onChange={setWidth} />
-      </header>
+      {session !== open && <p className="whose">Page of {index.labelOf(path)}</p>}
       {problem !== null && <pre className="problem" role="alert">{problem}</pre>}
-      <div className="page" ref={area} data-width={width}>
-        {preview && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.revision)} onLoad={onLoad} />}
-        {draftHtml !== null && <DraftPage html={withBase(draftHtml, path)} style={size} top={scroll} />}
+      <div className="page" ref={area}>
+        <div className="sheet" data-width={width} style={sheet} onTransitionEnd={placeDetails}>
+          {preview && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.revision)} onLoad={onLoad} />}
+          {draftHtml !== null && <DraftPage html={withBase(draftHtml, path)} style={size} top={scroll} />}
+        </div>
       </div>
-      {layout === 'page' && selected !== null && <CommandCard session={session} workspace={workspace} />}
+      <p className="running" role="status">{trace?.status === 'running' && <span>Running…</span>}</p>
+      {isAlone && selected !== null && (
+        <div className="popover" ref={popover}>
+          <CommandCard session={session} workspace={workspace} />
+        </div>
+      )}
+      {isAlone && (
+        <div className="toolbar">
+          <div role="group" aria-label="Width of the page">
+            {WIDTHS.map(({ value, title, pixels: wide }) => (
+              <button
+                key={value} type="button" aria-label={title} aria-pressed={value === width} data-tip={value === width ? undefined : title}
+                onClick={() => { setChosen(value); }}
+              >
+                <Icon name={value} />
+                {value === width && <span>{wide === null ? 'Fit' : `${title}, ${String(wide)}`}</span>}
+              </button>
+            ))}
+          </div>
+          <IconButton id="document.build" workspace={workspace} icon="again" label="Render again" />
+          {preview && (
+            <a
+              className="icon-button" href={fileUrl(preview.output)} target="_blank" rel="noreferrer"
+              aria-label="Open in a new tab" data-tip="Open in a new tab"
+            >
+              <Icon name="open" />
+            </a>
+          )}
+        </div>
+      )}
     </section>
   );
 }
+
+const GAP = 10;
+/** Kept free at the bottom of the page. */
+const TOOLBAR = 76;
 
 /** The page with a suggestion in it, over the page as it is. */
 function DraftPage({ html, style, top }: {
@@ -164,7 +230,8 @@ function selectClicked(event: MouseEvent, session: DocumentSession): void {
       const command = allCommands(parse(text, commandChar).nodes).find((one) => reportedSpan(one)?.from === span.from);
       if (!command) return;
       session.select(command.from);
-      session.goTo({ from: command.head?.to ?? command.from, to: command.head?.to ?? command.from });
+      const at = command.head?.to ?? command.from;
+      session.goTo({ from: at, to: at });
       return;
     }
     const parent = all[index]?.parentElement;

@@ -146,7 +146,8 @@ function escape(text: string): string {
   return text.replace(/["\\]/g, '\\$&');
 }
 
-function unescape(source: string): string {
+/** What a Racket string means, without its quotes. */
+export function unescape(source: string): string {
   return source.replace(/\\([^])/g, (_, char: string) => (char === 'n' ? '\n' : char));
 }
 

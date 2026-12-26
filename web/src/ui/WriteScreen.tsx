@@ -1,59 +1,63 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { DocumentSession, SaveState } from '../core/document';
-import { nameOf } from '../core/paths';
-import type { Workspace } from '../core/workspace';
+import { shownLayout, showsSideBar, type Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
 import { CommandButton } from './controls';
 import { Editor } from './Editor';
-import { describeLanguage } from './languages';
 import { PagePane } from './PagePane';
 import { useStore } from './useStore';
 
 export function WriteScreen({ workspace }: { workspace: Workspace }) {
-  const { tabs, document, page, layout } = useStore(workspace.state);
-  // Without a page there is nothing to show but the source
-  const shown = page ? layout : 'source';
+  const state = useStore(workspace.state);
+  const { document, page } = state;
+  const layout = shownLayout(state);
+  const text = useRef<HTMLElement>(null);
+  useSlide(text, `${layout} ${String(showsSideBar(state))}`);
   return (
-    <main className="write" data-layout={shown}>
-      {shown !== 'page' && (
-        <section className="editor-pane" aria-label="Editor">
-          <Tabs workspace={workspace} tabs={tabs} current={document} />
+    <main className="write">
+      {layout !== 'page' && (
+        <section className="editor-pane" aria-label="Editor" ref={text}>
           {document
             ? <DocumentEditor key={document.id} session={document} workspace={workspace} />
-            : <p className="empty">Choose a file to start writing.</p>}
+            : <p className="empty">Choose a page to start writing.</p>}
         </section>
       )}
-      {page && shown !== 'source' && <PagePane key={page.id} session={page} workspace={workspace} />}
+      {page && layout !== 'text' && <PagePane key={page.id} session={page} workspace={workspace} layout={layout} />}
     </main>
   );
 }
 
-function Tabs({ workspace, tabs, current }: {
-  workspace: Workspace;
-  tabs: readonly DocumentSession[];
-  current: DocumentSession | null;
-}) {
-  return (
-    <div className="tabs" role="group" aria-label="Open files">
-      {tabs.map((tab) => <Tab key={tab.id} workspace={workspace} tab={tab} isCurrent={tab === current} />)}
-    </div>
-  );
+/**
+ * Lets an element glide to its new place when `key` changes, so that the eye can
+ * follow the text. It is laid out once, at the end place: animating its width would
+ * lay out the whole document again for each frame.
+ */
+function useSlide(ref: RefObject<HTMLElement | null>, key: string): void {
+  const last = useRef<number | null>(null);
+  useEffect(() => {
+    const remember = () => { last.current = ref.current && middleOf(ref.current); };
+    window.addEventListener('resize', remember);
+    return () => { window.removeEventListener('resize', remember); };
+  }, [ref]);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const now = element && middleOf(element);
+    if (now !== null && last.current !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      element?.animate([{ transform: `translateX(${String(last.current - now)}px)` }, { transform: 'none' }], {
+        duration: 320, easing: 'cubic-bezier(.3, .7, .2, 1)', // as --glide in the style sheet
+      });
+    }
+    last.current = now;
+  }, [ref, key]);
 }
 
-function Tab({ workspace, tab, isCurrent }: { workspace: Workspace; tab: DocumentSession; isCurrent: boolean }) {
-  const { path } = useStore(tab.state);
-  const name = nameOf(path);
-  return (
-    <div className="tab" data-current={isCurrent}>
-      <button type="button" title={path} aria-pressed={isCurrent} onClick={() => void workspace.open(path)}>{name}</button>
-      <button type="button" className="close" aria-label={`Close ${name}`} onClick={() => void workspace.close(tab)}>×</button>
-    </div>
-  );
+function middleOf(element: HTMLElement): number {
+  return element.offsetLeft + element.offsetWidth / 2;
 }
 
 function DocumentEditor({ session, workspace }: { session: DocumentSession; workspace: Workspace }) {
-  const { phase, message, path, save, selected, buildable } = useStore(session.state);
+  const { phase, message, path, save, selected } = useStore(session.state);
   // CodeMirror owns this element, inside the text. React fills it.
   const [card, setCard] = useState<HTMLElement | null>(null);
 
@@ -61,20 +65,21 @@ function DocumentEditor({ session, workspace }: { session: DocumentSession; work
   if (phase === 'failed') return <p className="empty" role="alert">{message}</p>;
   return (
     <>
-      {save.kind === 'conflict' && (
+      {(save.kind === 'conflict' || save.kind === 'failed') && (
         <div className="notice" role="alert">
           <span>Not saved: {save.message}.</span>
-          <CommandButton id="document.reload" workspace={workspace} />
-          <CommandButton id="document.keepMine" workspace={workspace} />
+          {save.kind === 'failed' ? <CommandButton id="document.save" workspace={workspace} label="Try again" /> : (
+            <>
+              <CommandButton id="document.reload" workspace={workspace} />
+              <CommandButton id="document.keepMine" workspace={workspace} />
+            </>
+          )}
         </div>
       )}
       <Editor session={session} workspace={workspace} onCard={setCard} />
       {card && selected !== null && createPortal(<CommandCard session={session} workspace={workspace} />, card)}
-      <footer className="status-line">
-        <span>{describeLanguage(path)}</span>
-        <SaveStatus save={save} />
-        {buildable && <CommandButton id="document.build" workspace={workspace} label="Render again" />}
-      </footer>
+      {/* A dot in the tab for those who see it */}
+      <p className="hidden" role="status">{SAVE_LABELS[save.kind]}</p>
     </>
   );
 }
@@ -86,12 +91,3 @@ const SAVE_LABELS: Record<SaveState['kind'], string> = {
   conflict: 'Not saved',
   failed: 'Not saved',
 };
-
-function SaveStatus({ save }: { save: SaveState }) {
-  return (
-    <span role="status" data-kind={save.kind}>
-      {SAVE_LABELS[save.kind]}
-      {save.kind === 'failed' && `: ${save.message}`}
-    </span>
-  );
-}

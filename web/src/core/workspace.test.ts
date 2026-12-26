@@ -3,7 +3,7 @@ import type { Entry } from '../protocol/messages';
 import { getCommand, type CommandId } from './commands';
 import { FakeApi } from './fakeApi';
 import { NEW_KINDS, newEntry, type NewKind } from './newFile';
-import { Workspace } from './workspace';
+import { showsSideBar, shownLayout, Workspace } from './workspace';
 
 let api: FakeApi;
 let workspace: Workspace;
@@ -99,6 +99,130 @@ describe('tabs', () => {
   });
 });
 
+describe('views', () => {
+  const layout = () => shownLayout(state());
+
+  it('starts with only the text, and goes back to it', async () => {
+    await workspace.open('a.html.pm');
+    expect(layout()).toBe('text');
+    void run('view.both');
+    expect(layout()).toBe('both');
+    void run('view.page');
+    expect(layout()).toBe('page');
+    void run('view.page');
+    expect(layout()).toBe('text');
+  });
+
+  it('has nothing beside the text without a page', async () => {
+    workspace.setLayout('both');
+    await workspace.open('b.txt');
+    expect(layout()).toBe('text');
+    expect(getCommand('view.both').isEnabled(workspace)).toBe(false);
+  });
+
+  it('shows the text of a file without a page of its own', async () => {
+    await workspace.open('a.html.pm');
+    workspace.setLayout('page');
+    await workspace.open('b.txt');
+    expect(layout()).toBe('both');
+    expect(getCommand('view.page').isEnabled(workspace)).toBe(false);
+    await workspace.open('a.html.pm');
+    expect(layout()).toBe('page');
+  });
+
+  it('shows the text to go to a place in it', async () => {
+    await workspace.open('a.html.pm');
+    workspace.setLayout('page');
+    await workspace.open('a.html.pm', { from: 1, to: 2 });
+    expect(layout()).toBe('both');
+  });
+
+  it('goes from what is selected on the page to its place in the text', async () => {
+    await workspace.open('a.html.pm');
+    const { document } = state();
+    document?.change({ from: 0, to: document.state.get().text.length, insert: 'One ◊em{two}' });
+    document?.select(4);
+    expect(getCommand('document.editSelected').isEnabled(workspace)).toBe(false); // it is in view already
+    workspace.setLayout('page');
+    expect(getCommand('document.editSelected').isEnabled(workspace)).toBe(true);
+    await run('document.editSelected');
+    expect(layout()).toBe('both');
+    expect(document?.state.get().goal).toEqual({ from: 7, to: 7 });
+  });
+
+  it('offers the plain source only where text is drawn otherwise', async () => {
+    const isOffered = () => getCommand('view.source').isEnabled(workspace);
+    expect(isOffered()).toBe(false);
+    await workspace.open('a.html.pm');
+    expect(isOffered()).toBe(true);
+    workspace.setLayout('page');
+    expect(isOffered()).toBe(false);
+    void run('view.tags');
+    expect(isOffered()).toBe(false);
+  });
+
+  it('goes back to the layout from another screen', async () => {
+    await workspace.open('a.html.pm');
+    void run('view.both');
+    void run('view.server');
+    void run('view.both');
+    expect(state().screen).toBe('write');
+    expect(layout()).toBe('both');
+  });
+
+  it('puts the side bar away for a page, and back as it was', async () => {
+    await workspace.open('a.html.pm');
+    expect(showsSideBar(state())).toBe(true);
+    void run('view.both');
+    expect(showsSideBar(state())).toBe(false);
+    void run('view.sideBar');
+    void run('view.both');
+    void run('view.sideBar');
+    expect(showsSideBar(state())).toBe(false);
+    void run('view.both');
+    expect(showsSideBar(state())).toBe(true);
+    void run('view.sideBar');
+    void run('view.tags');
+    expect(showsSideBar(state())).toBe(true);
+  });
+
+  it('is calm while someone types, until they turn to something else', async () => {
+    await workspace.open('a.html.pm');
+    const changed = vi.fn();
+    workspace.state.subscribe(changed);
+    workspace.setCalm(true);
+    workspace.setCalm(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    void run('view.sideBar'); // is there, but not to be seen
+    expect(state().isCalm).toBe(false);
+    expect(showsSideBar(state())).toBe(true);
+    for (const id of ['view.sideBar', 'view.both', 'view.tags', 'view.server'] as const) {
+      workspace.setCalm(true);
+      void run(id);
+      expect(state().isCalm).toBe(false);
+    }
+  });
+
+  it('has room for one thing on a narrow screen', async () => {
+    workspace.setNarrow(true);
+    expect(showsSideBar(state())).toBe(true);
+    await workspace.open('a.html.pm');
+    expect(showsSideBar(state())).toBe(false);
+    workspace.setLayout('both');
+    expect(layout()).toBe('text');
+    void run('view.sideBar');
+    void run('view.page');
+    expect(layout()).toBe('page');
+    expect(showsSideBar(state())).toBe(false);
+    void run('view.tags');
+    expect(showsSideBar(state())).toBe(true);
+    workspace.showTag('#em');
+    expect(showsSideBar(state())).toBe(false);
+    workspace.setNarrow(false);
+    expect(showsSideBar(state())).toBe(true);
+  });
+});
+
 describe('creating', () => {
   it('starts in the directory of what is selected', async () => {
     void run('entry.create');
@@ -112,9 +236,14 @@ describe('creating', () => {
   });
 
   it('makes a file, shows it in the tree and opens it', async () => {
+    workspace.toggleSection('pages');
+    workspace.toggleSection('others');
+    workspace.toggleSection('others');
+    expect([...state().collapsed]).toEqual(['pages']);
     await create('page', 'notes/old', 'new');
     expect(state().dialog).toBeNull();
     expect(tree()).toContain('notes/old/new.html.pm');
+    expect(state().collapsed.size).toBe(0);
     expect(openText()).toBe('#lang pollen\n\n');
     await create('page', '', 'plain.txt');
     expect(openText()).toBe('');
