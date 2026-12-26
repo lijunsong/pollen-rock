@@ -235,6 +235,27 @@ test('remembers whether to delete rendered files', async ({ app, server }) => {
   await access(join(server.root, 'index.html'));
 });
 
+test('follows changes made by other programs', async ({ app, server }) => {
+  const write = (name: string, text: string) => writeFile(join(server.root, name), text);
+  await app.open('index.html.pm');
+  await expect(app.rendered.locator('article')).toBeVisible();
+
+  await write('brand-new.txt', 'x');
+  await expect(app.page.getByRole('button', { name: 'brand-new.txt' })).toBeVisible();
+
+  // The cursor stays where it is in the text, here at the end
+  await app.editor.click();
+  await app.page.keyboard.press('ControlOrMeta+End');
+  await write('index.html.pm', '#lang pollen\n\nTheirs, and ◊em{more}.');
+  await expect(app.editor).toContainText('Theirs');
+  await expect(app.rendered.locator('article')).toHaveText('Theirs, and more.');
+  await app.page.keyboard.type(' Mine.');
+  await expect(app.rendered.locator('article')).toHaveText('Theirs, and more. Mine.');
+
+  await write('template.html.p', '<html><body><article>New template</article></body></html>');
+  await expect(app.rendered.locator('article')).toHaveText('New template');
+});
+
 test('works on a narrow screen', async ({ app }) => {
   await app.page.setViewportSize({ width: 390, height: 844 });
   await app.open('index.html.pm');

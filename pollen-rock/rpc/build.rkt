@@ -9,6 +9,7 @@
          racket/runtime-path
          "errors.rkt"
          "files.rkt"
+         "stream.rkt"
          "../config.rkt"
          "../guard.rkt"
          "../logger.rkt"
@@ -18,8 +19,6 @@
 (provide document-build)
 
 (define-runtime-path worker "trace/worker.rkt")
-
-(define heartbeat-seconds 1)
 
 ;; Checks the request, then returns a procedure that writes the event stream.
 (define/contract (document-build path)
@@ -32,12 +31,7 @@
 
 (define/contract (stream-build path out)
   (-> project-path/c output-port? void?)
-  (define seq 0)
-  (define (send event)
-    (set! seq (add1 seq))
-    (write-json (hash-set event 'seq seq) out)
-    (newline out)
-    (flush-output out))
+  (define send (event-sender out))
   (define (send-error reason message)
     (send (hasheq 'type "error" 'reason reason 'message message 'ranges '())))
 
@@ -58,10 +52,7 @@
       [(eq? line deadline)
        (send-error "time_limit" (format "Stopped after running for ~a seconds." (build-seconds)))]
       [else
-       ;; Writing is how we notice that the client has gone, and it keeps the
-       ;; web server from closing a quiet connection.
-       (newline out)
-       (flush-output out)
+       (heartbeat out)
        (loop)]))
   (subprocess-kill process #t)
   (close-input-port from-worker))

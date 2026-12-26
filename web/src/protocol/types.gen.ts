@@ -1,6 +1,14 @@
 // Generated from protocol/schema.json by `npm run generate`. Do not edit.
 
 /**
+ * project.watch reports changes to files until the client leaves. It never ends by itself.
+ */
+export type WatchEvent = ReadyEvent | ChangedEvent;
+/**
+ * 1, 2, 3, ... within one stream.
+ */
+export type Seq = number;
+/**
  * Path relative to the project root, separated by "/", without "." or "..".
  */
 export type Path = string;
@@ -26,10 +34,6 @@ export type BuildEvent =
   | DoneEvent
   | BuildErrorEvent;
 /**
- * 1, 2, 3, ... within one stream.
- */
-export type Seq = number;
-/**
  * Identifies one call within one build.
  */
 export type CallId = number;
@@ -52,6 +56,8 @@ export type ErrorCode = "bad_request" | "not_found" | "conflict" | "not_text" | 
 export interface Protocol {
   ProjectListParams: ProjectListParams;
   ProjectListResult: ProjectListResult;
+  ProjectWatchParams: ProjectWatchParams;
+  WatchEvent: WatchEvent;
   FileReadParams: FileReadParams;
   FileReadResult: FileReadResult;
   FileWriteParams: FileWriteParams;
@@ -76,6 +82,24 @@ export interface ProjectListResult {
 export interface Entry {
   name: string;
   kind: "file" | "directory";
+}
+export interface ProjectWatchParams {}
+/**
+ * Changes from now on will be reported. Comes first; the client should catch up with what it missed before.
+ */
+export interface ReadyEvent {
+  seq: Seq;
+  type: "ready";
+}
+/**
+ * Includes changes the client itself asked for. Hidden files, compiled and node_modules are left out.
+ */
+export interface ChangedEvent {
+  seq: Seq;
+  type: "changed";
+  added: Path[];
+  removed: Path[];
+  modified: Path[];
 }
 export interface FileReadParams {
   path: Path;

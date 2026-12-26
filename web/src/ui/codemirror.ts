@@ -124,6 +124,9 @@ export function createEditor(
   });
 
   const followSession = () => {
+    const { text } = session.state.get();
+    const shown = view.state.doc.toString();
+    if (text !== shown) view.dispatch({ changes: difference(shown, text) }); // the file was loaded again
     const context = contextOf(session.state.get());
     if (sameContext(view.state.field(contextField), context)) return;
     view.dispatch({ effects: setContext.of(context) });
@@ -139,6 +142,16 @@ export function createEditor(
       view.destroy();
     },
   };
+}
+
+/** The one change that turns `before` into `after`, so that the cursor and undo survive. */
+function difference(before: string, after: string): { from: number; to: number; insert: string } {
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
 function contextOf(state: DocumentState): Context {

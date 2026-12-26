@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "required": [
     "ProjectListParams", "ProjectListResult",
+    "ProjectWatchParams", "WatchEvent",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
     "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
@@ -15,6 +16,8 @@
   "properties": {
     "ProjectListParams": { "$ref": "#/definitions/ProjectListParams" },
     "ProjectListResult": { "$ref": "#/definitions/ProjectListResult" },
+    "ProjectWatchParams": { "$ref": "#/definitions/ProjectWatchParams" },
+    "WatchEvent": { "$ref": "#/definitions/WatchEvent" },
     "FileReadParams": { "$ref": "#/definitions/FileReadParams" },
     "FileReadResult": { "$ref": "#/definitions/FileReadResult" },
     "FileWriteParams": { "$ref": "#/definitions/FileWriteParams" },
@@ -69,6 +72,32 @@
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "kind": { "enum": ["file", "directory"] }
+      }
+    },
+
+    "ProjectWatchParams": { "type": "object", "additionalProperties": false },
+    "WatchEvent": {
+      "description": "project.watch reports changes to files until the client leaves. It never ends by itself.",
+      "oneOf": [{ "$ref": "#/definitions/ReadyEvent" }, { "$ref": "#/definitions/ChangedEvent" }]
+    },
+    "ReadyEvent": {
+      "description": "Changes from now on will be reported. Comes first; the client should catch up with what it missed before.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type"],
+      "properties": { "seq": { "$ref": "#/definitions/Seq" }, "type": { "const": "ready" } }
+    },
+    "ChangedEvent": {
+      "description": "Includes changes the client itself asked for. Hidden files, compiled and node_modules are left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "added", "removed", "modified"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "changed" },
+        "added": { "type": "array", "items": { "$ref": "#/definitions/Path" } },
+        "removed": { "type": "array", "items": { "$ref": "#/definitions/Path" } },
+        "modified": { "type": "array", "items": { "$ref": "#/definitions/Path" } }
       }
     },
 

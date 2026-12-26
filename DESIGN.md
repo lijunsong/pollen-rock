@@ -16,6 +16,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
     pollen-rock/guard.rkt     decides which requests are allowed at all
     pollen-rock/rpc/          the server side
       files.rkt                 reads and changes files and directories
+      watch.rkt                 project.watch: reports changes to files
       build.rkt                 document.build: runs the worker, forwards its events
       trace/                    the worker: runs one document and records its calls
     web/src/protocol/         generated types, and validation of what arrives
@@ -31,8 +32,9 @@ Lint rules keep React and browser globals out of `core/`.
 
 Each method is `POST /rpc/<method>` with a JSON body. Plain methods answer with
 one JSON object. Streaming methods answer with one object per line as soon as
-each is ready; empty lines are heartbeats, and the last event is always `done`
-or `error`. Closing the request cancels the work.
+each is ready; empty lines are heartbeats. Closing the request cancels the work.
+`document.build` always ends with `done` or `error`; `project.watch` never ends by
+itself.
 
 **Why JSON and not protobuf?** Strictness comes from the schema, not from the
 encoding. TypeScript types are generated from it, the client validates every
@@ -55,6 +57,21 @@ path is taken, so neither replaces anything. `entry.delete` is permanent, and th
 editor asks first. Both can also delete the file rendered from a source
 (`deleteOutput`), which is a setting in the editor, on by default. There is no trash: writing in Pollen is programming, and we
 expect people to keep their projects in git.
+
+**Watching.** `project.watch` compares the whole project with a second ago, every
+second. For 900 files that takes 5 ms, about 0.3% of a processor including
+overhead, and unlike the systems' own notifications it works the same everywhere.
+Hidden files, `compiled` and `node_modules` are left out, and links to directories
+are not followed. The editor uses it to
+
+- keep the file tree up to date;
+- show a new version of the open file, keeping cursor and undo, unless there are
+  unsaved edits, which then conflict as usual;
+- run the open document again when a `pollen.rkt` or `template.*` it uses changes,
+  which are the files that Pollen itself keeps track of.
+
+It watches only while its page is visible, because browsers allow about six
+connections to a server, and each watching page takes one.
 
 **Positions** count Unicode code points, as Racket does, with a line break as
 one. JavaScript counts differently; `core/positions.ts` converts.
@@ -133,8 +150,9 @@ path, or a confirmation, add a kind of `Prompt`; `ui/PromptForm.tsx` shows any o
 
 ## Not done yet
 
+These wait for the redesign of the frontend:
+
 - Dragging files in the tree, copying and uploading them.
-- `project.watch`, a stream of file changes, to replace the old long polling.
 - What the old editor has and this one lacks: highlighting of other languages and
   of Racket code, automatic closing of braces, hiding or resizing panes, and
   finding selected preview text in the source.

@@ -8,6 +8,7 @@ import {
   type Methods,
   type ProjectListResult,
   type Protocol,
+  type WatchEvent,
 } from '../protocol/messages';
 
 /** The server understood the request and refused it, or could not carry it out. */
@@ -24,6 +25,8 @@ export class ApiError extends Error {
 /** What the rest of the app needs from the server. Tests can supply their own. */
 export interface Api {
   list(path: string): Promise<ProjectListResult>;
+  /** Never ends by itself. */
+  watch(signal: AbortSignal): AsyncIterable<WatchEvent>;
   read(path: string): Promise<FileReadResult>;
   write(path: string, content: string, baseVersion: string | null): Promise<FileWriteResult>;
   createDirectory(path: string): Promise<void>;
@@ -62,18 +65,33 @@ export class HttpApi implements Api {
     await this.#call('entry.delete', { path, deleteOutput }, 'EmptyResult');
   }
 
+  watch(signal: AbortSignal): AsyncIterable<WatchEvent> {
+    return this.#stream('project.watch', {}, 'WatchEvent', signal);
+  }
+
   async *build(path: string, signal: AbortSignal): AsyncGenerator<BuildEvent> {
-    const response = await this.#post('document.build', { path }, signal);
-    if (!response.body) throw new ProtocolError('document.build sent no body');
-    let expectedSeq = 1;
-    for await (const line of readLines(response.body)) {
-      if (line === '') continue; // heartbeat
-      const event = parseMessage('BuildEvent', JSON.parse(line));
-      if (event.seq !== expectedSeq++) throw new ProtocolError('document.build skipped an event');
+    for await (const event of this.#stream('document.build', { path }, 'BuildEvent', signal)) {
       yield event;
       if (event.type === 'done' || event.type === 'error') return;
     }
     throw new ProtocolError('document.build ended without "done" or "error"');
+  }
+
+  async *#stream<M extends 'project.watch' | 'document.build'>(
+    method: M,
+    params: Methods[M]['params'],
+    result: Methods[M]['result'],
+    signal: AbortSignal,
+  ): AsyncGenerator<Protocol[Methods[M]['result']]> {
+    const response = await this.#post(method, params, signal);
+    if (!response.body) throw new ProtocolError(`${method} sent no body`);
+    let expectedSeq = 1;
+    for await (const line of readLines(response.body)) {
+      if (line === '') continue; // heartbeat
+      const event = parseMessage(result, JSON.parse(line));
+      if (event.seq !== expectedSeq++) throw new ProtocolError(`${method} skipped an event`);
+      yield event;
+    }
   }
 
   async #call<M extends keyof Methods>(
