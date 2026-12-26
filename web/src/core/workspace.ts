@@ -1,7 +1,7 @@
 import type { ChangedEvent, Entry } from '../protocol/messages';
-import { ApiError, type Api } from './api';
+import { isNotFound, type Api } from './api';
 import { DocumentSession, messageOf } from './document';
-import { affects, ancestors, isWithin, joinPath, movedPath, outputOf } from './paths';
+import { affects, ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf } from './paths';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
 
@@ -23,10 +23,12 @@ export interface WorkspaceState {
 export type Prompt = {
   /** Why the last reply did not work. */
   readonly error: string | null;
+  /** What this is about. For something new, how its path may start. */
+  readonly path: string;
 } & (
-  | { readonly kind: 'newFile' | 'newDirectory'; readonly initial: string }
-  | { readonly kind: 'move'; readonly from: string; readonly initial: string; readonly output: string | null }
-  | { readonly kind: 'delete'; readonly path: string; readonly entry: Entry['kind']; readonly output: string | null }
+  | { readonly kind: 'newFile' | 'newDirectory' }
+  | { readonly kind: 'move'; readonly output: string | null }
+  | { readonly kind: 'delete'; readonly entry: Entry['kind']; readonly output: string | null }
 ); // `output`: the rendered file that will be deleted too
 
 /** The whole application, without its user interface. */
@@ -107,13 +109,18 @@ export class Workspace {
   }
 
   async #follow({ added, removed, modified }: ChangedEvent): Promise<void> {
-    if (added.length + removed.length > 0) await this.refresh();
+    // The directories that list something else now, or are gone themselves
+    const touched = new Set([...added, ...removed].flatMap((path) => [path, parentOf(path)]));
+    await this.#fetch(['', ...this.state.get().expanded].filter((path) => touched.has(path)));
     const { document } = this.state.get();
     if (!document) return;
     const paths = [...added, ...removed, ...modified];
     const isNew = paths.includes(document.path) && (await document.sync());
+    // Building writes the output. If that is a template, it must not start a build.
+    const own = [document.path, outputOf(document.path)];
+    const isAffected = paths.some((path) => !own.includes(path) && affects(path, document.path));
     // Unsaved changes will be built once they are saved
-    if (!isNew && !document.isDirty() && paths.some((path) => affects(path, document.path))) void document.build();
+    if (isAffected && !isNew && !document.isDirty()) void document.build();
   }
 
   dismissNotice(): void {
@@ -123,15 +130,15 @@ export class Workspace {
   /** Asks for the path of something new, next to or inside what is selected. */
   askForNew(kind: 'newFile' | 'newDirectory'): void {
     const { selected } = this.state.get();
-    const directory = selected?.kind === 'directory' ? selected.path : ancestors(selected?.path ?? '').at(-1);
-    this.state.update({ prompt: { kind, initial: joinPath(directory ?? '', ''), error: null } });
+    const directory = selected?.kind === 'directory' ? selected.path : parentOf(selected?.path ?? '');
+    this.state.update({ prompt: { kind, path: joinPath(directory, ''), error: null } });
   }
 
   /** Asks where to move what is selected. */
   askForMove(): void {
-    const from = this.state.get().selected?.path;
-    if (from === undefined) return;
-    this.state.update({ prompt: { kind: 'move', from, initial: from, output: this.#doomedOutput(from), error: null } });
+    const path = this.state.get().selected?.path;
+    if (path === undefined) return;
+    this.state.update({ prompt: { kind: 'move', path, output: this.#doomedOutput(path), error: null } });
   }
 
   /** Asks whether to delete what is selected. */
@@ -146,9 +153,8 @@ export class Workspace {
   #doomedOutput(source: string): string | null {
     const output = outputOf(source);
     if (output === null || !this.settings.get().deleteOutput) return null;
-    const directory = ancestors(output).at(-1) ?? '';
-    const entries = this.state.get().directories.get(directory) ?? [];
-    return entries.some(({ name }) => joinPath(directory, name) === output) ? output : null;
+    const entries = this.state.get().directories.get(parentOf(output)) ?? [];
+    return entries.some(({ name }) => name === nameOf(output)) ? output : null;
   }
 
   dismissPrompt(): void {
@@ -172,7 +178,7 @@ export class Workspace {
           await this.api.createDirectory(path);
           break;
         case 'move':
-          await this.#move(prompt.from, path);
+          await this.#move(prompt.path, path);
           break;
         case 'delete':
           await this.#delete(prompt.path);
@@ -238,7 +244,7 @@ export class Workspace {
           directories.set(path, sortEntries(entries.filter(isInteresting)));
           this.state.update({ directories });
         } catch (error) {
-          if (path !== '' && error instanceof ApiError && error.code === 'not_found') this.#forget(path);
+          if (path !== '' && isNotFound(error)) this.#forget(path);
           else this.#showError(error);
         }
       }),

@@ -1,9 +1,14 @@
 import { expect, it } from 'vitest';
-import { affects, ancestors, movedPath, outputOf, stem } from './paths';
+import { affects, ancestors, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
 
 it('ancestors', () => {
   expect(ancestors('a/b/c.pm')).toEqual(['a', 'a/b']);
   expect(ancestors('c.pm')).toEqual([]);
+});
+
+it('parentOf and nameOf', () => {
+  expect(['a/b/c.pm', 'c.pm'].map(parentOf)).toEqual(['a/b', '']);
+  expect(['a/b/c.pm', 'c.pm'].map(nameOf)).toEqual(['c.pm', 'c.pm']);
 });
 
 it('movedPath follows a file and the directories it is in, and nothing else', () => {
@@ -31,4 +36,5 @@ it('affects', () => {
     ['pollen.rkt', 'a/pollen.rkt', 'a/template.html.p', 'ab/pollen.rkt', 'a/other.rkt'].filter((path) => affects(path, document));
   expect(affecting('a/b/c.html.pm')).toEqual(['pollen.rkt', 'a/pollen.rkt', 'a/template.html.p']);
   expect(affecting('c.html.pm')).toEqual(['pollen.rkt']);
+  expect(affecting('a/s.css.pp')).toEqual(['pollen.rkt', 'a/pollen.rkt']);
 });

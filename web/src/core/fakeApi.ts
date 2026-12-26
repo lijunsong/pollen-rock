@@ -1,6 +1,6 @@
 import type { BuildEvent, Entry, FileReadResult, FileWriteResult, ProjectListResult, WatchEvent } from '../protocol/messages';
 import { ApiError, type Api } from './api';
-import { ancestors, isWithin, movedPath, outputOf } from './paths';
+import { ancestors, isWithin, movedPath, nameOf, outputOf, parentOf } from './paths';
 
 /** A server in memory, for tests that control timing or failures. Versions are the text itself. */
 export class FakeApi implements Api {
@@ -16,7 +16,6 @@ export class FakeApi implements Api {
   };
   /** What `watch` reports. */
   changes: () => AsyncIterable<WatchEvent> = async function* () {
-    await Promise.resolve();
     yield { seq: 1, type: 'ready' };
     await new Promise(() => {});
   };
@@ -35,8 +34,8 @@ export class FakeApi implements Api {
 
   list(path: string): Promise<ProjectListResult> {
     if (path !== '' && !this.directories.has(path)) return Promise.reject(new ApiError('not_found', 'no such directory'));
-    const inside = (child: string) => (ancestors(child).at(-1) ?? '') === path;
-    const entry = (kind: Entry['kind']) => (child: string) => ({ name: child.split('/').at(-1) ?? '', kind });
+    const inside = (child: string) => parentOf(child) === path;
+    const entry = (kind: Entry['kind']) => (child: string) => ({ name: nameOf(child), kind });
     return Promise.resolve({
       entries: [
         ...[...this.directories].filter(inside).map(entry('directory')),

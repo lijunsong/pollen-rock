@@ -146,12 +146,19 @@
 (define/contract (delete-output-of path)
   (-> project-path/c void?)
   (define output (and (file-exists? path) (output-of path)))
-  (when (and output
-             (file-exists? output)
-             (not (for/or ([extension '("pm" "pmd" "pp")])
-                    (define source (string-append output "." extension))
-                    (and (not (string=? source path)) (file-exists? source)))))
+  (when (and output (file-exists? output) (not (other-source? output path)))
     (delete-file output)))
+
+;; Whether a source next to `path` has the same output, as "a_html.pm" and
+;; "a.html.pmd" do
+(define/contract (other-source? output path)
+  (-> project-path/c project-path/c boolean?)
+  (define directory (path-only path))
+  (for*/or ([entry (directory-list (or directory (current-directory)))]
+            [name (in-value (path->string entry))]
+            #:when (safe-segment? name))
+    (define other (if directory (string-append (path->string directory) name) name))
+    (and (not (string=? other path)) (file-exists? other) (equal? (output-of other) output))))
 
 ;; What a source is rendered to, or #f if that is nothing or several files.
 ;; "x.poly.pm" has one output for each of the project's targets; finding those
@@ -279,6 +286,11 @@
      (create "a.html.pm" "a.html.pmd" "a.html")
      (entry-delete "out/a.html.pm" #t)
      (check-equal? (left) '("a.html" "a.html.pmd"))
+     (create "a_html.pm")
+     (entry-delete "out/a.html.pmd" #t)
+     (check-equal? (left) '("a.html" "a_html.pm"))
+     (entry-delete "out/a_html.pm" #t)
+     (check-equal? (left) '())
 
      (clear) ; the source takes the name of its output
      (create "a.html.pm")
@@ -290,7 +302,7 @@
      (check-equal? (failure (λ () (entry-move "out/a.html.pm" "out/b.html.pm" #t))) 'conflict)
      (check-equal? (left) '("a.html" "a.html.pm" "b.html.pm"))
 
-     (clear) ; an output with its own directory, or other files, are left alone
+     (clear) ; a directory named like the output, and files that are not sources, are left alone
      (make-directory "out/d.html")
      (create "d.html.pm" "plain.txt")
      (entry-delete "out/d.html.pm" #t)
