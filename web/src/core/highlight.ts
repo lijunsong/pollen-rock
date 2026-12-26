@@ -15,9 +15,11 @@ export function tokensOf(text: string, nodes: readonly Node[]): Token[] {
       tokens.push({ from: node.from, to: node.to, kind: 'comment' });
       return;
     }
-    const { head, datums } = node;
-    const isName = head && text[head.from] !== '(';
-    tokens.push({ from: node.from, to: isName ? head.to : node.from + 1, kind: 'name' });
+    const { datums } = node;
+    const head = node.kind === 'command' ? node.head : null;
+    const isName = head ? text[head.from] !== '(' : /^.\|[^\s()[\]{}"]+\|$/u.test(text.slice(node.from, node.to));
+    tokens.push({ from: node.from, to: isName ? (head ?? node).to : node.from + 1, kind: 'name' });
+    if (isName && !head) return;
     const code = [...(head && !isName ? [head] : []), ...(datums ?? [])];
     for (const span of code) {
       const own = node.children.filter((child) => span.from <= child.from && child.to <= span.to);
@@ -28,6 +30,16 @@ export function tokensOf(text: string, nodes: readonly Node[]): Token[] {
   };
   nodes.forEach(visit);
   return tokens;
+}
+
+/** All of the source that belongs to commands, and not to the text they are in or around. */
+export function syntaxOf(nodes: readonly Node[]): Span[] {
+  return nodes.flatMap((node): Span[] => {
+    if (node.kind !== 'command' || !node.body) return [node];
+    const { content } = node.body;
+    const inside = node.children.filter(({ from }) => from >= content.from);
+    return [{ from: node.from, to: content.from }, ...syntaxOf(inside), { from: content.to, to: node.to }];
+  });
 }
 
 const RACKET = /("(?:\\[^]|[^"\\])*"?)|(;[^\n]*)|(#:[^\s()[\]{}"]+|(?<=\()(?:define[^\s()[\]{}"]*|let\*?|lambda|λ|if|cond|when|unless|for[^\s()[\]{}"]*|require|provide|module\+?)(?=[\s)]))/g;

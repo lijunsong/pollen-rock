@@ -4,7 +4,7 @@ import { DraftRunner, PreviewQueue } from './draft';
 import { FakeApi } from './fakeApi';
 import { find } from './find';
 import { racketTokens, tokensOf } from './highlight';
-import { describeLanguage, languageOf } from './languages';
+import { hostFile, hostText } from './languages';
 import { elementOfSpan, spanOfElement } from './match';
 import { NEW_KINDS, newEntry } from './newFile';
 import { onlyExample, withBase } from './page';
@@ -43,6 +43,19 @@ describe('matching a page with its source', () => {
   });
 });
 
+it('matches what tags return as text in Markdown', () => {
+  const texts = ['<mark class="x">a &amp; <b>b</b></mark>', '**c**', '*d*', '`e`', '[f](g)', 'h'];
+  const trace: Trace = {
+    text: '', status: 'done', truncated: false, error: null,
+    calls: texts.map((text, from) => ({
+      name: 'f', span: { from, to: from + 1 }, args: [], kwargs: [],
+      outcome: { kind: 'returned', values: [{ kind: 'string', text, truncated: false }] },
+    })),
+  };
+  const elements = [['mark', 'a & b'], ['strong', 'c'], ['em', 'd'], ['code', 'e'], ['a', 'f'], ['p', 'h']].map(([tag = '', text = '']) => ({ tag, text }));
+  expect(elements.map((_, i) => spanOfElement(trace, elements, i)?.from)).toEqual([0, 1, 2, 3, 4, undefined]);
+});
+
 it('adds to the head of a page, wherever that is', () => {
   expect(withBase('<!doctype html><html><head lang="x"><title>', 'a b/c.html.pm')).toBe(
     '<!doctype html><html><head lang="x"><base href="/a%20b/"><title>',
@@ -52,11 +65,31 @@ it('adds to the head of a page, wherever that is', () => {
   expect(onlyExample('<head></head><p>')).toMatch(/^<head><style>[^<]*<\/style><\/head><p>$/);
 });
 
-it('knows the language inside of Pollen', () => {
-  expect(['a.html.pm', 'a.css.pp', 'main_js.pp', 'template.html.p', 'pollen.rkt', 'Makefile'].map(languageOf)).toEqual([
-    'pollen', 'css', 'javascript', 'html', 'racket', 'text',
-  ]);
-  expect(describeLanguage('a.css.pp')).toBe('CSS with Pollen');
+describe('the language around commands', () => {
+  it('is told by the name without what Pollen adds', () => {
+    const paths = ['d/a.html.pm', 'index.ptree', 'd/a.css.pp', 'main_js.pp', 'template.html.p', 'a.html.pmd', 'pollen.rkt', 'Makefile.pp'];
+    expect(paths.map(hostFile)).toEqual([null, null, 'a.css', 'main.js', 'template.html', 'a.html.md', 'pollen.rkt', 'Makefile']);
+  });
+
+  const host = (text: string, isProse = false) => {
+    const result = hostText(text, parse(text).nodes, { isProse });
+    expect(result).toHaveLength(text.length);
+    return result;
+  };
+
+  it('sees names for values, bodies for commands around text, and nothing of the rest', () => {
+    expect(host('#lang pollen\na: ◊(f "}" x);')).toBe('            \na: xxxxxxxxxx;');
+    expect(host('◊when[x]{b { c: ◊d; }}')).toBe('         b { c: xx; } ');
+    expect(host('a ◊;{no ◊b} c')).toBe('a           c');
+    expect(host('◊(define a 1)\n◊(define-values (b) 2)◊(defined)')).toBe(`${' '.repeat(13)}\n${' '.repeat(22)}xxxxxxxxxx`);
+    expect(host('w: ◊|w|px')).toBe('w: xxxxpx');
+    expect(host('◊(f\n  ◊b{text})')).toBe('xxx\n           ');
+    expect(host('◊a|{b |◊c{d} e}|')).toBe('    b     d  e  ');
+  });
+
+  it('does not take a command at the start of a line for an indent', () => {
+    expect(host('◊mark{a} b\n ◊note{\n# c\n}', true)).toBe('xxxxx a  b\n       \n# c\n ');
+  });
 });
 
 it('colours names, keywords and strings', () => {
@@ -65,12 +98,13 @@ it('colours names, keywords and strings', () => {
     ['◊a', 'name'], ['#:b', 'keyword'], ['"c"', 'string'], ['◊e', 'name'],
     ['◊', 'name'], ['define', 'keyword'], ['"h"', 'string'], ['◊;{i}', 'comment'],
   ]);
+  expect(colour('◊|a|b ◊|(f "c") ◊d{}|')).toEqual([['◊|a|', 'name'], ['◊', 'name'], ['"c"', 'string'], ['◊d', 'name']]);
   expect(racketTokens('(let ([x "a;b"]) x) ; c')).toHaveLength(3);
 });
 
 it('names new files by what they are for', () => {
   const paths = NEW_KINDS.map((kind) => newEntry(kind, 'd', 'x').path);
-  expect(paths).toEqual(['d/x.html.pm', 'd/x.css.pp', 'd/x.js.pp', 'd/x.rkt', 'd/x.html.p', 'd/x']);
+  expect(paths).toEqual(['d/x.html.pm', 'd/x.html.pmd', 'd/x.css.pp', 'd/x.js.pp', 'd/x.rkt', 'd/x.html.p', 'd/x']);
   const [page] = NEW_KINDS;
   expect(page && newEntry(page, '', 'notes.txt')).toEqual({ path: 'notes.txt', text: '', output: null });
   expect(page && newEntry(page, '', 'x').output).toBe('x.html');

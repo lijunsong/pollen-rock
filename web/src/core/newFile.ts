@@ -2,7 +2,7 @@ import { joinPath, outputOf } from './paths';
 
 /** What the user can make, in words that say what it is for. */
 export interface NewKind {
-  readonly id: 'page' | 'stylesheet' | 'script' | 'racket' | 'template' | 'folder';
+  readonly id: 'page' | 'markdown' | 'stylesheet' | 'script' | 'racket' | 'template' | 'folder';
   readonly title: string;
   readonly description: string;
   /** Added to a name without an extension. */
@@ -14,6 +14,7 @@ const LANG = '#lang pollen\n\n';
 
 export const NEW_KINDS: readonly NewKind[] = [
   { id: 'page', title: 'Page', description: 'Writing with tags', extension: '.html.pm', text: LANG },
+  { id: 'markdown', title: 'Markdown page', description: 'Markdown with tags in it', extension: '.html.pmd', text: LANG },
   { id: 'stylesheet', title: 'Stylesheet', description: 'CSS with Pollen in it', extension: '.css.pp', text: LANG },
   { id: 'script', title: 'Script', description: 'JavaScript with Pollen in it', extension: '.js.pp', text: LANG },
   { id: 'racket', title: 'Racket code', description: 'Tag functions and helpers', extension: '.rkt', text: '#lang racket/base\n\n' },

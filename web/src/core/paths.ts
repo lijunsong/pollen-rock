@@ -46,6 +46,17 @@ export function isPage(path: string): boolean {
   return /\.pmd?$/.test(path);
 }
 
+export type TextKind = 'markdown' | 'preprocessor';
+
+/**
+ * Where Pollen makes one text of everything that commands give. Of Markdown it then
+ * makes an X-expression, which is `doc` in the template; other files stay text. Null
+ * for markup, where an X-expression from a command goes into `doc` as it is.
+ */
+export function textKind(path: string): TextKind | null {
+  return path.endsWith('.pmd') ? 'markdown' : path.endsWith('.pp') ? 'preprocessor' : null;
+}
+
 /** What Pollen renders a source to: "a.html" for "a.html.pm" and "a_html.pm". Null for other files. */
 export function outputOf(path: string): string | null {
   const output = /^(.*[^/])\.(?:pm|pmd|pp)$/.exec(path)?.[1];

@@ -12,10 +12,14 @@
 (require json
          racket/contract
          racket/file
+         racket/list
+         racket/match
+         racket/path
          racket/runtime-path
          pollen/setup
          pollen/file
-         pollen/render
+         (only-in pollen/core select-from-metas)
+         (only-in pollen/private/file-utils find-upward-from)
          "compile.rkt"
          "run.rkt"
          "values.rkt")
@@ -65,12 +69,30 @@
 
 (define compiled-templates (make-hash))
 
-;; The name of a module that has the compiled template of `source`; see page.rkt
-(define/contract (template-module source)
-  (-> complete-path? module-path?)
+;; The template that a page with these metas uses. `get-template-for` of Pollen finds
+;; it in the same way, but takes the metas from the saved page, which may be broken.
+(define/contract (template-for source metas)
+  (-> complete-path? hash? path?)
   (define output (->output-path source))
-  (define template (or (get-template-for source output)
-                       (raise-user-error (format "There is no template for ~a" output))))
+  (define extension (path-get-extension output))
+  (define (name-with prefix) (path-add-extension (format "~a" prefix) extension #"."))
+  (define chosen
+    (match (select-from-metas pollen-template-meta-key metas)
+      [(? list? names) (findf (λ (name) (equal? (path-get-extension (format "~a" name)) extension)) names)]
+      [name name]))
+  ;; A template can also be made from a source of its own
+  (define (exists? path) (or (file-exists? path) (ormap (λ (source-of) (source-of path)) (list get-preproc-source get-null-source))))
+  (define (usable path) (and path (exists? path) path))
+  (or (usable (and chosen (build-path (path-only source) (format "~a" chosen))))
+      (and extension
+           (or (find-upward-from source (name-with pollen-template-prefix) exists?)
+               (usable (build-path (current-server-extras-path) (name-with pollen-fallback-template-prefix)))))
+      (raise-user-error (format "There is no template for ~a" output))))
+
+;; The name of a module that has the compiled template of `source`; see page.rkt
+(define/contract (template-module source metas)
+  (-> complete-path? hash? module-path?)
+  (define template (template-for source metas))
   ;; A template can have a source of its own: template.html.p
   (define file (or (get-null-source template) template))
   (hash-ref! compiled-templates (list file (file-or-directory-modify-seconds file))
@@ -89,18 +111,44 @@
 
 ;; Puts an example (see protocol/schema.json) in a document's text, in an element
 ;; that marks it
-(define/contract (with-example text example command-char)
-  (-> string? hash? char? string?)
+(define/contract (with-example text example source)
+  (-> string? hash? complete-path? string?)
   (define at (hash-ref example 'at))
+  (define command (hash-ref example 'source))
+  (define command-char (setup:command-char source))
   (define element
-    ;; The expressions are written out because the project may define `div` its own way
-    (format "~a`(~a ((~a \"\")) ,@~alist{~a})" command-char (if (hash-ref example 'inline) 'span 'div) marker
-            command-char (hash-ref example 'source)))
+    (cond
+      ;; The expressions are written out because the project may define `div` its own way
+      [(not (markdown-source? source))
+       (format "~a`(~a ((~a \"\")) ,@~alist{~a})" command-char (if (hash-ref example 'inline) 'span 'div) marker
+               command-char command)]
+      ;; Of what commands give, Pollen makes one text, and of that, read as Markdown,
+      ;; the X-expression `doc`. So the element has to be text here
+      [(hash-ref example 'inline) (format "<span ~a=\"\">~a</span>" marker command)]
+      ;; In a block of HTML, Markdown is not read. `gather` puts these around the example.
+      [else (format "\n\n<div ~a=\"\"></div>\n\n~a\n\n<div ~a=\"end\"></div>\n\n" marker command marker)]))
   (cond
     [at
      (define place (min at (string-length text)))
      (string-append (substring text 0 place) element (substring text place))]
     [else (string-append text "\n\n" element)]))
+
+;; Whether `x` is an element that marks an example, or the end of one
+(define/contract (marked? x [value ""])
+  (->* (any/c) (string?) boolean?)
+  (and (list? x) (pair? x) (pair? (cdr x)) (list? (cadr x)) (member (list marker value) (cadr x)) #t))
+
+;; Moves what is between the two marks of a Markdown example into the first
+(define/contract (gather x)
+  (-> any/c any/c)
+  (cond
+    [(not (list? x)) x]
+    [else
+     (define-values (before rest) (splitf-at x (λ (item) (not (marked? item)))))
+     (define-values (inside after) (splitf-at (if (pair? rest) (cdr rest) '()) (λ (item) (not (marked? item "end")))))
+     (if (pair? after)
+         (append before (list (append (car rest) inside)) (cdr after))
+         (map gather x))]))
 
 ;; What the example became. It is looked up in the finished document, because
 ;; `root` may have changed it. A single result comes without the list around it.
@@ -110,7 +158,7 @@
     (let search ([x doc])
       (cond
         [(not (pair? x)) #f]
-        [(and (list? x) (pair? (cdr x)) (list? (cadr x)) (member (list marker "") (cadr x))) (cddr x)]
+        [(marked? x) (cddr x)]
         [else (or (search (car x)) (search (cdr x)))])))
   (cond
     [(not found) (void)] ; `root` dropped it
@@ -119,9 +167,15 @@
 
 (define/contract (render-page text source)
   (-> string? complete-path? (values any/c string?))
-  (define template (template-module source))
-  (parameterize ([current-namespace (fresh-namespace (cons template (project-code source)))])
-    (define-values (doc metas) (run text source))
+  (define code (project-code source))
+  (define-values (result metas)
+    (parameterize ([current-namespace (fresh-namespace code)])
+      (run text source)))
+  ;; Which template it is, only the page can say. Pollen too hands it over as data, to
+  ;; a template that does not see what the page did to variables of the project.
+  (define template (template-module source metas))
+  (parameterize ([current-namespace (fresh-namespace (cons template code))])
+    (define doc (if (markdown-source? source) (gather result) result))
     (define page ((dynamic-require template 'result) doc metas))
     (values doc (if (bytes? page) (bytes->string/utf-8 page #\?) page))))
 
@@ -140,7 +194,7 @@
         (result html (encode (find-example doc)) (json-null))))
     (if (string? page) (failed page) page))
   (define (add-example text [example example])
-    (with-example text example (setup:command-char source)))
+    (with-example text example source))
   (define (no-result message) (result (json-null) (json-null) message))
   (attempt
    (add-example text)

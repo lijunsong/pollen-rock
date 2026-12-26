@@ -126,10 +126,13 @@ kbd { font: inherit; }
 .cm-selectionBackground { background: var(--pick) !important; }
 
 .pr-name { color: var(--leaf); }
-.pr-keyword, .pr-keyword * { color: var(--kw); }
-.pr-string, .pr-string * { color: var(--str); }
-.pr-comment, .pr-comment * { color: var(--note); }
-.pr-heading { font-weight: 700; }
+.pr-keyword, .host-keyword { color: var(--kw); }
+.pr-string, .host-string { color: var(--str); }
+.pr-comment, .host-comment { color: var(--note); }
+.host-strong { font-weight: 700; }
+.host-emphasis { font-style: italic; }
+/* A command is not part of the string or the like that it is written in */
+:is(.pr-code, .pr-keyword, .pr-string, .pr-comment) [class^='host-'] { color: inherit; font-style: inherit; font-weight: inherit; }
 .pr-open { cursor: pointer; text-decoration: underline dotted 1px; text-underline-offset: 4px; }
 .pr-open:hover { text-decoration-style: solid; }
 .pr-chosen { border-radius: 3px; background: var(--pollen); color: var(--onpollen); }

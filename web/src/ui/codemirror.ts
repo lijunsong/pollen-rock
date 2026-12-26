@@ -3,13 +3,8 @@ import {
   startCompletion, type Completion, type CompletionContext, type CompletionResult,
 } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { javascript } from '@codemirror/lang-javascript';
-import { markdown } from '@codemirror/lang-markdown';
-import { bracketMatching, HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
-import { scheme } from '@codemirror/legacy-modes/mode/scheme';
-import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
+import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import {
   Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, WidgetType, type DecorationSet,
 } from '@codemirror/view';
@@ -17,14 +12,15 @@ import { tags } from '@lezer/highlight';
 import { argumentsOf } from '../core/args';
 import { currentTrace, type DocumentSession } from '../core/document';
 import { draftOf, firstChoice, helpAt, nextStop, type Help, type Suggestion } from '../core/help';
-import { racketTokens, tokensOf } from '../core/highlight';
-import { hasCommands, languageOf, type Language } from '../core/languages';
+import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
+import { hasCommands } from '../core/languages';
 import { allCommands, commandFrom, commandsAt, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, type Span } from '../core/positions';
 import { isPage } from '../core/paths';
 import { analyse, TagIndex } from '../core/tags';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
+import { languageSupport } from './languages';
 import { drawSource } from './source';
 
 /** Facts about the document that the editor cannot work out from its text. */
@@ -85,6 +81,7 @@ const marks = EditorView.decorations.compute([parseField, definitionsField, cont
   const text = state.doc.toString();
   const { errors, selected, path } = state.field(contextField);
   const parsed = state.field(parseField);
+  for (const span of syntaxOf(parsed.nodes)) mark(span, 'pr-code');
   if (hasCommands(path)) for (const token of tokensOf(text, parsed.nodes)) mark(token, `pr-${token.kind}`);
   else if (path.endsWith('.rkt')) for (const token of racketTokens(text)) mark(token, `pr-${token.kind}`);
 
@@ -141,38 +138,21 @@ const card = EditorView.decorations.compute([contextField, parseField, cardHost]
   return Decoration.set(Decoration.widget({ widget: new CardWidget(state.field(cardHost)), block: true, side: 1 }).range(end));
 });
 
+/** Of the language around the commands. They share two colours, so that the commands stand out. */
 const colours = HighlightStyle.define([
-  { tag: [tags.keyword, tags.definitionKeyword, tags.tagName, tags.propertyName, tags.attributeName], class: 'pr-keyword' },
-  { tag: [tags.string, tags.attributeValue, tags.number, tags.color, tags.regexp], class: 'pr-string' },
-  { tag: tags.comment, class: 'pr-comment' },
-  { tag: tags.heading, class: 'pr-heading' },
+  { tag: [tags.keyword, tags.tagName, tags.propertyName, tags.attributeName, tags.meta], class: 'host-keyword' },
+  { tag: [tags.literal, tags.attributeValue, tags.atom, tags.monospace, tags.url], class: 'host-string' },
+  { tag: [tags.comment, tags.processingInstruction], class: 'host-comment' },
+  { tag: [tags.heading, tags.strong], class: 'host-strong' },
+  { tag: tags.emphasis, class: 'host-emphasis' },
 ]);
-
-function languageExtension(language: Language): Extension {
-  switch (language) {
-    case 'css':
-      return css();
-    case 'javascript':
-      return javascript();
-    case 'html':
-      return html();
-    case 'markdown':
-      return markdown();
-    case 'racket':
-      return StreamLanguage.define(scheme); // for brackets and indentation; colours come from racketTokens
-    case 'pollen':
-    case 'text':
-      return [];
-    default:
-      return language satisfies never;
-  }
-}
+const language = new Compartment();
 
 /** What typing "(" and the like also closes. In prose, a quote or parenthesis usually stands alone. */
 const bracketsToClose = (workspace: Workspace): Extension => EditorState.languageData.of((state, position) => {
   if (!workspace.settings.get().closeBrackets) return [{ closeBrackets: { brackets: [] } }];
   const { path } = state.field(contextField);
-  if (!hasCommands(path) || languageOf(path) !== 'pollen') return [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }];
+  if (!isPage(path)) return [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }];
   const command = commandsAt(state.field(parseField), position).at(-1);
   const inCode = command !== undefined && (command.body === null || position < command.body.from) && position > command.from;
   return [{ closeBrackets: { brackets: inCode ? ['(', '[', '{', '"'] : ['[', '{'] } }];
@@ -206,6 +186,19 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
     ...(before && { scrollTo: before.scroll }),
   });
 
+  let languageKey = '';
+  const followLanguage = ({ path, commandChar }: Context) => {
+    const key = JSON.stringify([path, commandChar]);
+    if (key === languageKey) return;
+    languageKey = key;
+    const apply = (support: Extension | null) => {
+      if (key === languageKey) view.dispatch({ effects: language.reconfigure(support ?? []) });
+    };
+    const support = languageSupport(path, commandChar);
+    if (support instanceof Promise) void support.then(apply, () => { apply(null); }); // still a text to edit
+    else apply(support);
+  };
+
   let goal = session.state.get().goal;
   const goToGoal = () => {
     if (!goal) return;
@@ -228,6 +221,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
       index: workspace.library.state.get().index,
     };
     if (!sameContext(view.state.field(contextField), context)) view.dispatch({ effects: setContext.of(context) });
+    followLanguage(context);
     if (state.goal !== goal) {
       goal = state.goal;
       goToGoal();
@@ -244,13 +238,13 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
       for (const stop of unsubscribe) stop();
       closeCompletion(view);
       kept.set(session, { state: view.state, scroll: view.scrollSnapshot() });
+      languageKey = '';
       view.destroy();
     },
   };
 }
 
 function extensionsFor(session: DocumentSession, workspace: Workspace): Extension {
-  const { path } = session.state.get();
   return [
     contextField,
     parseField,
@@ -259,7 +253,7 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
     marks,
     editing,
     card,
-    languageExtension(languageOf(path)),
+    language.of([]),
     syntaxHighlighting(colours),
     bracketMatching(),
     bracketsToClose(workspace),
