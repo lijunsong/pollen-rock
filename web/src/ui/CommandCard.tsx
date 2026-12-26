@@ -1,0 +1,140 @@
+import { useMemo, useState } from 'react';
+import { fieldsOf, setField, strayKeywords, argumentsOf, type Field } from '../core/args';
+import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
+import type { Command } from '../core/parser';
+import type { Tag } from '../core/tags';
+import { callsOf, type Call, type Trace } from '../core/trace';
+import { formatValue, toHtml } from '../core/values';
+import { count } from '../core/words';
+import type { Workspace } from '../core/workspace';
+import { DefinitionLink } from './controls';
+import { useStore } from './useStore';
+
+/** What one command was given, ready to change, and what it gave. */
+export function CommandCard({ session, workspace }: { session: DocumentSession; workspace: Workspace }) {
+  const state = useStore(session.state);
+  const { index } = useStore(workspace.library.state);
+  const { text, commandChar, selected, path } = state;
+  const command = useMemo(
+    () => selectedCommand({ text, commandChar, selected }),
+    [text, commandChar, selected],
+  );
+  if (!command?.head) return null;
+  const { head } = command;
+  const name = text.slice(head.from, head.to);
+  const isCode = name.startsWith('(');
+  const tag = isCode ? undefined : index.lookUp(name, path);
+  const params = tag?.definition?.params;
+  const fields = isCode ? [] : fieldsOf(text, command, params);
+  const stray = strayKeywords(argumentsOf(text, command), params ?? []);
+  const trace = currentTrace(state);
+  return (
+    <section
+      className="card"
+      aria-label={isCode ? 'Racket code' : `${commandChar}${name}`}
+      onKeyDown={(event) => { if (event.key === 'Escape') session.select(null); }}
+    >
+      <Calls trace={trace} command={command}>
+        {(call) => fields.map((field) => (
+          <FieldInput
+            key={field.name}
+            field={field}
+            call={call}
+            onChange={(value) => { session.change(setField(text, command, field, value)); }}
+          />
+        ))}
+      </Calls>
+      {stray.map((keyword) => (
+        <p key={keyword} role="alert" className="problem">{name} does not take {keyword}.</p>
+      ))}
+      <footer>
+        {tag && <TagLinks tag={tag} workspace={workspace} />}
+        <button type="button" className="quiet" onClick={() => { session.select(null); }}>Close</button>
+      </footer>
+    </section>
+  );
+}
+
+function TagLinks({ tag, workspace }: { tag: Tag; workspace: Workspace }) {
+  const { definition } = tag;
+  return (
+    <>
+      <button type="button" className="link" onClick={() => { workspace.showTag(tag.id); }}>{count(tag.uses.length, 'use')}</button>
+      {definition && <DefinitionLink definition={definition} workspace={workspace} />}
+    </>
+  );
+}
+
+/** Everything about the calls of a command. One in a loop has many. */
+function Calls({ trace, command, children }: {
+  trace: Trace | null;
+  command: Command;
+  children: (call: Call | null) => React.ReactNode;
+}) {
+  const [chosen, setChosen] = useState(0);
+  const calls = trace ? callsOf(trace, command) : [];
+  const index = Math.min(chosen, Math.max(0, calls.length - 1));
+  const call = calls[index] ?? null;
+  return (
+    <>
+      <div className="fields">{children(call)}</div>
+      {calls.length > 1 && (
+        <p className="calls">
+          Call {index + 1} of {calls.length}
+          <button type="button" aria-label="Previous call" disabled={index === 0} onClick={() => { setChosen(index - 1); }}>‹</button>
+          <button type="button" aria-label="Next call" disabled={index === calls.length - 1} onClick={() => { setChosen(index + 1); }}>›</button>
+        </p>
+      )}
+      <Outcome trace={trace} call={call} />
+    </>
+  );
+}
+
+function FieldInput({ field, call, onChange }: { field: Field; call: Call | null; onChange: (value: string) => void }) {
+  const { name, kind, value, position } = field;
+  const isLong = value !== null && (value.includes('\n') || value.length > 60);
+  const given = position === null
+    ? call?.kwargs.find((argument) => `#:${argument.name}` === name)?.value
+    : call?.args[position];
+  const props = {
+    value: value ?? '',
+    placeholder: value === null ? 'left out' : '',
+    spellCheck: kind === 'body',
+    autoComplete: 'off',
+    onChange: (event: { target: { value: string } }) => { onChange(event.target.value); },
+  };
+  return (
+    <label>
+      <span>{name}</span>
+      {isLong ? <textarea rows={Math.min(6, value.split('\n').length + 1)} {...props} /> : <input {...props} />}
+      {/* What code stands for is not visible in the source */}
+      {kind === 'code' && given && <output>{formatValue(given)}</output>}
+    </label>
+  );
+}
+
+function Outcome({ trace, call }: { trace: Trace | null; call: Call | null }) {
+  if (!trace || (trace.status === 'running' && !call)) return <p className="gives"><span>gives</span><em>Running…</em></p>;
+  if (!call) {
+    const why = trace.status === 'failed' ? 'Not run, because the page has a problem.'
+      : trace.truncated ? 'Not recorded, because this page makes too many calls.'
+      : 'No function was called here.';
+    return <p className="gives"><span>gives</span><em>{why}</em></p>;
+  }
+  const { outcome } = call;
+  switch (outcome.kind) {
+    case 'pending':
+      return <p className="gives"><span>gives</span><em>{trace.status === 'running' ? 'Running…' : 'It did not finish.'}</em></p>;
+    case 'raised':
+      return <p role="alert" className="problem">{outcome.message}</p>;
+    case 'returned':
+      return outcome.values.map((value, i) => (
+        <p key={i} className="gives">
+          <span>gives</span>
+          <code>{(value.kind === 'list' ? toHtml(value) : null) ?? formatValue(value)}</code>
+        </p>
+      ));
+    default:
+      return outcome satisfies never;
+  }
+}

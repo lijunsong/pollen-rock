@@ -2,29 +2,19 @@ import {
   parseMessage,
   ProtocolError,
   type BuildEvent,
-  type ErrorCode,
+  type DocumentPreviewParams,
+  type DocumentPreviewResult,
   type FileReadResult,
   type FileWriteResult,
   type Methods,
   type ProjectListResult,
+  type ProjectSourcesResult,
   type Protocol,
+  type RenderEvent,
+  type ServerStatusResult,
   type WatchEvent,
 } from '../protocol/messages';
-
-/** The server understood the request and refused it, or could not carry it out. */
-export class ApiError extends Error {
-  override name = 'ApiError';
-  constructor(
-    readonly code: ErrorCode,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'not_found';
-}
+import { ApiError } from './errors';
 
 /** What the rest of the app needs from the server. Tests can supply their own. */
 export interface Api {
@@ -40,6 +30,17 @@ export interface Api {
   delete(path: string, deleteOutput: boolean): Promise<void>;
   /** Ends after exactly one "done" or "error" event. Abort the signal to stop the work. */
   build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent>;
+  /** Runs text that need not be saved. Writes nothing. */
+  preview(params: DocumentPreviewParams): Promise<DocumentPreviewResult>;
+  /** Everything written in Pollen or Racket. */
+  sources(): Promise<ProjectSourcesResult>;
+  /** Deletes what Pollen saved to be faster. */
+  clean(): Promise<void>;
+  /** Renders every page, and ends with "done". Abort the signal to stop. */
+  render(signal: AbortSignal): AsyncIterable<RenderEvent>;
+  status(): Promise<ServerStatusResult>;
+  /** Answers before the server goes away. It is back when `status` gives another `startedAt`. */
+  restart(): Promise<void>;
 }
 
 export class HttpApi implements Api {
@@ -73,6 +74,34 @@ export class HttpApi implements Api {
     return this.#stream('project.watch', {}, 'WatchEvent', signal);
   }
 
+  preview(params: DocumentPreviewParams): Promise<DocumentPreviewResult> {
+    return this.#call('document.preview', params, 'DocumentPreviewResult');
+  }
+
+  sources(): Promise<ProjectSourcesResult> {
+    return this.#call('project.sources', {}, 'ProjectSourcesResult');
+  }
+
+  async clean(): Promise<void> {
+    await this.#call('project.clean', {}, 'EmptyResult');
+  }
+
+  async *render(signal: AbortSignal): AsyncGenerator<RenderEvent> {
+    for await (const event of this.#stream('project.render', {}, 'RenderEvent', signal)) {
+      yield event;
+      if (event.type === 'done') return;
+    }
+    throw new ProtocolError('project.render ended without "done"');
+  }
+
+  status(): Promise<ServerStatusResult> {
+    return this.#call('server.status', {}, 'ServerStatusResult');
+  }
+
+  async restart(): Promise<void> {
+    await this.#call('server.restart', {}, 'EmptyResult');
+  }
+
   async *build(path: string, signal: AbortSignal): AsyncGenerator<BuildEvent> {
     for await (const event of this.#stream('document.build', { path }, 'BuildEvent', signal)) {
       yield event;
@@ -81,7 +110,7 @@ export class HttpApi implements Api {
     throw new ProtocolError('document.build ended without "done" or "error"');
   }
 
-  async *#stream<M extends 'project.watch' | 'document.build'>(
+  async *#stream<M extends 'project.watch' | 'project.render' | 'document.build'>(
     method: M,
     params: Methods[M]['params'],
     result: Methods[M]['result'],
@@ -128,12 +157,17 @@ export class HttpApi implements Api {
   }
 }
 
+/** Where the browser finds a file of the project. */
+export function fileUrl(path: string): string {
+  return `/${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 /**
  * Where to see a rendered file. "built" asks for it as it is on disk, since
  * document.build just rendered it; the number makes the browser load it again.
  */
 export function previewUrl(output: string, revision: number): string {
-  return `/${output.split('/').map(encodeURIComponent).join('/')}?built=${String(revision)}`;
+  return `${fileUrl(output)}?built=${String(revision)}`;
 }
 
 /** Splits a stream into lines as they arrive. Cancels the stream if the reader stops early. */

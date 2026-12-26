@@ -11,6 +11,8 @@
          "build.rkt"
          "errors.rkt"
          "files.rkt"
+         "preview.rkt"
+         "project.rkt"
          "watch.rkt"
          "../guard.rkt"
          "../logger.rkt")
@@ -41,10 +43,19 @@
   (-> any/c (or/c string? #f))
   (and v (check-string v))) ; JSON null arrives as #f
 
+(define/contract (check-example v)
+  (-> any/c example?)
+  (if (example? v) v (fail 'bad_request "expected an example: ~s" v)))
+
 ;; Each method's function, and the names and checks of its arguments in order
 (define methods
   (hash "project.list" `(,project-list (path . ,check-directory))
         "project.watch" `(,project-watch)
+        "project.sources" `(,project-sources)
+        "project.clean" `(,project-clean)
+        "project.render" `(,project-render)
+        "server.status" `(,server-status)
+        "server.restart" `(,server-restart)
         "file.read" `(,file-read (path . ,check-path))
         "file.write" `(,file-write (path . ,check-path)
                                    (content . ,check-string)
@@ -52,7 +63,10 @@
         "directory.create" `(,directory-create (path . ,check-path))
         "entry.move" `(,entry-move (from . ,check-path) (to . ,check-path) (deleteOutput . ,check-boolean))
         "entry.delete" `(,entry-delete (path . ,check-path) (deleteOutput . ,check-boolean))
-        "document.build" `(,document-build (path . ,check-path))))
+        "document.build" `(,document-build (path . ,check-path))
+        "document.preview" `(,document-preview (path . ,check-path)
+                                               (text . ,check-string)
+                                               (example . ,check-example))))
 
 ;; -> a JSON object, or a procedure that writes a stream of them
 (define/contract (call method params)
@@ -116,4 +130,6 @@
   (check-equal? (failure "entry.move" (hasheq 'from "../a" 'to "a" 'deleteOutput #t)) 'bad_request)
   (check-equal? (failure "entry.delete" (hasheq 'path "../a" 'deleteOutput #t)) 'bad_request)
   (check-equal? (failure "entry.delete" (hasheq 'path "a" 'deleteOutput "yes")) 'bad_request)
+  (for ([example (list "x" (hasheq 'source "x") (hasheq 'source "x" 'at -1 'inline #t) (hasheq 'source "x" 'at #f 'inline #f 'more 1))])
+    (check-equal? (failure "document.preview" (hasheq 'path "a.html.pm" 'text "" 'example example)) 'bad_request))
   (check-equal? (failure "file.write" (hasheq 'path "a" 'content #f 'baseVersion #f)) 'bad_request))

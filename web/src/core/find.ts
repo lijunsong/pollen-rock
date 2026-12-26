@@ -1,0 +1,73 @@
+import { commands } from './commands';
+import { joinPath, nameOf } from './paths';
+import { count } from './words';
+import type { Workspace } from './workspace';
+
+export interface Found {
+  readonly id: string;
+  readonly group: 'Commands' | 'Files' | 'Tags';
+  readonly title: string;
+  readonly detail: string;
+  run(): unknown;
+}
+
+const MOST_PER_GROUP = 8;
+
+/** Everything that matches what was typed in the search box, best matches first. */
+export function find(workspace: Workspace, query: string): Found[] {
+  const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
+  const best = (candidates: readonly Found[], textOf: (found: Found) => string) =>
+    candidates
+      .map((found) => ({ found, rank: rankOf(textOf(found).toLowerCase(), words) }))
+      .filter(({ rank }) => rank > 0)
+      .sort((a, b) => b.rank - a.rank)
+      .slice(0, words.length === 0 ? MOST_PER_GROUP / 2 : MOST_PER_GROUP)
+      .map(({ found }) => found);
+
+  const { index } = workspace.library.state.get();
+  return [
+    ...best(
+      commands
+        .filter((command) => command.hidden !== true && command.isEnabled(workspace))
+        .map((command) => ({
+          id: command.id, group: 'Commands', title: command.title, detail: command.group, run: () => command.run(workspace),
+        })),
+      ({ title, detail }) => `${title} ${detail}`,
+    ),
+    ...best(
+      filesOf(workspace).map((path) => ({
+        id: `file ${path}`, group: 'Files', title: nameOf(path), detail: path, run: () => workspace.open(path),
+      })),
+      ({ title }) => title,
+    ),
+    ...best(
+      index.tags.map((tag) => ({
+        id: `tag ${tag.id}`,
+        group: 'Tags',
+        title: tag.name,
+        detail: count(tag.uses.length, 'use'),
+        run: () => { workspace.showTag(tag.id); },
+      })),
+      ({ title }) => title,
+    ),
+  ];
+}
+
+/** 0 if a word is missing. More if words are found at the start of a name. */
+function rankOf(text: string, words: readonly string[]): number {
+  let rank = 1;
+  for (const word of words) {
+    const at = text.indexOf(word);
+    if (at < 0) return 0;
+    rank += at === 0 ? 3 : /[^\p{L}\p{N}]/u.test(text[at - 1] ?? '') ? 2 : 1;
+  }
+  return rank;
+}
+
+/** Sources, and whatever else has been listed so far. Open files come first. */
+function filesOf(workspace: Workspace): string[] {
+  const { tabs, directories } = workspace.state.get();
+  const listed = [...directories].flatMap(([directory, entries]) =>
+    entries.filter(({ kind }) => kind === 'file').map(({ name }) => joinPath(directory, name)));
+  return [...new Set([...tabs.map((tab) => tab.path), ...workspace.library.paths, ...listed])];
+}

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Entry } from '../protocol/messages';
 import { getCommand, type CommandId } from './commands';
 import { FakeApi } from './fakeApi';
+import { NEW_KINDS, newEntry, type NewKind } from './newFile';
 import { Workspace } from './workspace';
 
 let api: FakeApi;
@@ -19,6 +20,12 @@ afterEach(() => vi.useRealTimers());
 const settle = () => vi.advanceTimersByTimeAsync(2000);
 const state = () => workspace.state.get();
 const run = (id: CommandId) => getCommand(id).run(workspace);
+const create = (kind: NewKind['id'], directory: string, name: string) => {
+  const found = NEW_KINDS.find(({ id }) => id === kind);
+  if (!found) throw new Error(kind);
+  void run('entry.create');
+  return workspace.create(newEntry(found, directory, name));
+};
 const openText = () => state().document?.state.get().text;
 
 /** What the tree shows, with directories ending in "/". */
@@ -59,57 +66,96 @@ describe('opening', () => {
   });
 });
 
+describe('tabs', () => {
+  const paths = () => state().tabs.map(({ path }) => path);
+
+  it('keep files open, with what was typed', async () => {
+    await workspace.open('a.html.pm');
+    const first = state().document;
+    await workspace.open('b.txt');
+    await workspace.open('a.html.pm');
+    expect(state().document).toBe(first);
+    expect(paths()).toEqual(['a.html.pm', 'b.txt']);
+  });
+
+  it('show the one next to a closed one, which is saved', async () => {
+    await workspace.open('a.html.pm');
+    await workspace.open('b.txt');
+    await workspace.open('notes/n.html.pm');
+    await workspace.open('b.txt');
+    state().document?.edit('two');
+    await run('document.close');
+    expect(api.files.get('b.txt')).toBe('two');
+    expect(state().document?.path).toBe('notes/n.html.pm');
+    await run('document.close');
+    await run('document.close');
+    expect(state()).toMatchObject({ tabs: [], document: null, page: null });
+  });
+
+  it('leave the last page visible beside a file without one', async () => {
+    await workspace.open('a.html.pm');
+    await workspace.open('b.txt');
+    expect(state().page?.path).toBe('a.html.pm');
+  });
+});
+
 describe('creating', () => {
   it('starts in the directory of what is selected', async () => {
-    void run('file.create');
-    expect(state().prompt).toMatchObject({ path: '' });
+    void run('entry.create');
+    expect(state().dialog).toMatchObject({ kind: 'new', directory: '' });
     await workspace.open('notes/n.html.pm');
-    void run('file.create');
-    expect(state().prompt).toMatchObject({ path: 'notes/' });
+    void run('entry.create');
+    expect(state().dialog).toMatchObject({ directory: 'notes' });
     await workspace.toggleDirectory('notes/old');
-    void run('directory.create');
-    expect(state().prompt).toMatchObject({ path: 'notes/old/' });
+    void run('entry.create');
+    expect(state().dialog).toMatchObject({ directory: 'notes/old' });
   });
 
   it('makes a file, shows it in the tree and opens it', async () => {
-    void run('file.create');
-    await workspace.answer('notes/old/new.html.pm');
-    expect(state().prompt).toBeNull();
+    await create('page', 'notes/old', 'new');
+    expect(state().dialog).toBeNull();
     expect(tree()).toContain('notes/old/new.html.pm');
     expect(openText()).toBe('#lang pollen\n\n');
-    void run('file.create');
-    await workspace.answer('plain.txt');
+    await create('page', '', 'plain.txt');
     expect(openText()).toBe('');
   });
 
   it('makes a directory and selects it', async () => {
-    void run('directory.create');
-    await workspace.answer('notes/more');
+    await create('folder', 'notes', 'more');
     expect(tree()).toContain('notes/more/');
     expect(state().selected).toEqual({ path: 'notes/more', kind: 'directory' });
   });
 
   it('keeps asking when that fails', async () => {
-    void run('file.create');
-    await workspace.answer('b.txt');
-    expect(state().prompt).toMatchObject({ kind: 'newFile', error: 'b.txt already exists' });
+    await create('page', '', 'b.txt');
+    expect(state().dialog).toMatchObject({ kind: 'new', error: 'b.txt already exists' });
     expect(api.files.get('b.txt')).toBe('bee');
-    await workspace.answer('c.txt');
-    expect(state().prompt).toBeNull();
+    await create('page', '', 'c.txt');
+    expect(state().dialog).toBeNull();
   });
 
-  it('answers once when Enter is pressed twice', async () => {
-    void run('file.create');
-    await Promise.all([workspace.answer('c.txt'), workspace.answer('c.txt')]);
-    expect(state().prompt).toBeNull();
+  it('makes one file when Enter is pressed twice', async () => {
+    await Promise.all([create('page', '', 'c.txt'), create('page', '', 'c.txt')]);
     expect(state().document?.path).toBe('c.txt');
+    expect(state().notice).toBeNull();
+  });
+
+  it('copies a file under a free name', async () => {
+    await workspace.open('a.html.pm');
+    state().document?.edit('two');
+    await run('entry.duplicate');
+    expect(api.files.get('a-copy.html.pm')).toBe('two');
+    expect(state().document?.path).toBe('a-copy.html.pm');
+    workspace.select({ path: 'a.html.pm', kind: 'file' });
+    await run('entry.duplicate');
+    expect(state().document?.path).toBe('a-copy2.html.pm');
   });
 });
 
 describe('moving', () => {
   async function move(to: string) {
     void run('entry.move');
-    await workspace.answer(to);
+    await workspace.moveTo(to);
   }
 
   it('keeps the open document, saving it first', async () => {
@@ -132,7 +178,7 @@ describe('moving', () => {
     let release = () => {};
     api.gate = new Promise((resolve) => (release = resolve));
     void run('entry.move');
-    const answered = workspace.answer('z.html.pm');
+    const answered = workspace.moveTo('z.html.pm');
     await vi.advanceTimersByTimeAsync(0);
     document?.edit('typed during the move');
     await settle();
@@ -162,10 +208,22 @@ describe('moving', () => {
     expect(state().document?.state.get()).toMatchObject({ buildable: false, trace: null, preview: null });
   });
 
+  it('moves into a directory it is dropped on, unless there is one like it', async () => {
+    await workspace.open('a.html.pm');
+    await workspace.moveInto('a.html.pm', 'notes');
+    expect(state().document?.path).toBe('notes/a.html.pm');
+    await workspace.moveInto('notes', 'notes/old'); // makes no sense
+    expect(tree()).toContain('notes/a.html.pm');
+    api.files.set('a.html.pm', 'another');
+    await workspace.moveInto('a.html.pm', 'notes');
+    expect(state().notice).toBe('notes/a.html.pm already exists');
+    expect(api.files.get('notes/a.html.pm')).toBe('one');
+  });
+
   it('changes nothing if the name is taken', async () => {
     await workspace.open('a.html.pm');
     await move('b.txt');
-    expect(state().prompt).toMatchObject({ kind: 'move', error: 'b.txt already exists' });
+    expect(state().dialog).toMatchObject({ kind: 'move', error: 'b.txt already exists' });
     expect(state().document?.path).toBe('a.html.pm');
     state().document?.edit('still saved');
     await settle();
@@ -182,22 +240,22 @@ describe('rendered files', () => {
 
   it('go when their source is deleted or renamed, after saying so', async () => {
     void run('entry.move');
-    expect(state().prompt).toMatchObject({ output: 'a.html' });
-    await workspace.answer('z.html.pm');
+    expect(state().dialog).toMatchObject({ output: 'a.html' });
+    await workspace.moveTo('z.html.pm');
     expect(tree()).toEqual(['notes/', 'b.txt', 'z.html.pm']);
     api.files.set('z.html', '<p>one</p>');
     await workspace.refresh();
     void run('entry.delete');
-    expect(state().prompt).toMatchObject({ output: 'z.html' });
-    await workspace.answer();
+    expect(state().dialog).toMatchObject({ output: 'z.html' });
+    await workspace.confirmDelete();
     expect(tree()).toEqual(['notes/', 'b.txt']);
   });
 
   it('stay if the setting is off', async () => {
     workspace.settings.update({ deleteOutput: false });
     void run('entry.delete');
-    expect(state().prompt).toMatchObject({ output: null });
-    await workspace.answer();
+    expect(state().dialog).toMatchObject({ output: null });
+    await workspace.confirmDelete();
     expect(tree()).toEqual(['notes/', 'a.html', 'b.txt']);
   });
 });
@@ -206,8 +264,8 @@ describe('deleting', () => {
   it('asks first', async () => {
     await workspace.open('a.html.pm');
     void run('entry.delete');
-    expect(state().prompt).toEqual({ kind: 'delete', path: 'a.html.pm', entry: 'file', output: null, error: null });
-    workspace.dismissPrompt();
+    expect(state().dialog).toEqual({ kind: 'delete', path: 'a.html.pm', entry: 'file', output: null, error: null });
+    workspace.closeDialog();
     await settle();
     expect(api.files.has('a.html.pm')).toBe(true);
     expect(state().document?.path).toBe('a.html.pm');
@@ -217,10 +275,10 @@ describe('deleting', () => {
     await workspace.open('a.html.pm');
     state().document?.edit('not saved yet');
     void run('entry.delete');
-    await workspace.answer();
+    await workspace.confirmDelete();
     await settle();
     expect(api.files.has('a.html.pm')).toBe(false);
-    expect(state()).toMatchObject({ document: null, selected: null, prompt: null, notice: null });
+    expect(state()).toMatchObject({ document: null, selected: null, dialog: null, notice: null });
     expect(tree()).toEqual(['notes/', 'b.txt']);
   });
 
@@ -228,8 +286,8 @@ describe('deleting', () => {
     await workspace.open('notes/old/o.txt');
     await workspace.toggleDirectory('notes');
     void run('entry.delete');
-    expect(state().prompt).toMatchObject({ kind: 'delete', entry: 'directory' });
-    await workspace.answer();
+    expect(state().dialog).toMatchObject({ kind: 'delete', entry: 'directory' });
+    await workspace.confirmDelete();
     expect(state().document).toBeNull();
     expect([...api.files.keys()]).toEqual(['a.html.pm', 'b.txt']);
     expect(tree()).toEqual(['a.html.pm', 'b.txt']);
@@ -239,7 +297,7 @@ describe('deleting', () => {
     await workspace.open('a.html.pm');
     await workspace.toggleDirectory('notes');
     void run('entry.delete');
-    await workspace.answer();
+    await workspace.confirmDelete();
     expect(state().document?.path).toBe('a.html.pm');
   });
 
@@ -247,8 +305,8 @@ describe('deleting', () => {
     await workspace.open('a.html.pm');
     void run('entry.delete');
     vi.spyOn(api, 'delete').mockRejectedValueOnce(new TypeError('fetch failed'));
-    await workspace.answer();
-    expect(state().prompt?.error).toContain('Cannot reach the server');
+    await workspace.confirmDelete();
+    expect(state().dialog).toMatchObject({ error: expect.stringContaining('Cannot reach the server') as string });
     expect(state().document?.path).toBe('a.html.pm');
   });
 });
@@ -286,6 +344,19 @@ describe('watching', () => {
     expect(api.builds).toHaveLength(1);
     await report({ modified: ['b.txt', 'pollen.rkt', 'template.html.p'] });
     expect(api.builds).toHaveLength(2);
+  });
+
+  it('builds when a file that pollen.rkt requires changes, hidden tabs once they are shown', async () => {
+    api.files.set('pollen.rkt', '(require "conf/tags.rkt")').set('conf/tags.rkt', '(define (x) 1)');
+    await workspace.library.load();
+    await workspace.open('a.html.pm');
+    await workspace.open('notes/n.html.pm');
+    await settle();
+    expect(api.builds).toHaveLength(2);
+    await report({ modified: ['conf/tags.rkt'] });
+    expect(api.builds.slice(2).map(({ path }) => path)).toEqual(['notes/n.html.pm']);
+    await workspace.open('a.html.pm');
+    expect(api.builds.slice(3).map(({ path }) => path)).toEqual(['a.html.pm']);
   });
 
   it('does not build for anything else', async () => {

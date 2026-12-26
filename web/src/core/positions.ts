@@ -5,6 +5,35 @@ export interface Span {
   readonly to: number;
 }
 
+/** Replaces the text of a span. */
+export interface Change extends Span {
+  readonly insert: string;
+}
+
+/** The one change that turns `before` into `after`, or null if they are the same. */
+export function difference(before: string, after: string): Change | null {
+  if (before === after) return null;
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+}
+
+export function applyChange(text: string, { from, to, insert }: Change): string {
+  return text.slice(0, from) + insert + text.slice(to);
+}
+
+/** Counts in code points, as the server does. */
+export function toCodePoints(text: string, position: number): number {
+  return Array.from(text.slice(0, position)).length;
+}
+
+export function lineAt(text: string, position: number): number {
+  return text.slice(0, position).split('\n').length;
+}
+
 /**
  * Converts the server's ranges, counted in code points, to positions in a
  * JavaScript string, where characters such as emoji take two units.

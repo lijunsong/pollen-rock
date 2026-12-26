@@ -35,8 +35,31 @@
     ;; that can be stopped; rendering here again could hang the server.
     (unless (and (assq 'built (url-query (request-uri req)))
                  (file-exists? filepath))
-      (render-from-source-or-output-path filepath))
+      (render-alone filepath))
     (next-dispatcher)))
+
+;; A page asks for all its files at once. Rendering them at the same time fails
+;; while the project's code is not loaded yet, such as right after a restart.
+;;
+;; The server kills the thread of a request when the client leaves, even if it
+;; holds a lock. So the lock belongs to a thread that is not part of the request.
+(define render-lock (make-semaphore 1))
+(define server-custodian (current-custodian))
+(define/contract (render-alone path)
+  (-> path? void?)
+  (define problem #f)
+  (define rendering
+    (parameterize ([current-custodian server-custodian])
+      (thread
+       (λ ()
+         (with-handlers ([(λ (e) #t) (λ (e) (set! problem e))])
+           (call-with-semaphore/enable-break
+            render-lock
+            (λ () (render-from-source-or-output-path path))))))))
+  (parameterize ([current-custodian server-custodian])
+    (thread (λ () (unless (sync/timeout (build-seconds) rendering) (break-thread rendering)))))
+  (thread-wait rendering)
+  (when problem (raise problem)))
 
 (define/contract (editor-handler req url-parts)
   (-> request? (listof string?) response?)
@@ -59,6 +82,7 @@
                     [#".js" #"text/javascript; charset=utf-8"]
                     [#".css" #"text/css; charset=utf-8"]
                     [#".svg" #"image/svg+xml"]
+                    [#".woff2" #"font/woff2"]
                     [_ #"application/octet-stream"])
       (lambda (out) (write-bytes (file->bytes file) out)))]
     [else

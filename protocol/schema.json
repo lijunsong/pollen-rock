@@ -2,22 +2,27 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/lijunsong/pollen-rock/protocol",
   "title": "Protocol",
-  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
+  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "ProjectListParams", "ProjectListResult",
-    "ProjectWatchParams", "WatchEvent",
+    "WatchEvent", "ProjectSourcesResult", "RenderEvent",
+    "ServerStatusResult", "NoParams",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
     "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
-    "DocumentBuildParams", "BuildEvent", "ErrorResult"
+    "DocumentBuildParams", "BuildEvent",
+    "DocumentPreviewParams", "DocumentPreviewResult", "ErrorResult"
   ],
   "properties": {
     "ProjectListParams": { "$ref": "#/definitions/ProjectListParams" },
     "ProjectListResult": { "$ref": "#/definitions/ProjectListResult" },
-    "ProjectWatchParams": { "$ref": "#/definitions/ProjectWatchParams" },
     "WatchEvent": { "$ref": "#/definitions/WatchEvent" },
+    "ProjectSourcesResult": { "$ref": "#/definitions/ProjectSourcesResult" },
+    "RenderEvent": { "$ref": "#/definitions/RenderEvent" },
+    "ServerStatusResult": { "$ref": "#/definitions/ServerStatusResult" },
+    "NoParams": { "$ref": "#/definitions/NoParams" },
     "FileReadParams": { "$ref": "#/definitions/FileReadParams" },
     "FileReadResult": { "$ref": "#/definitions/FileReadResult" },
     "FileWriteParams": { "$ref": "#/definitions/FileWriteParams" },
@@ -28,6 +33,8 @@
     "EmptyResult": { "$ref": "#/definitions/EmptyResult" },
     "DocumentBuildParams": { "$ref": "#/definitions/DocumentBuildParams" },
     "BuildEvent": { "$ref": "#/definitions/BuildEvent" },
+    "DocumentPreviewParams": { "$ref": "#/definitions/DocumentPreviewParams" },
+    "DocumentPreviewResult": { "$ref": "#/definitions/DocumentPreviewResult" },
     "ErrorResult": { "$ref": "#/definitions/ErrorResult" }
   },
   "definitions": {
@@ -75,7 +82,7 @@
       }
     },
 
-    "ProjectWatchParams": { "type": "object", "additionalProperties": false },
+    "NoParams": { "type": "object", "additionalProperties": false },
     "WatchEvent": {
       "description": "project.watch reports changes to files until the client leaves. It never ends by itself.",
       "oneOf": [{ "$ref": "#/definitions/ReadyEvent" }, { "$ref": "#/definitions/ChangedEvent" }]
@@ -98,6 +105,64 @@
         "added": { "type": "array", "items": { "$ref": "#/definitions/Path" } },
         "removed": { "type": "array", "items": { "$ref": "#/definitions/Path" } },
         "modified": { "type": "array", "items": { "$ref": "#/definitions/Path" } }
+      }
+    },
+
+    "ProjectSourcesResult": {
+      "description": "Every file written in Pollen or Racket, from which the editor learns the project's tags. Large files and files that are not text are left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "content"],
+            "properties": { "path": { "$ref": "#/definitions/Path" }, "content": { "type": "string" } }
+          }
+        }
+      }
+    },
+
+    "RenderEvent": {
+      "description": "project.render renders every page that is out of date, one by one. The last event is always \"done\". To stop, close the connection.",
+      "oneOf": [
+        { "$ref": "#/definitions/TotalEvent" },
+        { "$ref": "#/definitions/RenderedEvent" },
+        { "$ref": "#/definitions/DoneEvent" }
+      ]
+    },
+    "TotalEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "pages"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "total" },
+        "pages": { "description": "How many \"rendered\" events will follow.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "RenderedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "path", "error"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "rendered" },
+        "path": { "description": "The source.", "allOf": [{ "$ref": "#/definitions/Path" }] },
+        "error": { "description": "What went wrong, or null.", "type": ["string", "null"] }
+      }
+    },
+
+    "ServerStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startedAt", "project"],
+      "properties": {
+        "startedAt": { "description": "In milliseconds since 1970. Changes when server.restart is done.", "type": "integer" },
+        "project": { "description": "The name of the project's directory.", "type": "string", "minLength": 1 }
       }
     },
 
@@ -321,6 +386,38 @@
         },
         "message": { "type": "string" },
         "ranges": { "description": "Where in this document, if known.", "type": "array", "items": { "$ref": "#/definitions/Range" } }
+      }
+    },
+
+    "DocumentPreviewParams": {
+      "description": "Renders text that need not be saved, with an example put in it, and writes nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "text", "example"],
+      "properties": {
+        "path": { "description": "The file that the text is for. It decides which pollen.rkt and template apply.", "allOf": [{ "$ref": "#/definitions/Path" }] },
+        "text": { "type": "string" },
+        "example": { "$ref": "#/definitions/Example" }
+      }
+    },
+    "Example": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "at", "inline"],
+      "properties": {
+        "source": { "description": "Pollen markup.", "type": "string" },
+        "at": { "description": "Where in the text to put it, counted like Range, or null for the end.", "type": ["integer", "null"], "minimum": 0 },
+        "inline": { "description": "Whether it is part of a sentence, not a paragraph of its own.", "type": "boolean" }
+      }
+    },
+    "DocumentPreviewResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["html", "value", "error"],
+      "properties": {
+        "html": { "description": "The page. The example is in an element with the attribute data-pollen-rock-example. null if the example failed.", "type": ["string", "null"] },
+        "value": { "description": "What the example evaluates to. null if it failed.", "anyOf": [{ "$ref": "#/definitions/Value" }, { "type": "null" }] },
+        "error": { "description": "Why the example failed. If it did not, what is wrong with the rest of the page: the example is then on an empty one.", "type": ["string", "null"] }
       }
     },
 

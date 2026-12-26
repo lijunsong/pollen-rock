@@ -4,11 +4,11 @@ import { HttpApi } from './core/api';
 import { storedSettings } from './core/settings';
 import { Workspace } from './core/workspace';
 import { App } from './ui/App';
+import '@fontsource-variable/fira-code/wght.css';
+import '@fontsource-variable/schibsted-grotesk/wght.css';
 import './ui/styles.css';
 
 const workspace = new Workspace(new HttpApi(), storedSettings(localStorage));
-void workspace.refresh();
-
 // Watch only while the page can be seen: each watching page keeps a connection
 // open, and browsers allow about six of those to one server.
 let watching = new AbortController();
@@ -19,7 +19,8 @@ function watchWhileVisible(): void {
   void workspace.watch(watching.signal);
 }
 document.addEventListener('visibilitychange', watchWhileVisible);
-watchWhileVisible();
+if (document.hidden) void workspace.start(); // watching starts with this too
+else watchWhileVisible();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');

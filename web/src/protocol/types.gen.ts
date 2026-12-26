@@ -13,6 +13,10 @@ export type Seq = number;
  */
 export type Path = string;
 /**
+ * project.render renders every page that is out of date, one by one. The last event is always "done". To stop, close the connection.
+ */
+export type RenderEvent = TotalEvent | RenderedEvent | DoneEvent;
+/**
  * SHA-256 of the file's bytes, in lowercase hex.
  */
 export type Version = string;
@@ -51,13 +55,16 @@ export type Value = StringValue | NumberValue | BooleanValue | SymbolValue | Voi
 export type ErrorCode = "bad_request" | "not_found" | "conflict" | "not_text" | "not_buildable" | "internal";
 
 /**
- * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
+ * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
  */
 export interface Protocol {
   ProjectListParams: ProjectListParams;
   ProjectListResult: ProjectListResult;
-  ProjectWatchParams: ProjectWatchParams;
   WatchEvent: WatchEvent;
+  ProjectSourcesResult: ProjectSourcesResult;
+  RenderEvent: RenderEvent;
+  ServerStatusResult: ServerStatusResult;
+  NoParams: NoParams;
   FileReadParams: FileReadParams;
   FileReadResult: FileReadResult;
   FileWriteParams: FileWriteParams;
@@ -68,6 +75,8 @@ export interface Protocol {
   EmptyResult: EmptyResult;
   DocumentBuildParams: DocumentBuildParams;
   BuildEvent: BuildEvent;
+  DocumentPreviewParams: DocumentPreviewParams;
+  DocumentPreviewResult: DocumentPreviewResult;
   ErrorResult: ErrorResult;
 }
 export interface ProjectListParams {
@@ -83,7 +92,6 @@ export interface Entry {
   name: string;
   kind: "file" | "directory";
 }
-export interface ProjectWatchParams {}
 /**
  * Changes from now on will be reported. Comes first; the client should catch up with what it missed before.
  */
@@ -101,6 +109,50 @@ export interface ChangedEvent {
   removed: Path[];
   modified: Path[];
 }
+/**
+ * Every file written in Pollen or Racket, from which the editor learns the project's tags. Large files and files that are not text are left out.
+ */
+export interface ProjectSourcesResult {
+  files: {
+    path: Path;
+    content: string;
+  }[];
+}
+export interface TotalEvent {
+  seq: Seq;
+  type: "total";
+  /**
+   * How many "rendered" events will follow.
+   */
+  pages: number;
+}
+export interface RenderedEvent {
+  seq: Seq;
+  type: "rendered";
+  /**
+   * The source.
+   */
+  path: Path;
+  /**
+   * What went wrong, or null.
+   */
+  error: string | null;
+}
+export interface DoneEvent {
+  seq: Seq;
+  type: "done";
+}
+export interface ServerStatusResult {
+  /**
+   * In milliseconds since 1970. Changes when server.restart is done.
+   */
+  startedAt: number;
+  /**
+   * The name of the project's directory.
+   */
+  project: string;
+}
+export interface NoParams {}
 export interface FileReadParams {
   path: Path;
 }
@@ -242,10 +294,6 @@ export interface PreviewEvent {
    */
   output: Path;
 }
-export interface DoneEvent {
-  seq: Seq;
-  type: "done";
-}
 export interface BuildErrorEvent {
   seq: Seq;
   type: "error";
@@ -258,6 +306,45 @@ export interface BuildErrorEvent {
    * Where in this document, if known.
    */
   ranges: Range[];
+}
+/**
+ * Renders text that need not be saved, with an example put in it, and writes nothing.
+ */
+export interface DocumentPreviewParams {
+  /**
+   * The file that the text is for. It decides which pollen.rkt and template apply.
+   */
+  path: Path;
+  text: string;
+  example: Example;
+}
+export interface Example {
+  /**
+   * Pollen markup.
+   */
+  source: string;
+  /**
+   * Where in the text to put it, counted like Range, or null for the end.
+   */
+  at: number | null;
+  /**
+   * Whether it is part of a sentence, not a paragraph of its own.
+   */
+  inline: boolean;
+}
+export interface DocumentPreviewResult {
+  /**
+   * The page. The example is in an element with the attribute data-pollen-rock-example. null if the example failed.
+   */
+  html: string | null;
+  /**
+   * What the example evaluates to. null if it failed.
+   */
+  value: Value | null;
+  /**
+   * Why the example failed. If it did not, what is wrong with the rest of the page: the example is then on an empty one.
+   */
+  error: string | null;
 }
 export interface ErrorResult {
   error: {

@@ -20,7 +20,8 @@
          directory-create
          entry-move
          entry-delete
-         buildable?)
+         buildable?
+         project-lock)
 
 (define/contract (buildable? path)
   (-> path-string? boolean?)

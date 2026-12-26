@@ -52,6 +52,11 @@ export function parse(text: string, commandChar = DEFAULT_COMMAND_CHAR): ParseRe
   return new Parser(text, commandChar).document();
 }
 
+/** The expressions of a Racket file, or those inside a list or vector in it. */
+export function expressions(text: string, list?: Span): Datum[] {
+  return new Parser(text, DEFAULT_COMMAND_CHAR).expressions(list);
+}
+
 /** The commands around a position, outermost first. */
 export function commandsAt(result: ParseResult, position: number): Command[] {
   const path: Command[] = [];
@@ -64,6 +69,11 @@ export function commandsAt(result: ParseResult, position: number): Command[] {
     path.push(node);
     nodes = node.children;
   }
+}
+
+/** The command that starts at a position. */
+export function commandFrom(result: ParseResult, position: number): Command | undefined {
+  return allCommands(result.nodes).find(({ from }) => from === position);
 }
 
 /** Every command in the document, outer ones before those inside them. */
@@ -103,6 +113,21 @@ class Parser {
       else this.position++;
     }
     return { nodes, errors: this.errors };
+  }
+
+  expressions(list?: Span): Datum[] {
+    const start = list ? this.text.slice(list.from, list.to).search(/[([{]/) : -1;
+    if (list && start < 0) return [];
+    this.position = list ? list.from + start + 1 : (LANG_LINE.exec(this.text)?.[0].length ?? 0);
+    const end = list ? list.to - 1 : this.text.length;
+    const found: Datum[] = [];
+    for (;;) {
+      this.whitespaceAndComments([], false);
+      if (this.position >= end) return found;
+      const from = this.position;
+      if (this.datum([], false)) found.push({ from, to: this.position });
+      else this.position++; // a stray ")"
+    }
   }
 
   // ------------------------------------------------------------ helpers

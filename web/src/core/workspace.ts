@@ -1,72 +1,203 @@
 import type { ChangedEvent, Entry } from '../protocol/messages';
-import { isNotFound, type Api } from './api';
-import { DocumentSession, messageOf } from './document';
-import { affects, ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf } from './paths';
+import { ActivityLog } from './activity';
+import type { Api } from './api';
+import { currentTrace, DocumentSession } from './document';
+import { DraftRunner, PreviewQueue } from './draft';
+import { isConflict, isNotFound, messageOf } from './errors';
+import { TagLibrary } from './library';
+import type { NewEntry } from './newFile';
+import { ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
+import type { Span } from './positions';
+import { ServerControl } from './server';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
+import type { Trace } from './trace';
 
 const RECONNECT_DELAY = 2000;
+
+export type Screen = 'files' | 'write' | 'tags' | 'server';
+export type Layout = 'source' | 'both' | 'page';
 
 export interface WorkspaceState {
   /** Entries of every directory that has been opened, by path; "" is the root. */
   readonly directories: ReadonlyMap<string, readonly Entry[]>;
   readonly expanded: ReadonlySet<string>;
+  /** Files stay in one place, so that switching keeps undo and scrolling. */
+  readonly tabs: readonly DocumentSession[];
   readonly document: DocumentSession | null;
+  /** The document whose page is shown: the last one that has a page. */
+  readonly page: DocumentSession | null;
   /** The file or directory last clicked, which commands such as Delete are about. */
-  readonly selected: { readonly path: string; readonly kind: Entry['kind'] } | null;
-  readonly prompt: Prompt | null;
+  readonly selected: Selection | null;
+  /** "files" is a screen of its own only where there is no room for a side bar. */
+  readonly screen: Screen;
+  readonly layout: Layout;
+  /** The tag shown on the screen of tags, by its id. */
+  readonly tag: string | null;
+  readonly dialog: Dialog | null;
   /** Something the user should know, shown until dismissed. */
   readonly notice: string | null;
 }
 
-/** A question for the user. The user interface passes the reply to `answer`. */
-export type Prompt = {
-  /** Why the last reply did not work. */
-  readonly error: string | null;
-  /** What this is about. For something new, how its path may start. */
+export interface Selection {
   readonly path: string;
-} & (
-  | { readonly kind: 'newFile' | 'newDirectory' }
-  | { readonly kind: 'move'; readonly output: string | null }
-  | { readonly kind: 'delete'; readonly entry: Entry['kind']; readonly output: string | null }
-); // `output`: the rendered file that will be deleted too
+  readonly kind: Entry['kind'];
+}
+
+/** Something in front of everything else. */
+export type Dialog =
+  | { readonly kind: 'find' | 'settings' }
+  | { readonly kind: 'new'; readonly directory: string; readonly error: string | null }
+  | { readonly kind: 'move'; readonly path: string; readonly output: string | null; readonly error: string | null }
+  | {
+      readonly kind: 'delete';
+      readonly path: string;
+      readonly entry: Entry['kind'];
+      readonly output: string | null;
+      readonly error: string | null;
+    }; // `output`: the rendered file that will be deleted too. `error`: why the last try did not work.
 
 /** The whole application, without its user interface. */
 export class Workspace {
   readonly state = new Store<WorkspaceState>({
     directories: new Map(),
     expanded: new Set(),
+    tabs: [],
     document: null,
+    page: null,
     selected: null,
-    prompt: null,
+    screen: 'write',
+    layout: 'both',
+    tag: null,
+    dialog: null,
     notice: null,
   });
+  readonly activity = new ActivityLog();
+  readonly server: ServerControl;
+  readonly library: TagLibrary;
+  readonly previews: PreviewQueue;
+  /** Shows a suggestion on the page before it is chosen. */
+  readonly draft: DraftRunner;
+  /** Documents to run when they are shown again, because something they use changed. */
+  readonly #stale = new Set<DocumentSession>();
   #opening = 0;
   #answering = false;
 
   constructor(
     readonly api: Api,
     readonly settings = new Store<Settings>(DEFAULT_SETTINGS),
-  ) {}
+  ) {
+    this.server = new ServerControl(api, this.activity);
+    this.library = new TagLibrary(api);
+    this.previews = new PreviewQueue(api);
+    this.draft = new DraftRunner(this.previews);
+  }
 
-  /** Opens a file after saving the current one. Stays put if that fails. */
-  async open(path: string): Promise<void> {
+  /** Reads what the first screen needs. */
+  async start(): Promise<void> {
+    await Promise.all([this.refresh(), this.server.check(), this.library.load()]);
+  }
+
+  // ------------------------------------------------------------ documents
+
+  /** Opens a file, at a place in it if given, after saving the current one. Stays put if that fails. */
+  async open(path: string, goal?: Span): Promise<void> {
     const request = ++this.#opening;
-    this.state.update({ selected: { path, kind: 'file' } });
-    const previous = this.state.get().document;
-    if (previous?.path === path) return;
+    this.state.update({ selected: { path, kind: 'file' }, screen: 'write' });
+    const { document: previous, tabs } = this.state.get();
+    if (previous?.path !== path) {
+      try {
+        await saved(previous);
+      } catch (error) {
+        this.#showError(error);
+        return;
+      }
+      if (request !== this.#opening) return; // another file was chosen meanwhile
+      const known = tabs.find((tab) => tab.path === path);
+      const document = known ?? new DocumentSession(path, this.api, this.#onBuilt);
+      this.draft.reset();
+      this.state.update({ tabs: known ? tabs : [...tabs, document], notice: null });
+      this.#show(document);
+      if (!known) await document.load();
+    }
+    const { document } = this.state.get();
+    if (document?.path !== path || request !== this.#opening) return;
+    this.#show(document); // now it is known whether it has a page
+    if (goal) {
+      if (this.state.get().layout === 'page') this.setLayout('both');
+      document.goTo(goal);
+    }
+  }
+
+  #show(document: DocumentSession): void {
+    const hasPage = document.state.get().buildable;
+    this.state.update({ document, ...(hasPage && { page: document }) });
+    if (this.#stale.delete(document)) void document.build();
+  }
+
+  /** Closes a tab after saving it, and shows the one next to it. */
+  async close(document: DocumentSession): Promise<void> {
     try {
-      await saved(previous);
+      await saved(document);
     } catch (error) {
       this.#showError(error);
       return;
     }
-    if (request !== this.#opening) return; // another file was chosen meanwhile
-    previous?.close();
-    const document = new DocumentSession(path, this.api);
-    this.state.update({ document, notice: null });
-    await document.load();
+    this.#drop([document]);
   }
+
+  #drop(gone: readonly DocumentSession[]): void {
+    const { tabs, document, page } = this.state.get();
+    for (const session of gone) {
+      session.close();
+      this.#stale.delete(session);
+    }
+    const left = tabs.filter((tab) => !gone.includes(tab));
+    const isShown = document !== null && !gone.includes(document);
+    const place = document ? tabs.indexOf(document) : 0;
+    const next = isShown ? document : (left[Math.min(place, left.length - 1)] ?? null);
+    this.state.update({
+      tabs: left,
+      document: next,
+      page: page && !gone.includes(page) ? page : null,
+      ...(!isShown && { selected: next && { path: next.path, kind: 'file' } }),
+    });
+    if (next) this.#show(next);
+  }
+
+  readonly #onBuilt = (document: DocumentSession, trace: Trace): void => {
+    const { path } = document;
+    // A build that started before a suggestion was chosen does not have it
+    if (document === this.state.get().page && currentTrace(document.state.get())) this.draft.built();
+    if (trace.error) {
+      this.activity.add(`${path}: ${trace.error.message}`, { path, position: trace.error.spans[0]?.from ?? null });
+    } else {
+      this.activity.add(`Rendered ${document.state.get().preview?.output ?? path}`);
+    }
+  };
+
+  /** Files with changes that are not saved yet. */
+  unsaved(): DocumentSession[] {
+    return this.state.get().tabs.filter((tab) => tab.isDirty());
+  }
+
+  // ------------------------------------------------------------ screens
+
+  showScreen(screen: Screen): void {
+    this.draft.reset();
+    this.state.update({ screen });
+  }
+
+  setLayout(layout: Layout): void {
+    this.state.update({ layout, screen: 'write' });
+  }
+
+  showTag(id: string | null): void {
+    this.showScreen('tags');
+    this.state.update({ tag: id });
+  }
+
+  // ------------------------------------------------------------ files
 
   async toggleDirectory(path: string): Promise<void> {
     this.state.update({ selected: { path, kind: 'directory' } });
@@ -83,6 +214,10 @@ export class Workspace {
     }
   }
 
+  select(selected: Selection): void {
+    this.state.update({ selected });
+  }
+
   /** Lists the project root and every expanded directory again. */
   refresh(): Promise<void> {
     return this.#fetch(['', ...this.state.get().expanded]);
@@ -90,55 +225,78 @@ export class Workspace {
 
   /** Follows changes that other programs make to the project, until aborted. */
   async watch(signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
+    const isOver = () => signal.aborted;
+    while (!isOver()) {
+      let connected = 0;
       try {
         for await (const event of this.api.watch(signal)) {
           if (event.type === 'changed') {
             await this.#follow(event);
           } else {
+            connected++;
             // Changes from here on are reported; look for those from before
-            await Promise.all([this.refresh(), this.state.get().document?.sync()]);
+            await Promise.all([this.start(), ...this.state.get().tabs.map((tab) => tab.sync())]);
           }
         }
       } catch {
-        // The server stopped, or we were told to. Anything else the user does
-        // will say so if the server is still gone.
+        // The server stopped, or we were told to
       }
+      if (isOver()) return;
+      if (connected > 0) this.server.lost();
       await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY));
     }
   }
 
-  async #follow({ added, removed, modified }: ChangedEvent): Promise<void> {
+  async #follow(event: ChangedEvent): Promise<void> {
+    const { added, removed, modified } = event;
+    const paths = [...added, ...removed, ...modified];
     // The directories that list something else now, or are gone themselves
     const touched = new Set([...added, ...removed].flatMap((path) => [path, parentOf(path)]));
-    await this.#fetch(['', ...this.state.get().expanded].filter((path) => touched.has(path)));
-    const { document } = this.state.get();
-    if (!document) return;
-    const paths = [...added, ...removed, ...modified];
-    const isNew = paths.includes(document.path) && (await document.sync());
-    // Building writes the output. If that is a template, it must not start a build.
-    const own = [document.path, outputOf(document.path)];
-    const isAffected = paths.some((path) => !own.includes(path) && affects(path, document.path));
-    // Unsaved changes will be built once they are saved
-    if (isAffected && !isNew && !document.isDirty()) void document.build();
+    const { index: before } = this.library.state.get();
+    await Promise.all([
+      this.#fetch(['', ...this.state.get().expanded].filter((path) => touched.has(path))),
+      this.library.follow(event),
+    ]);
+    const { index } = this.library.state.get();
+    const { tabs, document, page } = this.state.get();
+    for (const tab of tabs) {
+      const isNew = paths.includes(tab.path) && (await tab.sync());
+      if (isNew) this.activity.add(`Loaded ${tab.path}, which another program changed`);
+      // Building writes the output. If that is a template, it must not start a build.
+      const own = [tab.path, outputOf(tab.path)];
+      const isAffected = paths.some((path) => !own.includes(path) && (before.affects(path, tab.path) || index.affects(path, tab.path)));
+      // Unsaved changes will be built once they are saved
+      if (!isAffected || isNew || tab.isDirty()) continue;
+      if (tab === document || tab === page) void tab.build();
+      else this.#stale.add(tab);
+    }
+    if (paths.some((path) => path.endsWith('.rkt'))) this.draft.refresh();
   }
 
   dismissNotice(): void {
     this.state.update({ notice: null });
   }
 
-  /** Asks for the path of something new, next to or inside what is selected. */
-  askForNew(kind: 'newFile' | 'newDirectory'): void {
+  openDialog(kind: 'find' | 'settings'): void {
+    this.state.update({ dialog: { kind } });
+  }
+
+  closeDialog(): void {
+    this.state.update({ dialog: null });
+  }
+
+  /** Asks what to make, next to or inside what is selected. */
+  askForNew(): void {
     const { selected } = this.state.get();
     const directory = selected?.kind === 'directory' ? selected.path : parentOf(selected?.path ?? '');
-    this.state.update({ prompt: { kind, path: joinPath(directory, ''), error: null } });
+    this.state.update({ dialog: { kind: 'new', directory, error: null } });
   }
 
   /** Asks where to move what is selected. */
   askForMove(): void {
     const path = this.state.get().selected?.path;
     if (path === undefined) return;
-    this.state.update({ prompt: { kind: 'move', path, output: this.#doomedOutput(path), error: null } });
+    this.state.update({ dialog: { kind: 'move', path, output: this.#doomedOutput(path), error: null } });
   }
 
   /** Asks whether to delete what is selected. */
@@ -146,7 +304,7 @@ export class Workspace {
     const { selected } = this.state.get();
     if (!selected) return;
     const { path, kind: entry } = selected;
-    this.state.update({ prompt: { kind: 'delete', path, entry, output: this.#doomedOutput(path), error: null } });
+    this.state.update({ dialog: { kind: 'delete', path, entry, output: this.#doomedOutput(path), error: null } });
   }
 
   /** The file that will be deleted together with a source, if there is one. */
@@ -157,72 +315,113 @@ export class Workspace {
     return entries.some(({ name }) => name === nameOf(output)) ? output : null;
   }
 
-  dismissPrompt(): void {
-    this.state.update({ prompt: null });
+  async create({ path, text }: NewEntry): Promise<void> {
+    const isDone = await this.#answer(() => (text === null ? this.api.createDirectory(path) : this.api.write(path, text, null)));
+    if (!isDone) return;
+    await this.#reveal(path);
+    if (text === null) this.select({ path, kind: 'directory' });
+    else await this.open(path);
   }
 
-  /**
-   * Does what the prompt was for, given a path if it asked for one. If that
-   * fails, the prompt stays and says why.
-   */
-  async answer(path = ''): Promise<void> {
-    const { prompt } = this.state.get();
-    if (!prompt || this.#answering) return;
+  async moveTo(to: string): Promise<void> {
+    const { dialog } = this.state.get();
+    if (dialog?.kind !== 'move') return;
+    if (await this.#answer(() => this.#move(dialog.path, to))) await this.#reveal(to);
+  }
+
+  async confirmDelete(): Promise<void> {
+    const { dialog } = this.state.get();
+    if (dialog?.kind !== 'delete') return;
+    if (await this.#answer(() => this.#delete(dialog.path))) await this.refresh();
+  }
+
+  /** Does what a dialog was for. If that fails, the dialog stays and says why. */
+  async #answer(action: () => Promise<unknown>): Promise<boolean> {
+    if (this.#answering) return false;
     this.#answering = true;
     try {
-      switch (prompt.kind) {
-        case 'newFile':
-          await this.api.write(path, initialText(path), null);
-          break;
-        case 'newDirectory':
-          await this.api.createDirectory(path);
-          break;
-        case 'move':
-          await this.#move(prompt.path, path);
-          break;
-        case 'delete':
-          await this.#delete(prompt.path);
-          break;
-        default:
-          prompt satisfies never;
-      }
-      this.state.update({ prompt: null });
+      await action();
+      this.closeDialog();
+      return true;
     } catch (error) {
-      this.state.update({ prompt: { ...prompt, error: messageOf(error) } });
-      return;
+      const { dialog } = this.state.get();
+      if (dialog && 'error' in dialog) this.state.update({ dialog: { ...dialog, error: messageOf(error) } });
+      return false;
     } finally {
       this.#answering = false;
     }
-    if (prompt.kind === 'delete') return this.refresh();
-    await this.#reveal(path);
-    if (prompt.kind === 'newFile') await this.open(path);
-    if (prompt.kind === 'newDirectory') this.state.update({ selected: { path, kind: 'directory' } });
+  }
+
+  /** Moves something into a directory, keeping its name. */
+  async moveInto(path: string, directory: string): Promise<void> {
+    const to = joinPath(directory, nameOf(path));
+    if (to === path || isWithin(directory, path)) return;
+    try {
+      await this.#move(path, to);
+      await this.#reveal(to);
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  /** Copies the selected file under a free name, and opens the copy. */
+  async duplicate(): Promise<void> {
+    const { selected, tabs } = this.state.get();
+    if (selected?.kind !== 'file') return;
+    try {
+      await saved(tabs.find((tab) => tab.path === selected.path) ?? null);
+      const { content } = await this.api.read(selected.path);
+      const { to } = stem(selected.path);
+      for (let n = 1; ; n++) {
+        const path = `${selected.path.slice(0, to)}-copy${n === 1 ? '' : String(n)}${selected.path.slice(to)}`;
+        try {
+          await this.api.write(path, content, null);
+        } catch (error) {
+          if (isConflict(error)) continue; // taken
+          throw error;
+        }
+        await this.refresh();
+        await this.open(path);
+        return;
+      }
+    } catch (error) {
+      this.#showError(error);
+    }
   }
 
   async #move(from: string, to: string): Promise<void> {
-    const { document } = this.state.get();
-    const move = () => this.api.move(from, to, this.settings.get().deleteOutput);
-    if (document && isWithin(document.path, from)) {
-      await saved(document);
-      await document.relocate(movedPath(document.path, from, to), move);
-    } else {
-      await move();
-    }
-    const { expanded, selected } = this.state.get();
+    const open = this.state.get().tabs.filter((tab) => isWithin(tab.path, from));
+    for (const tab of open) await saved(tab);
+    // One move, which every open file that is part of it waits for
+    let moving: Promise<void> | undefined;
+    const move = () => (moving ??= this.api.move(from, to, this.settings.get().deleteOutput));
+    if (open.length === 0) await move();
+    else await Promise.all(open.map((tab) => tab.relocate(movedPath(tab.path, from, to), move)));
+    const { expanded, selected, document } = this.state.get();
     this.state.update({
       expanded: new Set([...expanded].map((path) => movedPath(path, from, to))),
       selected: selected && { ...selected, path: movedPath(selected.path, from, to) },
     });
+    if (document && open.includes(document)) this.#show(document);
   }
 
   async #delete(path: string): Promise<void> {
     await this.api.delete(path, this.settings.get().deleteOutput);
-    const { document, selected } = this.state.get();
-    if (document && isWithin(document.path, path)) {
-      document.close();
-      this.state.update({ document: null });
-    }
+    this.#drop(this.state.get().tabs.filter((tab) => isWithin(tab.path, path)));
+    const { selected } = this.state.get();
     if (selected && isWithin(selected.path, path)) this.state.update({ selected: null });
+  }
+
+  // ------------------------------------------------------------ server
+
+  /** Forgets what Pollen saved and loads all Racket code again, for when a page looks wrong. */
+  async cleanAndRestart(): Promise<void> {
+    if (await this.server.clean()) await this.restartServer();
+  }
+
+  async restartServer(): Promise<void> {
+    if (!(await this.server.restart())) return;
+    await this.state.get().page?.build();
   }
 
   #showError(error: unknown): void {
@@ -265,11 +464,6 @@ async function saved(document: DocumentSession | null): Promise<void> {
   if (document && !(await document.save())) {
     throw new Error(`${document.path} has changes that could not be saved.`);
   }
-}
-
-/** Pollen documents do not run without their first line. */
-function initialText(path: string): string {
-  return /\.(pm|pmd|pp|ptree)$/.test(path) ? '#lang pollen\n\n' : '';
 }
 
 function isInteresting({ name, kind }: Entry): boolean {

@@ -1,4 +1,4 @@
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test as base, expect, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import { startServer, type TestServer } from '../server';
@@ -21,101 +21,241 @@ const test = base.extend<{ server: TestServer; app: App }>({
 
 class App {
   readonly editor: Locator;
-  readonly inspector: Locator;
+  /** The details of the selected command. */
+  readonly card: Locator;
   readonly rendered: FrameLocator;
   readonly saveStatus: Locator;
-  /** The input that asks for a name or path. */
-  readonly path: Locator;
+  readonly files: Locator;
+  readonly tabs: Locator;
+  /** What is offered while typing. */
+  readonly suggestions: Locator;
 
   constructor(readonly page: Page) {
     this.editor = page.getByRole('textbox', { name: 'Document text' });
-    this.inspector = page.getByRole('region', { name: 'Command inspector' });
+    this.card = page.getByRole('region', { name: /^◊|^Racket code$/ });
     this.rendered = page.frameLocator('iframe[title="Rendered page"]');
     this.saveStatus = page.getByRole('region', { name: 'Editor' }).getByRole('status');
-    this.path = page.getByRole('textbox', { name: /path/i });
+    this.files = page.getByRole('navigation', { name: 'Project files' });
+    this.tabs = page.getByRole('group', { name: 'Open files' });
+    this.suggestions = page.getByRole('listbox', { name: 'Completions' });
+  }
+
+  file(name: string): Locator {
+    return this.files.getByRole('button', { name, exact: true });
   }
 
   async open(...path: string[]) {
-    for (const name of path) await this.page.getByRole('button', { name, exact: true }).click();
-    await expect(this.page.getByRole('heading', { name: path.join('/') })).toBeVisible();
+    for (const name of path) await this.file(name).click();
+    await expect(this.tabs.getByRole('button', { name: path.at(-1) ?? '', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(this.editor).toBeVisible();
   }
 
   /** Clicks on a piece of text in the editor. */
-  async clickOn(text: string) {
-    await this.editor.getByText(text, { exact: true }).first().click();
+  async clickOn(text: string, nth = 0) {
+    await this.editor.getByText(text, { exact: true }).nth(nth).click();
+  }
+
+  async action(name: string, action: string) {
+    await this.files.getByLabel(`Actions for ${name}`).click();
+    await this.files.getByRole('button', { name: action }).click();
+  }
+
+  /** Puts the cursor at the end of the text. */
+  async goToEnd() {
+    await this.editor.focus();
+    await this.page.keyboard.press('ControlOrMeta+End');
+  }
+
+  screen(name: 'Write' | 'Tags' | 'Server'): Locator {
+    return this.page.getByRole('navigation', { name: 'Screens' }).getByRole('button', { name });
   }
 }
 
-test('shows the arguments and result of the command at the cursor', async ({ app }) => {
+test('shows what a command was given and gave, here and on the page', async ({ app }) => {
   await app.open('index.html.pm');
   await expect(app.rendered.locator('article')).toHaveText('Hello world, see the big example.');
 
   await app.clickOn('◊link');
-  await expect(app.inspector.getByRole('heading', { level: 2 })).toHaveText('link');
-  await expect(app.inspector.getByRole('region', { name: 'Arguments' })).toContainText('"https://example.org"');
-  await expect(app.inspector.getByRole('region', { name: 'Arguments' })).toContainText('(em "big")');
-  await expect(app.inspector.getByRole('region', { name: 'Arguments' })).toContainText('#:class');
-  await expect(app.inspector.getByRole('region', { name: 'Returned' })).toContainText('(class "fancy")');
-  await expect(app.inspector.getByRole('region', { name: 'Returned' })).toContainText(
-    '<a href="https://example.org" class="fancy">the <em>big</em> example</a>',
-  );
+  await expect(app.card).toHaveAccessibleName('◊link');
+  await expect(app.card.getByLabel('url')).toHaveValue('https://example.org');
+  await expect(app.card.getByLabel('#:class')).toHaveValue('fancy');
+  await expect(app.card.getByLabel('text')).toHaveValue('the ◊em{big} example');
+  await expect(app.card).toContainText('<a href="https://example.org" class="fancy">the <em>big</em> example</a>');
+  await expect(app.rendered.locator('a')).toHaveAttribute('data-pollen-rock-selected');
 
-  await app.editor.getByText('◊em').nth(1).click();
-  await expect(app.inspector.getByRole('heading', { level: 2 })).toHaveText('link › em');
+  await app.clickOn('◊em', 1);
+  await expect(app.card).toHaveAccessibleName('◊em');
+  await expect(app.card.getByLabel('text')).toHaveValue('big');
+  await app.card.getByRole('button', { name: 'Close' }).click();
+  await expect(app.card).toHaveCount(0);
+});
+
+test('changes a command through its details', async ({ app, server }) => {
+  await app.open('index.html.pm');
+  await app.clickOn('◊link');
+  await app.card.getByLabel('#:class').click();
+  await app.page.keyboard.press('ControlOrMeta+a');
+  await app.page.keyboard.type('say "hi"');
+  await expect(app.card.getByLabel('#:class')).toHaveValue('say "hi"');
+  await expect(app.editor).toContainText('#:class "say \\"hi\\""');
+  await expect(app.rendered.locator('a')).toHaveClass('say "hi"');
+  await app.card.getByLabel('#:class').fill('');
+  await expect(app.rendered.locator('a')).toHaveClass('plain');
+  expect(await readFile(join(server.root, 'index.html.pm'), 'utf8')).toContain('◊link["https://example.org"]{the');
+});
+
+test('selects the command that made what is clicked on the page', async ({ app }) => {
+  await app.open('index.html.pm');
+  await app.rendered.locator('a').click({ position: { x: 3, y: 5 } });
+  await expect(app.card).toHaveAccessibleName('◊link');
+  await app.page.getByRole('group', { name: 'What to show' }).getByRole('button', { name: 'Page' }).click();
+  await expect(app.editor).toHaveCount(0);
+  await app.rendered.getByText('world').click();
+  await expect(app.card).toHaveAccessibleName('◊em');
+  await app.card.getByLabel('text').fill('moon');
+  await expect(app.rendered.locator('article')).toContainText('Hello moon');
 });
 
 test('saves, runs and previews what is typed', async ({ app, server }) => {
   await app.open('index.html.pm');
   await expect(app.rendered.locator('article')).toBeVisible();
-  await app.clickOn('◊link');
-  await app.page.keyboard.press('ControlOrMeta+End');
-  await app.page.keyboard.type('New @em{words}');
-  // Before it is saved, the arguments are shown as written
-  await expect(app.inspector.getByRole('region', { name: 'Arguments as written' })).toContainText('words');
-  await expect(app.inspector.getByRole('region', { name: 'Returned' })).toContainText('(em "words")');
+  await app.goToEnd();
+  await app.page.keyboard.type('New @em{words');
   await expect(app.rendered.locator('article')).toContainText('New words');
   await expect(app.saveStatus).toHaveText('Saved');
   expect(await readFile(join(server.root, 'index.html.pm'), 'utf8')).toContain('\nNew ◊em{words}');
 });
 
+test('offers past uses while typing, and shows them on the page', async ({ app }) => {
+  await app.open('index.html.pm');
+  await expect(app.rendered.locator('article')).toBeVisible();
+  await app.goToEnd();
+  await app.page.keyboard.type('@lin');
+  const use = app.suggestions.getByRole('option', { name: '◊link["https://example.org" #:class "fancy"]' });
+  await expect(use).toBeVisible();
+  const draft = app.page.frameLocator('iframe[title="Page with the suggestion"]');
+  await expect(draft.locator('[data-pollen-rock-example] a')).toHaveText('the big example');
+
+  await use.click();
+  await expect(app.editor).toContainText('◊link["https://example.org" #:class "fancy"]{the ◊em{big} example}.◊link["https://example.org"');
+  await expect(app.rendered.locator('a')).toHaveCount(2);
+});
+
 test('types the command character for @, and @ for @@', async ({ app }) => {
   await app.open('index.html.pm');
-  await app.editor.click();
-  await app.page.keyboard.press('ControlOrMeta+End');
+  await app.goToEnd();
   await app.page.keyboard.type('me@@example.org @em');
   await expect(app.editor).toContainText('me@example.org ◊em');
 });
 
 test('steps through the calls of a command that runs more than once', async ({ app }) => {
   await app.open('features.html.pm');
-  await app.clickOn('◊(apply em (for/list ([i 3]) (shout (number->string i))))');
-  await expect(app.inspector.getByRole('region', { name: 'Returned' })).toContainText('(strong "2" "!")');
-
-  await app.editor.getByText('◊em').first().click(); // inside ◊twice
-  await expect(app.inspector).toContainText('Call 1 of 2');
-  await app.inspector.getByRole('button', { name: 'Next call' }).click();
-  await expect(app.inspector).toContainText('Call 2 of 2');
+  await app.clickOn('◊em', 0); // inside ◊twice
+  await expect(app.card).toContainText('Call 1 of 2');
+  await app.card.getByRole('button', { name: 'Next call' }).click();
+  await expect(app.card).toContainText('Call 2 of 2');
 
   await app.clickOn('◊twice');
-  await expect(app.inspector).toContainText('No function was called here');
+  await expect(app.card).toContainText('No function was called here');
 });
 
 test('explains what went wrong, and where', async ({ app }) => {
   await app.open('unclosed.html.pm');
-  await expect(app.page.getByRole('region', { name: 'Preview' }).getByRole('alert')).toContainText('missing closing');
+  await expect(app.page.getByRole('region', { name: 'Page' }).getByRole('alert')).toContainText('missing closing');
   await expect(app.editor.locator('.pr-error').first()).toBeVisible();
 
   await app.open('fails.html.pm');
   await app.clickOn('◊boom');
-  await expect(app.inspector.getByRole('region', { name: 'Error' })).toContainText('went wrong');
+  await expect(app.card.getByRole('alert')).toContainText('went wrong');
+
+  await app.screen('Server').click();
+  const activity = app.page.getByRole('region', { name: 'Activity' });
+  await expect(activity).toContainText('fails.html.pm: boom: went wrong');
+  await activity.getByRole('button', { name: 'Open unclosed.html.pm' }).click();
+  await expect(app.editor).toContainText('never closed');
 });
 
 test('stays usable while a document runs forever', async ({ app }) => {
   await app.open('endless.html.pm');
   await app.clickOn('◊em');
-  await expect(app.inspector.getByRole('region', { name: 'Returned' })).toContainText('(em "before")');
+  await expect(app.card).toContainText('<em>before</em>');
   await app.open('index.html.pm');
   await expect(app.rendered.locator('article')).toContainText('Hello world');
+});
+
+test('keeps undo and place in files that stay open', async ({ app }) => {
+  await app.open('index.html.pm');
+  await app.goToEnd();
+  await app.page.keyboard.type('END');
+  await app.open('notes', 'plain.txt');
+  await expect(app.rendered.locator('article')).toContainText('END'); // still beside it
+  await app.tabs.getByRole('button', { name: 'index.html.pm', exact: true }).click();
+  await expect(app.editor).toContainText('END');
+  await app.page.keyboard.press('ControlOrMeta+z');
+  await expect(app.editor).not.toContainText('END');
+  await app.tabs.getByRole('button', { name: 'Close index.html.pm' }).click();
+  await expect(app.editor).toHaveText('Just text.');
+});
+
+test('shows every way a tag is written, next to its result', async ({ app, server }) => {
+  await app.screen('Tags').click();
+  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^link/ }).click();
+  await expect(app.page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('◊link');
+  await expect(app.page.getByRole('main')).toContainText('1 use in 1 file');
+  const results = app.page.locator('iframe[title="Result"]');
+  await expect(results.first().contentFrame().locator('[data-pollen-rock-example] a.fancy')).toBeVisible();
+
+  const attempt = app.page.getByRole('textbox', { name: 'Try it' });
+  await attempt.fill('◊link["x"]{mine}');
+  await expect(results.first().contentFrame().locator('[data-pollen-rock-example] a.plain')).toHaveText('mine');
+  await expect(results.first().contentFrame().locator('article')).not.toContainText('Hello');
+  await app.page.getByRole('button', { name: 'X-expression' }).click();
+  await expect(app.page.getByRole('main')).toContainText('(a ((href "x") (class "plain")) "mine")');
+  await attempt.fill('◊link{}');
+  await expect(app.page.getByRole('main').getByRole('alert')).toContainText('arity mismatch');
+  expect(await readFile(join(server.root, 'index.html.pm'), 'utf8')).not.toContain('mine');
+
+  await app.page.getByRole('button', { name: /^pollen.rkt, line/ }).click();
+  await expect(app.editor).toContainText('small project for the tests');
+});
+
+test('cleans the cache and restarts the server', async ({ app }) => {
+  await app.open('index.html.pm');
+  await app.screen('Server').click();
+  await app.page.getByRole('button', { name: 'Clean cache and restart' }).click();
+  const activity = app.page.getByRole('region', { name: 'Activity' });
+  await expect(activity).toContainText('Server restarted');
+  await expect(app.page.getByRole('heading', { name: 'Server is running' })).toBeVisible();
+  await app.screen('Write').click();
+  await app.goToEnd();
+  await app.page.keyboard.type('Afterwards');
+  await expect(app.rendered.locator('article')).toContainText('Afterwards');
+});
+
+test('renders all pages, and lists those with problems', async ({ app, server }) => {
+  for (const name of ['endless', 'hungry', 'slow']) await rm(join(server.root, `${name}.html.pm`));
+  await app.screen('Server').click();
+  await app.page.getByRole('button', { name: 'Render project' }).click();
+  const rendering = app.page.getByRole('region', { name: 'Rendering' });
+  await expect(rendering.getByRole('status')).toHaveText('3 pages of 9 with problems:');
+  await expect(rendering).toContainText('boom: went wrong');
+  await rendering.getByRole('button', { name: 'fails.html.pm' }).click();
+  await expect(app.editor).toContainText('boom');
+});
+
+test('finds files, tags and commands', async ({ app }) => {
+  await expect(app.file('index.html.pm')).toBeVisible(); // keys work from then on
+  const find = async (query: string) => {
+    await app.page.keyboard.press('ControlOrMeta+k');
+    await app.page.getByRole('combobox', { name: 'Find a file, tag or command' }).fill(query);
+    await app.page.keyboard.press('Enter');
+  };
+  await find('features');
+  await expect(app.editor).toContainText('a local value');
+  await find('only page');
+  await expect(app.editor).toHaveCount(0);
+  await find('link');
+  await expect(app.page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('◊link');
 });
 
 test('asks what to do when the file changed on disk', async ({ app, server }) => {
@@ -143,7 +283,7 @@ test('asks what to do when the file changed on disk', async ({ app, server }) =>
 
 test('saves at once with the keyboard', async ({ app, server }) => {
   await app.open('notes', 'plain.txt');
-  await expect(app.page.getByRole('region', { name: 'Preview' })).toHaveCount(0); // not a Pollen document
+  await expect(app.page.getByRole('region', { name: 'Page' })).toHaveCount(0); // not a Pollen document
   await app.editor.click();
   await app.page.keyboard.type('Now: ');
   await app.page.keyboard.press('ControlOrMeta+s');
@@ -153,30 +293,52 @@ test('saves at once with the keyboard', async ({ app, server }) => {
 
 test('creates a file and types into it', async ({ app, server }) => {
   await app.open('notes', 'plain.txt');
-  await app.page.getByRole('button', { name: 'New file' }).click();
-  await expect(app.path).toHaveValue('notes/');
-  await app.page.keyboard.type('today.html.pm');
+  await app.files.getByRole('button', { name: 'New', exact: true }).click();
+  const dialog = app.page.getByRole('dialog', { name: 'New file' });
+  await expect(dialog.getByRole('combobox', { name: 'Folder' })).toHaveValue('notes');
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await app.page.keyboard.type('today');
+  await expect(dialog).toContainText('Makes notes/today.html.pm, which renders to notes/today.html.');
   await app.page.keyboard.press('Enter');
-  await expect(app.page.getByRole('heading', { name: 'notes/today.html.pm' })).toBeVisible();
+  await expect(app.file('today.html.pm')).toBeVisible();
   await expect(app.editor).toBeFocused();
   await app.page.keyboard.type('It is @em{sunny}.');
   await expect(app.rendered.locator('body')).toContainText('It is sunny.');
   expect(await readFile(join(server.root, 'notes/today.html.pm'), 'utf8')).toBe('#lang pollen\n\nIt is ◊em{sunny}.');
 });
 
+test('creates a template that works', async ({ app }) => {
+  await app.files.getByRole('button', { name: 'New', exact: true }).click();
+  const dialog = app.page.getByRole('dialog', { name: 'New file' });
+  await dialog.getByRole('radio', { name: 'Folder' }).check();
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('letters');
+  await dialog.getByRole('button', { name: 'Create folder' }).click();
+  await expect(app.file('letters')).toBeVisible();
+  for (const [kind, name] of [['Template', 'template'], ['Page', 'first']] as const) {
+    await app.files.getByRole('button', { name: 'New', exact: true }).click();
+    await dialog.getByRole('radio', { name: new RegExp(`^${kind}`) }).check();
+    await expect(dialog.getByRole('combobox', { name: 'Folder' })).toHaveValue('letters');
+    await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
+    await dialog.getByRole('button', { name: 'Create file' }).click();
+    await expect(app.editor).toBeFocused();
+  }
+  await app.page.keyboard.type('Dear reader');
+  await expect(app.rendered.locator('body')).toHaveText('Dear reader');
+  await expect(app.rendered.locator('title')).toHaveJSProperty('textContent', 'letters/first.html');
+});
+
 test('renames the open file without losing the place or undo', async ({ app, server }) => {
   await app.open('index.html.pm');
-  await app.editor.click();
-  await app.page.keyboard.press('ControlOrMeta+End');
+  await app.goToEnd();
   await app.page.keyboard.type('END');
-  await app.page.getByRole('button', { name: 'Rename' }).click();
+  await app.action('index.html.pm', 'Rename or move');
   await app.page.keyboard.type('home'); // only the name is selected, not .html.pm
-  await expect(app.path).toHaveValue('home.html.pm');
+  await expect(app.page.getByRole('textbox', { name: 'New name or path' })).toHaveValue('home.html.pm');
   await app.page.keyboard.press('Enter');
-  await expect(app.page.getByRole('heading', { name: 'home.html.pm' })).toBeVisible();
-  await expect(app.page.getByRole('heading', { name: 'home.html', exact: true })).toBeVisible(); // the preview
+  await expect(app.file('home.html.pm')).toBeVisible();
+  await expect(app.page.getByRole('heading', { name: 'home.html', exact: true })).toBeVisible(); // the page
   await expect(app.rendered.locator('article')).toContainText('END');
-  await expect(app.page.getByRole('button', { name: 'index.html.pm' })).toHaveCount(0);
+  await expect(app.file('index.html.pm')).toHaveCount(0);
 
   await app.editor.focus();
   await app.page.keyboard.press('ControlOrMeta+z');
@@ -185,52 +347,66 @@ test('renames the open file without losing the place or undo', async ({ app, ser
   expect(await readFile(join(server.root, 'home.html.pm'), 'utf8')).not.toContain('END');
 });
 
+test('moves a file by dragging it onto a folder', async ({ app, server }) => {
+  await app.open('index.html.pm');
+  await app.file('index.html.pm').dragTo(app.file('notes'));
+  await expect(app.file('notes')).toHaveAttribute('aria-expanded', 'true');
+  await expect(app.rendered.locator('body')).toContainText('Hello');
+  await access(join(server.root, 'notes/index.html.pm'));
+  await expect(access(join(server.root, 'index.html.pm'))).rejects.toThrow();
+});
+
 test('says why a name does not work, and lets you try again', async ({ app }) => {
-  await app.page.getByRole('button', { name: 'New folder' }).click();
-  await app.page.keyboard.type('notes');
+  const name = app.page.getByRole('textbox', { name: 'Name' });
+  await app.files.getByRole('button', { name: 'New', exact: true }).click();
+  await app.page.getByRole('radio', { name: 'Folder' }).check();
+  await name.fill('notes');
   await app.page.keyboard.press('Enter');
   await expect(app.page.getByRole('alert')).toHaveText('notes already exists');
-  await app.path.fill('../notes');
-  await app.page.getByRole('button', { name: 'Create' }).click();
+  await name.fill('../notes');
+  await app.page.getByRole('button', { name: 'Create folder' }).click();
   await expect(app.page.getByRole('alert')).toContainText('not a path inside the project');
-  await app.path.fill('letters');
-  await app.page.getByRole('button', { name: 'Create' }).click();
-  await expect(app.page.getByRole('button', { name: 'letters' })).toBeVisible();
-  await expect(app.path).toHaveCount(0);
-  await app.page.getByRole('button', { name: 'New folder' }).click();
+  await name.fill('letters');
+  await app.page.getByRole('button', { name: 'Create folder' }).click();
+  await expect(app.file('letters')).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await app.files.getByRole('button', { name: 'New', exact: true }).click();
   await app.page.keyboard.press('Escape');
-  await expect(app.path).toHaveCount(0);
+  await expect(name).toHaveCount(0);
 });
 
 test('deletes after asking', async ({ app, server }) => {
   const path = join(server.root, 'index.html.pm');
-  const form = app.page.getByRole('form', { name: 'Confirm deletion' });
+  const dialog = app.page.getByRole('dialog', { name: 'Confirm deletion' });
   await app.open('index.html.pm');
-  await app.page.getByRole('button', { name: 'Delete' }).click();
-  await expect(form).toContainText('Delete index.html.pm?');
-  await form.getByRole('button', { name: 'Cancel' }).click();
-  await expect(form).toHaveCount(0);
+  await app.action('index.html.pm', 'Delete');
+  await expect(dialog).toContainText('Delete index.html.pm?');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
   await access(path);
 
-  await app.page.getByRole('button', { name: 'Delete' }).click();
-  await form.getByRole('button', { name: 'Delete' }).click();
-  await expect(app.page.getByRole('button', { name: 'index.html.pm' })).toHaveCount(0);
+  await app.action('index.html.pm', 'Delete');
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await expect(app.file('index.html.pm')).toHaveCount(0);
   await expect(app.editor).toHaveCount(0);
   await expect(access(path)).rejects.toThrow();
 });
 
-test('remembers whether to delete rendered files', async ({ app, server }) => {
+test('remembers settings', async ({ app, server }) => {
   const setting = app.page.getByRole('checkbox', { name: /deletes the file rendered from it/ });
-  await app.page.getByText('Settings').click();
+  await app.files.getByRole('button', { name: 'Settings' }).click();
   await expect(setting).toBeChecked();
   await setting.uncheck();
+  await app.page.getByLabel('Colours').selectOption('Dark');
   await app.page.reload();
-  await app.page.getByText('Settings').click();
+  await expect(app.page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await app.files.getByRole('button', { name: 'Settings' }).click();
   await expect(setting).not.toBeChecked();
+  await app.page.getByRole('button', { name: 'Done' }).click();
   await app.open('index.html.pm');
   await expect(app.rendered.locator('article')).toBeVisible();
-  await app.page.getByRole('button', { name: 'Delete' }).click();
-  await app.page.getByRole('form').getByRole('button', { name: 'Delete' }).click();
+  await app.action('index.html.pm', 'Delete');
+  await app.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(app.editor).toHaveCount(0);
   await access(join(server.root, 'index.html'));
 });
@@ -241,7 +417,7 @@ test('follows changes made by other programs', async ({ app, server }) => {
   await expect(app.rendered.locator('article')).toBeVisible();
 
   await write('brand-new.txt', 'x');
-  await expect(app.page.getByRole('button', { name: 'brand-new.txt' })).toBeVisible();
+  await expect(app.file('brand-new.txt')).toBeVisible();
 
   // The cursor stays where it is in the text, here at the end
   await app.editor.click();
@@ -258,9 +434,19 @@ test('follows changes made by other programs', async ({ app, server }) => {
 
 test('works on a narrow screen', async ({ app }) => {
   await app.page.setViewportSize({ width: 390, height: 844 });
+  const go = (name: string) => app.page.getByRole('navigation', { name: 'Screens' }).getByRole('button', { name }).click();
+  const fits = () => app.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  await go('Files');
   await app.open('index.html.pm');
   await app.clickOn('◊link');
-  await expect(app.inspector.getByRole('region', { name: 'Arguments' })).toBeVisible();
-  const overflow = await app.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  expect(overflow).toBe(false);
+  await expect(app.card.getByLabel('url')).toBeVisible();
+  expect(await fits()).toBe(true);
+  await app.page.getByRole('button', { name: 'Page', exact: true }).click();
+  await expect(app.rendered.locator('article')).toBeVisible();
+  await go('Tags');
+  await expect(app.page.getByRole('textbox', { name: 'Try it' })).toBeVisible();
+  expect(await fits()).toBe(true);
+  await go('Server');
+  await expect(app.page.getByRole('button', { name: 'Clean cache and restart' })).toBeVisible();
+  expect(await fits()).toBe(true);
 });

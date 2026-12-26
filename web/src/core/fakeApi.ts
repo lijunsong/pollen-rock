@@ -1,6 +1,10 @@
-import type { BuildEvent, Entry, FileReadResult, FileWriteResult, ProjectListResult, WatchEvent } from '../protocol/messages';
-import { ApiError, type Api } from './api';
-import { ancestors, isWithin, movedPath, nameOf, outputOf, parentOf } from './paths';
+import type {
+  BuildEvent, DocumentPreviewParams, DocumentPreviewResult, Entry, FileReadResult, FileWriteResult, ProjectListResult,
+  ProjectSourcesResult, RenderEvent, ServerStatusResult, WatchEvent,
+} from '../protocol/messages';
+import type { Api } from './api';
+import { ApiError } from './errors';
+import { ancestors, isSource, isWithin, movedPath, nameOf, outputOf, parentOf } from './paths';
 
 /** A server in memory, for tests that control timing or failures. Versions are the text itself. */
 export class FakeApi implements Api {
@@ -19,6 +23,16 @@ export class FakeApi implements Api {
     yield { seq: 1, type: 'ready' };
     await new Promise(() => {});
   };
+  readonly previews: DocumentPreviewParams[] = [];
+  onPreview: (params: DocumentPreviewParams) => Promise<DocumentPreviewResult> = ({ text }) =>
+    Promise.resolve({ html: text, value: null, error: null });
+  rendered: () => AsyncIterable<RenderEvent> = async function* () {
+    await Promise.resolve();
+    yield { seq: 1, type: 'total', pages: 0 };
+    yield { seq: 2, type: 'done' };
+  };
+  startedAt = 1;
+  cleaned = 0;
   /** Set to hold back changes until the test resolves it. */
   gate: Promise<void> = Promise.resolve();
 
@@ -94,5 +108,34 @@ export class FakeApi implements Api {
   build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent> {
     this.builds.push({ path, signal });
     return this.events(this.files.get(path) ?? '');
+  }
+
+  preview(params: DocumentPreviewParams): Promise<DocumentPreviewResult> {
+    this.previews.push(params);
+    return this.onPreview(params);
+  }
+
+  sources(): Promise<ProjectSourcesResult> {
+    return Promise.resolve({
+      files: [...this.files].filter(([path]) => isSource(path)).map(([path, content]) => ({ path, content })),
+    });
+  }
+
+  clean(): Promise<void> {
+    this.cleaned++;
+    return Promise.resolve();
+  }
+
+  render(): AsyncIterable<RenderEvent> {
+    return this.rendered();
+  }
+
+  status(): Promise<ServerStatusResult> {
+    return Promise.resolve({ startedAt: this.startedAt, project: 'site' });
+  }
+
+  restart(): Promise<void> {
+    this.startedAt++;
+    return Promise.resolve();
   }
 }

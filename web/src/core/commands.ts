@@ -1,91 +1,200 @@
 import type { Workspace } from './workspace';
 
 /**
- * Something the user can do. Buttons, keyboard shortcuts and tests all go
- * through this list, so a new action is defined once, here.
+ * Something the user can do. Buttons, keyboard shortcuts, the search box and
+ * tests all go through this list, so a new action is defined once, here.
  */
 export interface AppCommand {
   readonly id: string;
   readonly title: string;
+  readonly group: 'File' | 'Document' | 'View' | 'Server';
   /** "Mod" is Command on a Mac and Control elsewhere. */
   readonly shortcut?: string;
-  /** The toolbar that shows it. Others appear where they are relevant. */
-  readonly toolbar?: 'document' | 'files';
+  /** Not offered in the search box, because it makes sense in one place only. */
+  readonly hidden?: boolean;
   isEnabled(workspace: Workspace): boolean;
   run(workspace: Workspace): unknown;
 }
 
 const saveKind = (workspace: Workspace) => workspace.state.get().document?.state.get().save.kind;
 const inConflict = (workspace: Workspace) => saveKind(workspace) === 'conflict';
-
 const hasSelection = (workspace: Workspace) => workspace.state.get().selected !== null;
+const hasPage = (workspace: Workspace) => workspace.state.get().page !== null;
+const isRunning = (workspace: Workspace) => workspace.server.state.get().status === 'running';
+const isRendering = (workspace: Workspace) => workspace.server.state.get().rendering?.status === 'running';
+const always = () => true;
 
 const list = [
+  // The search box shows the first ones before anything is typed
+  {
+    id: 'server.cleanAndRestart',
+    title: 'Clean cache and restart',
+    group: 'Server',
+    isEnabled: isRunning,
+    run: (workspace) => workspace.cleanAndRestart(),
+  },
+  {
+    id: 'project.render',
+    title: 'Render project',
+    group: 'Server',
+    isEnabled: (workspace) => isRunning(workspace) && !isRendering(workspace),
+    run: (workspace) => {
+      workspace.showScreen('server');
+      return workspace.server.render();
+    },
+  },
+  {
+    id: 'entry.create',
+    title: 'New file or folder',
+    group: 'File',
+    isEnabled: always,
+    run: (workspace) => { workspace.askForNew(); },
+  },
+  {
+    id: 'view.page',
+    title: 'Show only the page',
+    group: 'View',
+    isEnabled: hasPage,
+    run: (workspace) => { workspace.setLayout('page'); },
+  },
+  {
+    id: 'find',
+    title: 'Find a file, tag or command',
+    group: 'View',
+    shortcut: 'Mod+K',
+    hidden: true,
+    isEnabled: always,
+    run: (workspace) => { workspace.openDialog('find'); },
+  },
   {
     id: 'document.save',
     title: 'Save',
+    group: 'Document',
     shortcut: 'Mod+S',
-    toolbar: 'document',
     isEnabled: (workspace) => ['unsaved', 'failed'].includes(saveKind(workspace) ?? ''),
     run: async (workspace) => workspace.state.get().document?.save(),
   },
   {
     id: 'document.build',
-    title: 'Run again',
+    title: 'Render this page again',
+    group: 'Document',
     shortcut: 'Mod+Enter',
-    toolbar: 'document',
-    isEnabled: (workspace) => workspace.state.get().document?.state.get().buildable ?? false,
+    isEnabled: hasPage,
     run: async (workspace) => {
-      const document = workspace.state.get().document;
-      if (document?.isDirty()) await document.save(); // which builds
-      else await document?.build();
+      const { page } = workspace.state.get();
+      if (page?.isDirty()) await page.save(); // which builds
+      else await page?.build();
+    },
+  },
+  {
+    id: 'document.close',
+    title: 'Close this file',
+    group: 'Document',
+    isEnabled: (workspace) => workspace.state.get().document !== null,
+    run: async (workspace) => {
+      const { document } = workspace.state.get();
+      if (document) await workspace.close(document);
     },
   },
   {
     id: 'document.reload',
     title: 'Load the version on disk',
+    group: 'Document',
+    hidden: true,
     isEnabled: inConflict,
     run: async (workspace) => workspace.state.get().document?.load(),
   },
   {
     id: 'document.keepMine',
     title: 'Keep my version',
+    group: 'Document',
+    hidden: true,
     isEnabled: inConflict,
     run: async (workspace) => workspace.state.get().document?.keepMine(),
   },
   {
-    id: 'file.create',
-    title: 'New file',
-    toolbar: 'files',
-    isEnabled: () => true,
-    run: (workspace) => { workspace.askForNew('newFile'); },
-  },
-  {
-    id: 'directory.create',
-    title: 'New folder',
-    toolbar: 'files',
-    isEnabled: () => true,
-    run: (workspace) => { workspace.askForNew('newDirectory'); },
-  },
-  {
     id: 'entry.move',
-    title: 'Rename',
-    toolbar: 'files',
+    title: 'Rename or move',
+    group: 'File',
     isEnabled: hasSelection,
     run: (workspace) => { workspace.askForMove(); },
   },
   {
+    id: 'entry.duplicate',
+    title: 'Duplicate',
+    group: 'File',
+    isEnabled: (workspace) => workspace.state.get().selected?.kind === 'file',
+    run: (workspace) => workspace.duplicate(),
+  },
+  {
     id: 'entry.delete',
     title: 'Delete',
-    toolbar: 'files',
+    group: 'File',
     isEnabled: hasSelection,
     run: (workspace) => { workspace.askForDelete(); },
   },
   {
-    id: 'project.refresh',
-    title: 'Refresh files',
-    isEnabled: () => true,
-    run: (workspace) => workspace.refresh(),
+    id: 'view.source',
+    title: 'Show only the source',
+    group: 'View',
+    isEnabled: always,
+    run: (workspace) => { workspace.setLayout('source'); },
+  },
+  {
+    id: 'view.both',
+    title: 'Show source and page',
+    group: 'View',
+    isEnabled: always,
+    run: (workspace) => { workspace.setLayout('both'); },
+  },
+  {
+    id: 'view.write',
+    title: 'Go to the text',
+    group: 'View',
+    isEnabled: always,
+    run: (workspace) => { workspace.showScreen('write'); },
+  },
+  {
+    id: 'view.tags',
+    title: 'Go to the tags',
+    group: 'View',
+    isEnabled: always,
+    run: (workspace) => { workspace.showScreen('tags'); },
+  },
+  {
+    id: 'view.server',
+    title: 'Go to the server',
+    group: 'View',
+    isEnabled: always,
+    run: (workspace) => { workspace.showScreen('server'); },
+  },
+  {
+    id: 'settings',
+    title: 'Settings',
+    group: 'View',
+    isEnabled: always,
+    run: (workspace) => { workspace.openDialog('settings'); },
+  },
+  {
+    id: 'server.clean',
+    title: 'Clean cache',
+    group: 'Server',
+    isEnabled: isRunning,
+    run: (workspace) => workspace.server.clean(),
+  },
+  {
+    id: 'server.restart',
+    title: 'Restart server',
+    group: 'Server',
+    isEnabled: isRunning,
+    run: (workspace) => workspace.restartServer(),
+  },
+  {
+    id: 'project.stopRendering',
+    title: 'Stop rendering',
+    group: 'Server',
+    isEnabled: isRendering,
+    run: (workspace) => { workspace.server.stopRendering(); },
   },
 ] as const satisfies readonly AppCommand[];
 

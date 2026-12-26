@@ -1,6 +1,8 @@
 import type { FileReadResult } from '../protocol/messages';
-import { ApiError, isNotFound, type Api } from './api';
-import { DEFAULT_COMMAND_CHAR } from './parser';
+import type { Api } from './api';
+import { isConflict, isNotFound, messageOf } from './errors';
+import { commandFrom, DEFAULT_COMMAND_CHAR, parse, type Command } from './parser';
+import { applyChange, difference, type Change, type Span } from './positions';
 import { Store } from './store';
 import { TraceBuilder, type Trace } from './trace';
 
@@ -25,6 +27,10 @@ export interface DocumentState {
   readonly commandChar: string;
   readonly trace: Trace | null;
   readonly preview: Preview | null;
+  /** Where the command whose details are shown starts. It moves along when text before it changes. */
+  readonly selected: number | null;
+  /** Where the cursor should go. A new object each time, even for the same place. */
+  readonly goal: Span | null;
 }
 
 export interface Preview {
@@ -55,6 +61,8 @@ export class DocumentSession {
   constructor(
     path: string,
     readonly api: Api,
+    /** Called after each build that was not replaced by a later one. */
+    readonly onBuilt: (document: DocumentSession, trace: Trace) => void = () => undefined,
   ) {
     this.state = new Store<DocumentState>({
       path,
@@ -66,6 +74,8 @@ export class DocumentSession {
       commandChar: DEFAULT_COMMAND_CHAR,
       trace: null,
       preview: null,
+      selected: null,
+      goal: null,
     });
   }
 
@@ -101,7 +111,8 @@ export class DocumentSession {
     this.#lineBreak = content.includes('\r\n') ? '\r\n' : '\n';
     const text = content.replace(/\r\n?/g, '\n');
     this.#savedText = text;
-    this.state.update({ phase: 'ready', message: null, text, save: { kind: 'saved' }, buildable });
+    const selected = this.#selectedAfter(text);
+    this.state.update({ phase: 'ready', message: null, text, selected, save: { kind: 'saved' }, buildable });
     void this.build();
   }
 
@@ -142,11 +153,32 @@ export class DocumentSession {
   edit(text: string): void {
     const { phase, save } = this.state.get();
     if (phase !== 'ready' || text === this.state.get().text) return;
-    this.state.update({ text });
+    this.state.update({ text, selected: this.#selectedAfter(text) });
     if (save.kind === 'conflict') return;
     if (save.kind !== 'saving') this.state.update({ save: { kind: 'unsaved' } });
     clearTimeout(this.#saveTimer);
     this.#saveTimer = setTimeout(() => void this.save(), AUTOSAVE_DELAY);
+  }
+
+  change(change: Change): void {
+    this.edit(applyChange(this.state.get().text, change));
+  }
+
+  /** Shows the details of the command that starts at `position`. */
+  select(position: number | null): void {
+    this.state.update({ selected: position });
+  }
+
+  goTo({ from, to }: Span): void {
+    this.state.update({ goal: { from, to } });
+  }
+
+  #selectedAfter(text: string): number | null {
+    const { selected, text: before } = this.state.get();
+    const change = selected === null ? null : difference(before, text);
+    if (selected === null || !change || selected < change.from) return selected;
+    if (selected >= change.to) return selected + change.insert.length - (change.to - change.from);
+    return selected === change.from ? selected : null; // it was replaced
   }
 
   isDirty(): boolean {
@@ -171,7 +203,7 @@ export class DocumentSession {
         this.#version = (await this.api.write(this.path, content, this.#version)).version;
         this.#savedText = text;
       } catch (error) {
-        const kind = error instanceof ApiError && error.code === 'conflict' ? 'conflict' : 'failed';
+        const kind = isConflict(error) ? 'conflict' : 'failed';
         this.state.update({ save: { kind, message: messageOf(error) } });
         return false;
       }
@@ -254,6 +286,7 @@ export class DocumentSession {
       if (current()) builder.fail('connection', messageOf(error));
     }
     publish();
+    if (current()) this.onBuilt(this, builder.snapshot());
   }
 
   close(): void {
@@ -268,8 +301,7 @@ export function currentTrace({ text, trace }: Pick<DocumentState, 'text' | 'trac
   return trace?.text === text ? trace : null;
 }
 
-export function messageOf(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof TypeError) return 'Cannot reach the server. Is pollen-rock still running?';
-  return error instanceof Error ? error.message : String(error);
+/** The command whose details are shown. */
+export function selectedCommand({ text, commandChar, selected }: Pick<DocumentState, 'text' | 'commandChar' | 'selected'>): Command | undefined {
+  return selected === null ? undefined : commandFrom(parse(text, commandChar), selected);
 }
