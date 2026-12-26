@@ -9,6 +9,10 @@ export type Path = string;
  */
 export type Version = string;
 /**
+ * Whether to also delete the file rendered from it: a.html for a.html.pm. It is kept if another source has the same output. Means nothing for directories and files that are not Pollen sources.
+ */
+export type DeleteOutput = boolean;
+/**
  * document.build runs the saved file once while recording its function calls, then renders it. The last event is always exactly one of "done" or "error".
  */
 export type BuildEvent =
@@ -104,12 +108,14 @@ export interface DirectoryCreateParams {
 export interface EntryMoveParams {
   from: Path;
   to: Path;
+  deleteOutput: DeleteOutput;
 }
 /**
  * Deletes a file, or a directory and everything in it, for good.
  */
 export interface EntryDeleteParams {
   path: Path;
+  deleteOutput: DeleteOutput;
 }
 export interface EmptyResult {}
 export interface DocumentBuildParams {

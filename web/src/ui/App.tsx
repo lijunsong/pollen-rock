@@ -4,6 +4,7 @@ import type { Workspace } from '../core/workspace';
 import { DocumentView } from './DocumentView';
 import { FileTree } from './FileTree';
 import { PromptForm } from './PromptForm';
+import { SettingsPanel } from './SettingsPanel';
 import { useStore } from './useStore';
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
@@ -52,6 +53,7 @@ export function App({ workspace }: { workspace: Workspace }) {
           />
         )}
         <FileTree workspace={workspace} />
+        <SettingsPanel settings={workspace.settings} />
       </nav>
       <main className="main">
         {notice && (

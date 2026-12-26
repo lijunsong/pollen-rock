@@ -1,6 +1,6 @@
 import type { BuildEvent, Entry, FileReadResult, FileWriteResult, ProjectListResult } from '../protocol/messages';
 import { ApiError, type Api } from './api';
-import { ancestors, isWithin, movedPath } from './paths';
+import { ancestors, isWithin, movedPath, outputOf } from './paths';
 
 /** A server in memory, for tests that control timing or failures. Versions are the text itself. */
 export class FakeApi implements Api {
@@ -60,10 +60,11 @@ export class FakeApi implements Api {
     this.directories.add(path);
   }
 
-  async move(from: string, to: string): Promise<void> {
+  async move(from: string, to: string, deleteOutput: boolean): Promise<void> {
     await this.gate;
     if (!this.#exists(from)) throw new ApiError('not_found', `no such file or directory: ${from}`);
     this.#checkNew(to);
+    if (deleteOutput) this.files.delete(outputOf(from) ?? '');
     for (const [path, content] of [...this.files]) {
       if (this.files.delete(path)) this.files.set(movedPath(path, from, to), content);
     }
@@ -72,9 +73,10 @@ export class FakeApi implements Api {
     }
   }
 
-  async delete(path: string): Promise<void> {
+  async delete(path: string, deleteOutput: boolean): Promise<void> {
     await this.gate;
     if (!this.#exists(path)) throw new ApiError('not_found', `no such file or directory: ${path}`);
+    if (deleteOutput) this.files.delete(outputOf(path) ?? '');
     for (const entries of [this.files, this.directories]) {
       for (const child of [...entries.keys()]) if (isWithin(child, path)) entries.delete(child);
     }

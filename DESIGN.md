@@ -52,7 +52,8 @@ a second, so that is the cost to watch.
 
 **Changing files.** `file.write` without a version and `entry.move` refuse if the
 path is taken, so neither replaces anything. `entry.delete` is permanent, and the
-editor asks first. There is no trash: writing in Pollen is programming, and we
+editor asks first. Both can also delete the file rendered from a source
+(`deleteOutput`), which is a setting in the editor, on by default. There is no trash: writing in Pollen is programming, and we
 expect people to keep their projects in git.
 
 **Positions** count Unicode code points, as Racket does, with a line break as
@@ -133,7 +134,6 @@ path, or a confirmation, add a kind of `Prompt`; `ui/PromptForm.tsx` shows any o
 ## Not done yet
 
 - Dragging files in the tree, copying and uploading them.
-- Renaming or deleting `a.html.pm` leaves the `a.html` that was rendered from it.
 - `project.watch`, a stream of file changes, to replace the old long polling.
 - What the old editor has and this one lacks: highlighting of other languages and
   of Racket code, automatic closing of braces, hiding or resizing panes, and

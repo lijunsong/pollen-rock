@@ -173,11 +173,40 @@ describe('moving', () => {
   });
 });
 
+describe('rendered files', () => {
+  beforeEach(async () => {
+    api.files.set('a.html', '<p>one</p>');
+    await workspace.open('a.html.pm');
+    await workspace.refresh();
+  });
+
+  it('go when their source is deleted or renamed, after saying so', async () => {
+    void run('entry.move');
+    expect(state().prompt).toMatchObject({ output: 'a.html' });
+    await workspace.answer('z.html.pm');
+    expect(tree()).toEqual(['notes/', 'b.txt', 'z.html.pm']);
+    api.files.set('z.html', '<p>one</p>');
+    await workspace.refresh();
+    void run('entry.delete');
+    expect(state().prompt).toMatchObject({ output: 'z.html' });
+    await workspace.answer();
+    expect(tree()).toEqual(['notes/', 'b.txt']);
+  });
+
+  it('stay if the setting is off', async () => {
+    workspace.settings.update({ deleteOutput: false });
+    void run('entry.delete');
+    expect(state().prompt).toMatchObject({ output: null });
+    await workspace.answer();
+    expect(tree()).toEqual(['notes/', 'a.html', 'b.txt']);
+  });
+});
+
 describe('deleting', () => {
   it('asks first', async () => {
     await workspace.open('a.html.pm');
     void run('entry.delete');
-    expect(state().prompt).toEqual({ kind: 'delete', path: 'a.html.pm', entry: 'file', error: null });
+    expect(state().prompt).toEqual({ kind: 'delete', path: 'a.html.pm', entry: 'file', output: null, error: null });
     workspace.dismissPrompt();
     await settle();
     expect(api.files.has('a.html.pm')).toBe(true);

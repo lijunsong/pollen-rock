@@ -27,10 +27,10 @@ export interface Api {
   read(path: string): Promise<FileReadResult>;
   write(path: string, content: string, baseVersion: string | null): Promise<FileWriteResult>;
   createDirectory(path: string): Promise<void>;
-  /** Refuses to replace anything that is at `to`. */
-  move(from: string, to: string): Promise<void>;
+  /** Refuses to replace anything that is at `to`. `deleteOutput`: also delete what was rendered from it. */
+  move(from: string, to: string, deleteOutput: boolean): Promise<void>;
   /** Deletes a file, or a directory and everything in it, for good. */
-  delete(path: string): Promise<void>;
+  delete(path: string, deleteOutput: boolean): Promise<void>;
   /** Ends after exactly one "done" or "error" event. Abort the signal to stop the work. */
   build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent>;
 }
@@ -54,12 +54,12 @@ export class HttpApi implements Api {
     await this.#call('directory.create', { path }, 'EmptyResult');
   }
 
-  async move(from: string, to: string): Promise<void> {
-    await this.#call('entry.move', { from, to }, 'EmptyResult');
+  async move(from: string, to: string, deleteOutput: boolean): Promise<void> {
+    await this.#call('entry.move', { from, to, deleteOutput }, 'EmptyResult');
   }
 
-  async delete(path: string): Promise<void> {
-    await this.#call('entry.delete', { path }, 'EmptyResult');
+  async delete(path: string, deleteOutput: boolean): Promise<void> {
+    await this.#call('entry.delete', { path, deleteOutput }, 'EmptyResult');
   }
 
   async *build(path: string, signal: AbortSignal): AsyncGenerator<BuildEvent> {
