@@ -54,8 +54,7 @@ export interface Protocol {
   FileWriteResult: FileWriteResult;
   DirectoryCreateParams: DirectoryCreateParams;
   EntryMoveParams: EntryMoveParams;
-  EntryTrashParams: EntryTrashParams;
-  EntryTrashResult: EntryTrashResult;
+  EntryDeleteParams: EntryDeleteParams;
   EmptyResult: EmptyResult;
   DocumentBuildParams: DocumentBuildParams;
   BuildEvent: BuildEvent;
@@ -107,16 +106,10 @@ export interface EntryMoveParams {
   to: Path;
 }
 /**
- * Moves a file or directory to the project's trash directory.
+ * Deletes a file, or a directory and everything in it, for good.
  */
-export interface EntryTrashParams {
+export interface EntryDeleteParams {
   path: Path;
-}
-export interface EntryTrashResult {
-  /**
-   * Where it is now. entry.move can bring it back.
-   */
-  trashPath: Path;
 }
 export interface EmptyResult {}
 export interface DocumentBuildParams {

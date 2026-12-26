@@ -94,7 +94,8 @@ button:disabled { opacity: 0.45; cursor: default; }
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-.prompt p { flex: 1 0 100%; color: var(--error); overflow-wrap: anywhere; }
+.prompt p { flex: 1 0 100%; overflow-wrap: anywhere; }
+.prompt [role='alert'] { color: var(--error); }
 .entry[data-selected='true'] { box-shadow: inset 2px 0 var(--accent); }
 .entry:hover, .entry[aria-current] { background: var(--accent-bg); }
 .entry[aria-current] { color: var(--accent); font-weight: 600; }
@@ -113,7 +114,6 @@ button:disabled { opacity: 0.45; cursor: default; }
   color: var(--error);
   background: var(--error-bg);
 }
-.notice[data-kind='trashed'] { color: var(--text); background: var(--accent-bg); }
 .notice span { flex: 1 1 200px; }
 .status { color: var(--muted); font-size: 12px; }
 .status[data-kind='conflict'], .status[data-kind='failed'] { color: var(--error); }

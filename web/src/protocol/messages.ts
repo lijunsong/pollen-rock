@@ -14,7 +14,7 @@ export interface Methods {
   'file.write': { params: Protocol['FileWriteParams']; result: 'FileWriteResult' };
   'directory.create': { params: Protocol['DirectoryCreateParams']; result: 'EmptyResult' };
   'entry.move': { params: Protocol['EntryMoveParams']; result: 'EmptyResult' };
-  'entry.trash': { params: Protocol['EntryTrashParams']; result: 'EntryTrashResult' };
+  'entry.delete': { params: Protocol['EntryDeleteParams']; result: 'EmptyResult' };
   'document.build': { params: Protocol['DocumentBuildParams']; result: 'BuildEvent' };
 }
 

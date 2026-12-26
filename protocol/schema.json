@@ -9,7 +9,7 @@
     "ProjectListParams", "ProjectListResult",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
-    "DirectoryCreateParams", "EntryMoveParams", "EntryTrashParams", "EntryTrashResult", "EmptyResult",
+    "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
     "DocumentBuildParams", "BuildEvent", "ErrorResult"
   ],
   "properties": {
@@ -21,8 +21,7 @@
     "FileWriteResult": { "$ref": "#/definitions/FileWriteResult" },
     "DirectoryCreateParams": { "$ref": "#/definitions/DirectoryCreateParams" },
     "EntryMoveParams": { "$ref": "#/definitions/EntryMoveParams" },
-    "EntryTrashParams": { "$ref": "#/definitions/EntryTrashParams" },
-    "EntryTrashResult": { "$ref": "#/definitions/EntryTrashResult" },
+    "EntryDeleteParams": { "$ref": "#/definitions/EntryDeleteParams" },
     "EmptyResult": { "$ref": "#/definitions/EmptyResult" },
     "DocumentBuildParams": { "$ref": "#/definitions/DocumentBuildParams" },
     "BuildEvent": { "$ref": "#/definitions/BuildEvent" },
@@ -123,20 +122,12 @@
       "required": ["from", "to"],
       "properties": { "from": { "$ref": "#/definitions/Path" }, "to": { "$ref": "#/definitions/Path" } }
     },
-    "EntryTrashParams": {
-      "description": "Moves a file or directory to the project's trash directory.",
+    "EntryDeleteParams": {
+      "description": "Deletes a file, or a directory and everything in it, for good.",
       "type": "object",
       "additionalProperties": false,
       "required": ["path"],
       "properties": { "path": { "$ref": "#/definitions/Path" } }
-    },
-    "EntryTrashResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["trashPath"],
-      "properties": {
-        "trashPath": { "description": "Where it is now. entry.move can bring it back.", "allOf": [{ "$ref": "#/definitions/Path" }] }
-      }
     },
     "EmptyResult": { "type": "object", "additionalProperties": false },
 

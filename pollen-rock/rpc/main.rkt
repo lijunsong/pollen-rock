@@ -45,7 +45,7 @@
                                    (baseVersion . ,check-string-or-null))
         "directory.create" `(,directory-create (path . ,check-path))
         "entry.move" `(,entry-move (from . ,check-path) (to . ,check-path))
-        "entry.trash" `(,entry-trash (path . ,check-path))
+        "entry.delete" `(,entry-delete (path . ,check-path))
         "document.build" `(,document-build (path . ,check-path))))
 
 ;; -> a JSON object, or a procedure that writes a stream of them
@@ -103,7 +103,7 @@
   (check-false (failure "project.list" (hasheq 'path "")))
   (for ([params (list (hasheq) (hasheq 'path "" 'extra 1) (hasheq 'path 1) (hasheq 'path #f) '() "x")])
     (check-equal? (failure "project.list" params) 'bad_request (format "~s" params)))
-  (for* ([method '("file.read" "document.build" "directory.create" "entry.trash")]
+  (for* ([method '("file.read" "document.build" "directory.create" "entry.delete")]
          [path '("" "../x" "/etc/hosts" "dir/../../x" "dir//x" "a\\b")])
     (check-equal? (failure method (hasheq 'path path)) 'bad_request path))
   (check-equal? (failure "entry.move" (hasheq 'from "a" 'to "../a")) 'bad_request)

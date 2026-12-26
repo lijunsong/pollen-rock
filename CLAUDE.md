@@ -95,9 +95,9 @@ This server edits files and runs code on the user's machine.
   send `Access-Control-Allow-Origin`.
 - Paths from a client are checked before use: `check-path` in `rpc/main.rkt`.
   Functions that take a path have `project-path/c` in their contract.
-- Never overwrite or delete a user's file. Writes name the version they started
-  from, moves refuse to replace, and deleting means `entry-trash`. Anything that
-  changes files takes `project-lock` in `rpc/files.rkt`.
+- Never overwrite or delete a user's file silently. Writes name the version they
+  started from, moves refuse to replace, and deleting asks first, because it is
+  permanent. Anything that changes files takes `project-lock` in `rpc/files.rkt`.
 - Documents run only in the worker process, within its limits, and never because
   the cursor moved. The old API and pages opened directly still render in the
   server; do not add to that.

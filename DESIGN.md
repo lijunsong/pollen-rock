@@ -46,14 +46,14 @@ protobuf support, and its values map naturally to JSON.
 **Versions.** A file's version is the hash of its contents. `file.write` names
 the version it started from and is refused if the file has changed since.
 Modification times are not used because edits within one second look the same.
+Hashing is cheap: 0.05 ms per save of a 10 KB document, 4 ms for 1 MB. The editor
+saves 0.8 seconds after typing stops, and the build that follows takes about half
+a second, so that is the cost to watch.
 
-**Changing files.** Nothing is ever replaced or destroyed: `file.write` without a
-version and `entry.move` refuse if the path is taken, and `entry.trash` moves
-things to `.pollen-rock-trash/CVS/<time>/<original path>`. `entry.move` brings them
-back, which is how the editor offers Undo instead of asking "are you sure?". The
-odd `CVS` is there because Pollen renders and publishes hidden directories, but
-not that name; without it, deleted drafts would be published. Nothing empties the
-trash yet.
+**Changing files.** `file.write` without a version and `entry.move` refuse if the
+path is taken, so neither replaces anything. `entry.delete` is permanent, and the
+editor asks first. There is no trash: writing in Pollen is programming, and we
+expect people to keep their projects in git.
 
 **Positions** count Unicode code points, as Racket does, with a line break as
 one. JavaScript counts differently; `core/positions.ts` converts.
@@ -125,14 +125,14 @@ gives it a shortcut and a button in a toolbar. The behaviour belongs in `Workspa
 `DocumentSession`, where it can be tested without a browser.
 
 If it is about a file, act on `selected` in the workspace's state. If it needs a
-path, add a kind of `Prompt`; `ui/PathPrompt.tsx` shows any of them.
+path, or a confirmation, add a kind of `Prompt`; `ui/PromptForm.tsx` shows any of them.
 
 **Another view of a command:** `core/trace.ts` has the recorded calls and
 `callsOf` finds those of a command. `ui/Inspector.tsx` is the only view so far.
 
 ## Not done yet
 
-- Dragging files in the tree, copying and uploading them, and emptying the trash.
+- Dragging files in the tree, copying and uploading them.
 - Renaming or deleting `a.html.pm` leaves the `a.html` that was rendered from it.
 - `project.watch`, a stream of file changes, to replace the old long polling.
 - What the old editor has and this one lacks: highlighting of other languages and

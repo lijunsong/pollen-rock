@@ -102,16 +102,15 @@ describe('files', () => {
     await expect(api.read('notes/image.png')).rejects.toEqual(failure('not_text'));
   });
 
-  it('creates directories, moves and trashes', async () => {
+  it('creates directories, moves and deletes', async () => {
     await api.createDirectory('notes/drafts');
     await api.write('notes/drafts/a.txt', 'a', null);
     await api.move('notes/drafts', 'drafts');
     await expect(api.move('drafts/a.txt', 'index.html.pm')).rejects.toEqual(failure('conflict'));
-    const trashPath = await api.trash('drafts');
-    await expect(api.list('drafts')).rejects.toEqual(failure('not_found'));
-    await api.move(trashPath, 'drafts');
     expect((await api.read('drafts/a.txt')).content).toBe('a');
-    await api.trash('drafts');
+    await api.delete('drafts');
+    await expect(api.list('drafts')).rejects.toEqual(failure('not_found'));
+    await expect(api.delete('drafts')).rejects.toEqual(failure('not_found'));
   });
 
   it.each(['../outside', '/etc/hosts', 'notes/../../outside', 'notes//plain.txt', './index.html.pm', 'a\\b', ''])(
@@ -121,7 +120,7 @@ describe('files', () => {
       await expect(api.write(path, 'x', null)).rejects.toEqual(failure('bad_request'));
       await expect(build(path)).rejects.toEqual(failure('bad_request'));
       await expect(api.createDirectory(path)).rejects.toEqual(failure('bad_request'));
-      await expect(api.trash(path)).rejects.toEqual(failure('bad_request'));
+      await expect(api.delete(path)).rejects.toEqual(failure('bad_request'));
       await expect(api.move(path, 'inside')).rejects.toEqual(failure('bad_request'));
       await expect(api.move('index.html.pm', path)).rejects.toEqual(failure('bad_request'));
     },
@@ -297,7 +296,7 @@ describe('document.build', () => {
     await utimes(join(server.root, 'first.html.pm'), 1e9, 1e9); // as after a git checkout
     await utimes(join(server.root, 'second.html.pm'), 1e9, 1e9);
     await build('first.html.pm');
-    await api.trash('first.html.pm');
+    await api.delete('first.html.pm');
     await api.move('second.html.pm', 'first.html.pm');
     await build('first.html.pm');
     expect(await readFile(join(server.root, 'first.html'), 'utf8')).toContain('<article>second</article>');

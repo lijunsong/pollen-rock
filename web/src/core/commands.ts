@@ -75,17 +75,11 @@ const list = [
     run: (workspace) => { workspace.askForMove(); },
   },
   {
-    id: 'entry.trash',
+    id: 'entry.delete',
     title: 'Delete',
     toolbar: 'files',
     isEnabled: hasSelection,
-    run: (workspace) => workspace.trashSelected(),
-  },
-  {
-    id: 'entry.restore',
-    title: 'Undo',
-    isEnabled: (workspace) => workspace.state.get().notice?.kind === 'trashed',
-    run: (workspace) => workspace.restore(),
+    run: (workspace) => { workspace.askForDelete(); },
   },
   {
     id: 'project.refresh',
