@@ -5,7 +5,6 @@
 (require json
          racket/contract
          racket/file
-         racket/format
          racket/path
          racket/string
          (only-in pollen/file
@@ -19,7 +18,7 @@
          file-write
          directory-create
          entry-move
-         entry-trash
+         entry-delete
          buildable?)
 
 (define/contract (buildable? path)
@@ -130,48 +129,18 @@
        (exists? b)
        (= (file-or-directory-identity a #t) (file-or-directory-identity b #t))))
 
-;; Pollen renders and publishes hidden directories, which would put deleted
-;; drafts on the web. It does skip any directory called "CVS". (It also skips
-;; "compiled", but `raco pollen reset` and many people delete those.)
-(define trash-root ".pollen-rock-trash")
-(define trash (string-append trash-root "/CVS"))
-
-(define/contract (entry-trash path)
+;; Permanent. A link is deleted, not what it points to.
+(define/contract (entry-delete path)
   (-> project-path/c jsexpr?)
-  (define trash-path
-    (call-with-semaphore
-     project-lock
-     (λ ()
-       (check-exists path)
-       (when (string-prefix? (string-append path "/") (string-append trash-root "/"))
-         (fail 'bad_request "~a is the trash" path))
-       (define trash-path (string-append (new-trash-directory) "/" path))
-       (make-parent-directory* trash-path)
-       (rename-file-or-directory path trash-path)
-       trash-path)))
-  (hasheq 'trashPath trash-path))
-
-;; One for each deletion, so that things with the same name do not collide. The
-;; path inside it is the original one, so that people can find things.
-(define/contract (new-trash-directory)
-  (-> project-path/c)
-  (make-directory* trash)
-  (define ignore (build-path trash-root ".gitignore"))
-  (unless (file-exists? ignore) (display-to-file "*\n" ignore))
-  (define now (seconds->date (current-seconds)))
-  (define (digits n) (~r n #:min-width 2 #:pad-string "0"))
-  (define name
-    (string-append* (number->string (date-year now)) "-" (digits (date-month now)) "-" (digits (date-day now))
-                    "T" (map digits (list (date-hour now) (date-minute now) (date-second now)))))
-  (let loop ([n 1])
-    (define directory (format "~a/~a~a" trash name (if (= n 1) "" (format "-~a" n))))
-    (cond
-      [(directory-exists? directory) (loop (add1 n))]
-      [else (make-directory directory) directory])))
+  (call-with-semaphore
+   project-lock
+   (λ ()
+     (check-exists path)
+     (delete-directory/files path)))
+  (hasheq))
 
 (module+ test
-  (require rackunit
-           (only-in pollen/private/file-utils special-path?))
+  (require rackunit)
 
   (define root (make-temporary-directory))
   (define (failure thunk)
@@ -243,36 +212,28 @@
      (check-true (> (file-or-directory-modify-seconds "p") 1000000000)))
 
     (test-case
-     "trash"
+     "delete"
      (make-directory* "t/deep")
      (display-to-file "one" "t/deep/f")
-     (define first-path (hash-ref (entry-trash "t/deep/f") 'trashPath))
-     (display-to-file "two" "t/deep/f")
-     (define second-path (hash-ref (entry-trash "t/deep/f") 'trashPath))
-     (check-false (file-exists? "t/deep/f"))
-     (check-equal? (map file->string (list first-path second-path)) '("one" "two"))
-     (check-regexp-match #rx"^[.]pollen-rock-trash/CVS/[-T0-9]+/t/deep/f$" first-path)
-     (entry-move first-path "t/deep/f")
-     (check-equal? (file->string "t/deep/f") "one")
-     (define directory-path (hash-ref (entry-trash "t") 'trashPath))
-     (check-equal? (file->string (string-append directory-path "/deep/f")) "one")
-     (check-equal? (failure (λ () (entry-trash "t"))) 'not_found)
-     (for ([path (list trash-root trash second-path)])
-       (check-equal? (failure (λ () (entry-trash path))) 'bad_request)))
+     (display-to-file "two" "t/g")
+     (entry-delete "t/g")
+     (check-false (file-exists? "t/g"))
+     (check-true (file-exists? "t/deep/f"))
+     (entry-delete "t")
+     (check-false (directory-exists? "t"))
+     (check-equal? (failure (λ () (entry-delete "t"))) 'not_found))
 
     (test-case
-     "Pollen neither renders nor publishes the trash"
-     (check-true (special-path? trash)))
-
-    (test-case
-     "a link is moved, not what it points to"
+     "a link is deleted, not what it points to"
      (make-directory "real")
      (display-to-file "kept" "real/f")
+     (make-directory "holder")
+     (make-file-or-directory-link (path->complete-path "real") "holder/link")
      (make-file-or-directory-link "real" "link")
      (make-file-or-directory-link "nowhere" "broken")
-     (entry-trash "link")
-     (entry-trash "broken")
-     (check-false (or (link-exists? "link") (link-exists? "broken")))
+     (for ([path '("link" "broken" "holder")])
+       (entry-delete path)
+       (check-false (or (link-exists? path) (directory-exists? path)) path))
      (check-equal? (file->string "real/f") "kept"))
 
     (test-case

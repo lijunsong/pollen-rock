@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { commandForKey, commands, getCommand, type AppCommand } from '../core/commands';
-import type { Notice, Workspace } from '../core/workspace';
+import type { Workspace } from '../core/workspace';
 import { DocumentView } from './DocumentView';
 import { FileTree } from './FileTree';
-import { PathPrompt } from './PathPrompt';
+import { PromptForm } from './PromptForm';
 import { useStore } from './useStore';
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
@@ -44,28 +44,28 @@ export function App({ workspace }: { workspace: Workspace }) {
         <div className="bar tools" role="toolbar" aria-label="Files">
           <Toolbar name="files" workspace={workspace} />
         </div>
-        {prompt && <PathPrompt key={`${prompt.kind} ${prompt.initial}`} prompt={prompt} workspace={workspace} />}
+        {prompt && (
+          <PromptForm
+            key={`${prompt.kind} ${prompt.kind === 'delete' ? prompt.path : prompt.initial}`}
+            prompt={prompt}
+            workspace={workspace}
+          />
+        )}
         <FileTree workspace={workspace} />
       </nav>
       <main className="main">
-        {notice && <NoticeBar notice={notice} workspace={workspace} />}
+        {notice && (
+          <div className="notice" role="alert">
+            <span>{notice}</span>
+            <button onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
+          </div>
+        )}
         {document ? (
           <DocumentView key={document.id} session={document} workspace={workspace} />
         ) : (
           <p className="empty">Choose a file to start editing.</p>
         )}
       </main>
-    </div>
-  );
-}
-
-function NoticeBar({ notice, workspace }: { notice: Notice; workspace: Workspace }) {
-  const isError = notice.kind === 'error';
-  return (
-    <div className="notice" data-kind={notice.kind} role={isError ? 'alert' : 'status'}>
-      <span>{isError ? notice.message : `Deleted ${notice.path}`}</span>
-      {!isError && <CommandButton command={getCommand('entry.restore')} workspace={workspace} />}
-      <button onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
     </div>
   );
 }

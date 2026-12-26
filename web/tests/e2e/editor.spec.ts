@@ -202,17 +202,21 @@ test('says why a name does not work, and lets you try again', async ({ app }) =>
   await expect(app.path).toHaveCount(0);
 });
 
-test('deletes, and undoes it', async ({ app, server }) => {
+test('deletes after asking', async ({ app, server }) => {
   const path = join(server.root, 'index.html.pm');
+  const form = app.page.getByRole('form', { name: 'Confirm deletion' });
   await app.open('index.html.pm');
   await app.page.getByRole('button', { name: 'Delete' }).click();
-  await expect(app.page.getByText('Deleted index.html.pm')).toBeVisible();
-  await expect(app.editor).toHaveCount(0);
-  await expect(app.page.getByRole('button', { name: 'index.html.pm' })).toHaveCount(0);
-  await expect(access(path)).rejects.toThrow();
-  await app.page.getByRole('button', { name: 'Undo' }).click();
-  await expect(app.editor).toContainText('Hello');
+  await expect(form).toContainText('Delete index.html.pm?');
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(form).toHaveCount(0);
   await access(path);
+
+  await app.page.getByRole('button', { name: 'Delete' }).click();
+  await form.getByRole('button', { name: 'Delete' }).click();
+  await expect(app.page.getByRole('button', { name: 'index.html.pm' })).toHaveCount(0);
+  await expect(app.editor).toHaveCount(0);
+  await expect(access(path)).rejects.toThrow();
 });
 
 test('works on a narrow screen', async ({ app }) => {

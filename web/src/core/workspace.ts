@@ -13,20 +13,18 @@ export interface WorkspaceState {
   readonly selected: { readonly path: string; readonly kind: Entry['kind'] } | null;
   readonly prompt: Prompt | null;
   /** Something the user should know, shown until dismissed. */
-  readonly notice: Notice | null;
+  readonly notice: string | null;
 }
 
-/** A question for a path. The user interface passes the reply to `answer`. */
+/** A question for the user. The user interface passes the reply to `answer`. */
 export type Prompt = {
-  readonly initial: string;
   /** Why the last reply did not work. */
   readonly error: string | null;
-} & ({ readonly kind: 'newFile' | 'newDirectory' } | { readonly kind: 'move'; readonly from: string });
-
-export type Notice =
-  | { readonly kind: 'error'; readonly message: string }
-  /** Can be undone. `reopen` is the file that was open, if it went too. */
-  | { readonly kind: 'trashed'; readonly path: string; readonly trashPath: string; readonly reopen: string | null };
+} & (
+  | { readonly kind: 'newFile' | 'newDirectory'; readonly initial: string }
+  | { readonly kind: 'move'; readonly from: string; readonly initial: string }
+  | { readonly kind: 'delete'; readonly path: string; readonly entry: Entry['kind'] }
+);
 
 /** The whole application, without its user interface. */
 export class Workspace {
@@ -58,8 +56,7 @@ export class Workspace {
     if (request !== this.#opening) return; // another file was chosen meanwhile
     previous?.close();
     const document = new DocumentSession(path, this.api);
-    const { notice } = this.state.get();
-    this.state.update({ document, notice: notice?.kind === 'error' ? null : notice });
+    this.state.update({ document, notice: null });
     await document.load();
   }
 
@@ -100,12 +97,23 @@ export class Workspace {
     if (from !== undefined) this.state.update({ prompt: { kind: 'move', from, initial: from, error: null } });
   }
 
+  /** Asks whether to delete what is selected. */
+  askForDelete(): void {
+    const { selected } = this.state.get();
+    if (selected) {
+      this.state.update({ prompt: { kind: 'delete', path: selected.path, entry: selected.kind, error: null } });
+    }
+  }
+
   dismissPrompt(): void {
     this.state.update({ prompt: null });
   }
 
-  /** Does what the prompt was for. If that fails, the prompt stays and says why. */
-  async answer(path: string): Promise<void> {
+  /**
+   * Does what the prompt was for, given a path if it asked for one. If that
+   * fails, the prompt stays and says why.
+   */
+  async answer(path = ''): Promise<void> {
     const { prompt } = this.state.get();
     if (!prompt || this.#answering) return;
     this.#answering = true;
@@ -120,6 +128,9 @@ export class Workspace {
         case 'move':
           await this.#move(prompt.from, path);
           break;
+        case 'delete':
+          await this.#delete(prompt.path);
+          break;
         default:
           prompt satisfies never;
       }
@@ -130,6 +141,7 @@ export class Workspace {
     } finally {
       this.#answering = false;
     }
+    if (prompt.kind === 'delete') return this.refresh();
     await this.#reveal(path);
     if (prompt.kind === 'newFile') await this.open(path);
     if (prompt.kind === 'newDirectory') this.state.update({ selected: { path, kind: 'directory' } });
@@ -151,41 +163,18 @@ export class Workspace {
     });
   }
 
-  /** Moves what is selected to the trash. `restore` undoes it. */
-  async trashSelected(): Promise<void> {
+  async #delete(path: string): Promise<void> {
+    await this.api.delete(path);
     const { document, selected } = this.state.get();
-    if (!selected) return;
-    const { path } = selected;
-    const open = document && isWithin(document.path, path) ? document : null;
-    try {
-      await saved(open); // so that what comes back is complete
-      const trashPath = await this.api.trash(path);
-      open?.close();
-      if (open === this.state.get().document) this.state.update({ document: null });
-      this.state.update({ selected: null, notice: { kind: 'trashed', path, trashPath, reopen: open?.path ?? null } });
-    } catch (error) {
-      this.#showError(error);
+    if (document && isWithin(document.path, path)) {
+      document.close();
+      this.state.update({ document: null });
     }
-    await this.refresh();
-  }
-
-  async restore(): Promise<void> {
-    const { notice } = this.state.get();
-    if (notice?.kind !== 'trashed') return;
-    const { path, trashPath, reopen } = notice;
-    try {
-      await this.api.move(trashPath, path);
-    } catch (error) {
-      this.#showError(`${path} is still in ${trashPath}: ${messageOf(error)}`);
-      return;
-    }
-    this.state.update({ notice: null });
-    await this.#reveal(path);
-    if (reopen !== null && !this.state.get().document) await this.open(reopen);
+    if (selected && isWithin(selected.path, path)) this.state.update({ selected: null });
   }
 
   #showError(error: unknown): void {
-    this.state.update({ notice: { kind: 'error', message: messageOf(error) } });
+    this.state.update({ notice: messageOf(error) });
   }
 
   /** Refreshes the tree with the directories that a path is in open. */

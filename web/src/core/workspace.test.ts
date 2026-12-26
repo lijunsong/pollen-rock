@@ -45,7 +45,7 @@ describe('opening', () => {
     state().document?.edit('mine');
     await workspace.open('b.txt');
     expect(state().document?.path).toBe('a.html.pm');
-    expect(state().notice).toMatchObject({ kind: 'error', message: expect.stringContaining('a.html.pm') as string });
+    expect(state().notice).toContain('a.html.pm');
   });
 
   it('forgets directories that are gone, without a fuss', async () => {
@@ -62,13 +62,13 @@ describe('opening', () => {
 describe('creating', () => {
   it('starts in the directory of what is selected', async () => {
     void run('file.create');
-    expect(state().prompt?.initial).toBe('');
+    expect(state().prompt).toMatchObject({ initial: '' });
     await workspace.open('notes/n.html.pm');
     void run('file.create');
-    expect(state().prompt?.initial).toBe('notes/');
+    expect(state().prompt).toMatchObject({ initial: 'notes/' });
     await workspace.toggleDirectory('notes/old');
     void run('directory.create');
-    expect(state().prompt?.initial).toBe('notes/old/');
+    expect(state().prompt).toMatchObject({ initial: 'notes/old/' });
   });
 
   it('makes a file, shows it in the tree and opens it', async () => {
@@ -174,64 +174,52 @@ describe('moving', () => {
 });
 
 describe('deleting', () => {
-  it('does not close what was opened meanwhile', async () => {
+  it('asks first', async () => {
     await workspace.open('a.html.pm');
-    let release = () => {};
-    api.gate = new Promise((resolve) => (release = resolve));
-    const deleted = run('entry.trash');
-    await workspace.open('b.txt');
-    release();
-    await deleted;
-    expect(state().document?.path).toBe('b.txt');
+    void run('entry.delete');
+    expect(state().prompt).toEqual({ kind: 'delete', path: 'a.html.pm', entry: 'file', error: null });
+    workspace.dismissPrompt();
+    await settle();
+    expect(api.files.has('a.html.pm')).toBe(true);
+    expect(state().document?.path).toBe('a.html.pm');
   });
 
-  it('closes the file, and undo brings back what was typed', async () => {
+  it('closes the file, and an edit just before does not bring it back', async () => {
     await workspace.open('a.html.pm');
     state().document?.edit('not saved yet');
-    await run('entry.trash');
-    expect(state()).toMatchObject({ document: null, selected: null, notice: { kind: 'trashed', path: 'a.html.pm' } });
+    void run('entry.delete');
+    await workspace.answer();
+    await settle();
+    expect(api.files.has('a.html.pm')).toBe(false);
+    expect(state()).toMatchObject({ document: null, selected: null, prompt: null, notice: null });
     expect(tree()).toEqual(['notes/', 'b.txt']);
-    await run('entry.restore');
-    expect(openText()).toBe('not saved yet');
-    expect(tree()).toContain('a.html.pm');
-    expect(state().notice).toBeNull();
   });
 
-  it('can be undone after opening something else, which stays open', async () => {
-    await workspace.open('notes/n.html.pm');
+  it('deletes a directory with the open file in it', async () => {
+    await workspace.open('notes/old/o.txt');
     await workspace.toggleDirectory('notes');
-    await run('entry.trash');
+    void run('entry.delete');
+    expect(state().prompt).toMatchObject({ kind: 'delete', entry: 'directory' });
+    await workspace.answer();
     expect(state().document).toBeNull();
-    await workspace.open('b.txt');
-    await run('entry.restore');
-    expect(tree()).toContain('notes/');
-    expect(api.files.get('notes/n.html.pm')).toBe('note');
-    expect(state().document?.path).toBe('b.txt');
+    expect([...api.files.keys()]).toEqual(['a.html.pm', 'b.txt']);
+    expect(tree()).toEqual(['a.html.pm', 'b.txt']);
   });
 
   it('leaves other open files alone', async () => {
     await workspace.open('a.html.pm');
     await workspace.toggleDirectory('notes');
-    await run('entry.trash');
+    void run('entry.delete');
+    await workspace.answer();
     expect(state().document?.path).toBe('a.html.pm');
   });
 
-  it('refuses while there are changes it cannot save', async () => {
+  it('keeps the file open when that fails', async () => {
     await workspace.open('a.html.pm');
-    api.files.set('a.html.pm', 'theirs');
-    state().document?.edit('mine');
-    await run('entry.trash');
-    expect(api.files.get('a.html.pm')).toBe('theirs');
-    expect(openText()).toBe('mine');
-    expect(state().notice?.kind).toBe('error');
-  });
-
-  it('says where the file is if undo fails', async () => {
-    await workspace.open('b.txt');
-    await run('entry.trash');
-    api.files.set('b.txt', 'a new one');
-    await run('entry.restore');
-    expect(api.files.get('b.txt')).toBe('a new one');
-    expect(state().notice).toEqual({ kind: 'error', message: 'b.txt is still in .trash/b.txt: b.txt already exists' });
+    void run('entry.delete');
+    vi.spyOn(api, 'delete').mockRejectedValueOnce(new TypeError('fetch failed'));
+    await workspace.answer();
+    expect(state().prompt?.error).toContain('Cannot reach the server');
+    expect(state().document?.path).toBe('a.html.pm');
   });
 });

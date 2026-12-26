@@ -72,11 +72,12 @@ export class FakeApi implements Api {
     }
   }
 
-  async trash(path: string): Promise<string> {
-    this.directories.add('.trash');
-    const trashPath = `.trash/${path.replaceAll('/', '-')}`;
-    await this.move(path, trashPath);
-    return trashPath;
+  async delete(path: string): Promise<void> {
+    await this.gate;
+    if (!this.#exists(path)) throw new ApiError('not_found', `no such file or directory: ${path}`);
+    for (const entries of [this.files, this.directories]) {
+      for (const child of [...entries.keys()]) if (isWithin(child, path)) entries.delete(child);
+    }
   }
 
   build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent> {
