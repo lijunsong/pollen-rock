@@ -1,0 +1,276 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { getCommand } from '../core/commands';
+import { find, type Found } from '../core/find';
+import { NEW_KINDS, newEntry } from '../core/newFile';
+import { joinPath, parentOf, stem } from '../core/paths';
+import { isColours } from '../core/settings';
+import type { Dialog, Workspace } from '../core/workspace';
+import { useStore } from './useStore';
+
+export function Dialogs({ workspace }: { workspace: Workspace }) {
+  const { dialog } = useStore(workspace.state);
+  switch (dialog?.kind) {
+    case undefined:
+      return null;
+    case 'find':
+      return <FindDialog workspace={workspace} />;
+    case 'settings':
+      return <SettingsDialog workspace={workspace} />;
+    case 'new':
+      return <NewDialog workspace={workspace} dialog={dialog} />;
+    case 'move':
+      return <MoveDialog workspace={workspace} dialog={dialog} />;
+    case 'delete':
+      return <DeleteDialog workspace={workspace} dialog={dialog} />;
+    default:
+      return dialog satisfies never;
+  }
+}
+
+/** The browser keeps the focus inside, and closes it with Escape. */
+function Modal({ workspace, title, className, children }: {
+  workspace: Workspace;
+  title: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const element = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = element.current;
+    dialog?.showModal();
+    dialog?.querySelector<HTMLElement>('[data-first]')?.focus();
+    return () => { dialog?.close(); };
+  }, []);
+  return (
+    <dialog
+      ref={element}
+      className={className}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        workspace.closeDialog();
+      }}
+      onMouseDown={(event) => { if (event.target === event.currentTarget) workspace.closeDialog(); }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+function Buttons({ workspace, submit }: { workspace: Workspace; submit: string }) {
+  return (
+    <footer>
+      <button type="button" onClick={() => { workspace.closeDialog(); }}>Cancel</button>
+      <button type="submit" className="primary">{submit}</button>
+    </footer>
+  );
+}
+
+function Problem({ children }: { children: string | null }) {
+  return children !== null && <p role="alert" className="problem">{children}</p>;
+}
+
+function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extract<Dialog, { kind: 'new' }> }) {
+  const { directories } = useStore(workspace.state);
+  const [kind, setKind] = useState(NEW_KINDS[0]);
+  const [directory, setDirectory] = useState(dialog.directory);
+  const [name, setName] = useState('');
+  if (!kind) return null;
+  // Every directory known so far
+  const known = new Set(['', dialog.directory, ...directories.keys(), ...workspace.library.paths.map(parentOf)]);
+  for (const [parent, entries] of directories) {
+    for (const entry of entries) if (entry.kind === 'directory') known.add(joinPath(parent, entry.name));
+  }
+  const project = workspace.server.state.get().project || 'Project';
+  const entry = newEntry(kind, directory, name.trim() || 'name');
+  const word = kind.id === 'folder' ? 'folder' : 'file';
+  return (
+    <Modal workspace={workspace} title="New file">
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void workspace.create(newEntry(kind, directory, name.trim()));
+      }}>
+        <h2>New file</h2>
+        <fieldset className="kinds">
+          <legend className="hidden">What to make</legend>
+          {NEW_KINDS.map((option) => (
+            <label key={option.id}>
+              <input type="radio" name="kind" checked={option === kind} onChange={() => { setKind(option); }} />
+              <strong>{option.title}</strong>
+              <span>{option.description}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="where">
+          <label>
+            Folder
+            <select value={directory} onChange={(event) => { setDirectory(event.target.value); }}>
+              {[...known].sort().map((path) => <option key={path} value={path}>{path || project}</option>)}
+            </select>
+          </label>
+          <label>
+            Name
+            <input
+              data-first value={name} required spellCheck={false} autoCapitalize="off" autoComplete="off"
+              onChange={(event) => { setName(event.target.value); }}
+            />
+          </label>
+        </div>
+        {name.trim() !== '' && (
+          <p>Makes {entry.path}{entry.output !== null && <>, which renders to {entry.output}</>}.</p>
+        )}
+        <Problem>{dialog.error}</Problem>
+        <Buttons workspace={workspace} submit={`Create ${word}`} />
+      </form>
+    </Modal>
+  );
+}
+
+function MoveDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extract<Dialog, { kind: 'move' }> }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const { from, to } = stem(dialog.path);
+    input.current?.focus();
+    input.current?.setSelectionRange(from, to);
+  }, [dialog.path]);
+  return (
+    <Modal workspace={workspace} title="Rename or move">
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void workspace.moveTo(input.current?.value.trim() ?? '');
+      }}>
+        <h2>Rename or move</h2>
+        <label>
+          New name or path
+          <input ref={input} defaultValue={dialog.path} required spellCheck={false} autoCapitalize="off" autoComplete="off" />
+        </label>
+        {dialog.output !== null && <p>{dialog.output} was rendered from it and will be deleted.</p>}
+        <Problem>{dialog.error}</Problem>
+        <Buttons workspace={workspace} submit="Rename" />
+      </form>
+    </Modal>
+  );
+}
+
+function DeleteDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extract<Dialog, { kind: 'delete' }> }) {
+  return (
+    <Modal workspace={workspace} title="Confirm deletion">
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void workspace.confirmDelete();
+      }}>
+        <h2>Delete {dialog.path}{dialog.entry === 'directory' && ' and everything in it'}?</h2>
+        <p>Only what is committed to git can be recovered.</p>
+        {dialog.output !== null && <p>{dialog.output} was rendered from it and will be deleted too.</p>}
+        <Problem>{dialog.error}</Problem>
+        <Buttons workspace={workspace} submit="Delete" />
+      </form>
+    </Modal>
+  );
+}
+
+function SettingsDialog({ workspace }: { workspace: Workspace }) {
+  const { settings } = workspace;
+  const { deleteOutput, closeBrackets, typeWithAt, colours } = useStore(settings);
+  return (
+    <Modal workspace={workspace} title="Settings">
+      <form method="dialog" onSubmit={() => { workspace.closeDialog(); }}>
+        <h2>Settings</h2>
+        <label>
+          Colours
+          <select
+            value={colours}
+            onChange={({ target: { value } }) => { if (isColours(value)) settings.update({ colours: value }); }}
+          >
+            <option value="system">Same as this computer</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={typeWithAt} onChange={({ target }) => { settings.update({ typeWithAt: target.checked }); }} />
+          Typing @ writes ◊, and @@ writes @
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={closeBrackets} onChange={({ target }) => { settings.update({ closeBrackets: target.checked }); }} />
+          Typing an opening brace or bracket also types the closing one
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={deleteOutput} onChange={({ target }) => { settings.update({ deleteOutput: target.checked }); }} />
+          Renaming or deleting a source also deletes the file rendered from it
+        </label>
+        <footer><button type="submit" className="primary">Done</button></footer>
+      </form>
+    </Modal>
+  );
+}
+
+function FindDialog({ workspace }: { workspace: Workspace }) {
+  useStore(workspace.library.state); // tags may still be loading
+  const [query, setQuery] = useState('');
+  const [chosen, setChosen] = useState(0);
+  const { title } = getCommand('find');
+  const found = find(workspace, query);
+  const current = found[Math.min(chosen, found.length - 1)];
+  const run = (one: Found) => {
+    workspace.closeDialog();
+    void one.run();
+  };
+  return (
+    <Modal workspace={workspace} title="Find" className="finder">
+      <header>
+        <input
+          data-first
+          role="combobox"
+          aria-label={title}
+          aria-expanded
+          aria-controls="found"
+          aria-activedescendant={current && `found ${current.id}`}
+          placeholder={title}
+          spellCheck={false}
+          autoComplete="off"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setChosen(0);
+          }}
+          onKeyDown={(event) => {
+            const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+            if (step !== 0) {
+              event.preventDefault();
+              setChosen((chosen + step + found.length) % Math.max(1, found.length));
+            } else if (event.key === 'Enter' && current) {
+              event.preventDefault();
+              run(current);
+            }
+          }}
+        />
+        <button type="button" onClick={() => { workspace.closeDialog(); }}>Close</button>
+      </header>
+      <div id="found" role="listbox" aria-label="Results">
+        {found.length === 0 && <p>Nothing here is called “{query}”.</p>}
+        {(['Commands', 'Files', 'Tags'] as const).map((group) => {
+          const members = found.filter((one) => one.group === group);
+          return members.length > 0 && (
+            <div key={group} role="group" aria-label={group}>
+              <h3>{group}</h3>
+              {members.map((one) => (
+                <div
+                  key={one.id}
+                  id={`found ${one.id}`}
+                  role="option"
+                  aria-selected={one === current}
+                  ref={one === current ? (element) => { element?.scrollIntoView({ block: 'nearest' }); } : undefined}
+                  onClick={() => { run(one); }}
+                >
+                  <strong>{one.title}</strong>
+                  <span>{one.detail}</span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </Modal>
+  );
+}

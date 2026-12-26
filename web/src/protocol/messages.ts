@@ -10,13 +10,19 @@ export type MessageName = keyof Protocol;
 /** What each method takes, and what it answers with (one, or a stream of them). */
 export interface Methods {
   'project.list': { params: Protocol['ProjectListParams']; result: 'ProjectListResult' };
-  'project.watch': { params: Protocol['ProjectWatchParams']; result: 'WatchEvent' };
+  'project.watch': { params: Protocol['NoParams']; result: 'WatchEvent' };
+  'project.sources': { params: Protocol['NoParams']; result: 'ProjectSourcesResult' };
+  'project.clean': { params: Protocol['NoParams']; result: 'EmptyResult' };
+  'project.render': { params: Protocol['NoParams']; result: 'RenderEvent' };
+  'server.status': { params: Protocol['NoParams']; result: 'ServerStatusResult' };
+  'server.restart': { params: Protocol['NoParams']; result: 'EmptyResult' };
   'file.read': { params: Protocol['FileReadParams']; result: 'FileReadResult' };
   'file.write': { params: Protocol['FileWriteParams']; result: 'FileWriteResult' };
   'directory.create': { params: Protocol['DirectoryCreateParams']; result: 'EmptyResult' };
   'entry.move': { params: Protocol['EntryMoveParams']; result: 'EmptyResult' };
   'entry.delete': { params: Protocol['EntryDeleteParams']; result: 'EmptyResult' };
   'document.build': { params: Protocol['DocumentBuildParams']; result: 'BuildEvent' };
+  'document.preview': { params: Protocol['DocumentPreviewParams']; result: 'DocumentPreviewResult' };
 }
 
 /** The server and this client disagree about the protocol: a bug, not a user error. */

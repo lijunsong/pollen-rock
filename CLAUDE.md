@@ -69,6 +69,7 @@ another one.
   that the compiler points out every place a new case has to be handled.
 - What a user can do is a command in `core/commands.ts`, not a handler in a
   component.
+- Before changing how something looks or is worded, read "Interface" in DESIGN.md.
 
 ## Protocol
 
@@ -98,9 +99,15 @@ This server edits files and runs code on the user's machine.
 - Never overwrite or delete a user's file silently. Writes name the version they
   started from, moves refuse to replace, and deleting asks first, because it is
   permanent. Anything that changes files takes `project-lock` in `rpc/files.rkt`.
-- Documents run only in the worker process, within its limits, and only when they
-  are opened or saved, when a file they depend on changes, or when the user asks:
-  never because the cursor moved. The old API and pages opened directly still
+- The project's code runs only in processes of its own (`rpc/process.rkt`), within
+  limits on time and memory, and only when
+  - a document is opened or saved, or a file it depends on changes;
+  - the user asks, such as with "Render project";
+  - a command is being edited, after a short pause in typing: a suggestion, or
+    what is in "Try it", runs in its page without being saved;
+  - a tag is opened on the Tags screen, which runs one use of each form.
+
+  Never because the cursor moved. The old API and pages opened directly still
   render in the server; do not add to that.
 - Test on a copy of a project, never on a real one: rendering writes files.
 

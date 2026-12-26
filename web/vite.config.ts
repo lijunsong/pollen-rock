@@ -8,6 +8,7 @@ const server = { target: 'http://127.0.0.1:8000', changeOrigin: false };
 export default defineConfig({
   base: '/next/',
   plugins: [react()],
+  build: { chunkSizeWarningLimit: 1500 }, // it comes from this machine
   server: { proxy: { '^/(?!next/|@)': server } },
   test: {
     globalSetup: 'tests/compile-server.ts',

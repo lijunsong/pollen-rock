@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { affects, ancestors, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
+import { ancestors, isTemplateFor, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
 
 it('ancestors', () => {
   expect(ancestors('a/b/c.pm')).toEqual(['a', 'a/b']);
@@ -31,10 +31,10 @@ it('outputOf', () => {
   ]);
 });
 
-it('affects', () => {
-  const affecting = (document: string) =>
-    ['pollen.rkt', 'a/pollen.rkt', 'a/template.html.p', 'ab/pollen.rkt', 'a/other.rkt'].filter((path) => affects(path, document));
-  expect(affecting('a/b/c.html.pm')).toEqual(['pollen.rkt', 'a/pollen.rkt', 'a/template.html.p']);
-  expect(affecting('c.html.pm')).toEqual(['pollen.rkt']);
-  expect(affecting('a/s.css.pp')).toEqual(['pollen.rkt', 'a/pollen.rkt']);
+it('isTemplateFor', () => {
+  const templates = (document: string) =>
+    ['template.html', 'a/template.html.p', 'ab/template.html', 'a/other.html'].filter((path) => isTemplateFor(path, document));
+  expect(templates('a/b/c.html.pm')).toEqual(['template.html', 'a/template.html.p']);
+  expect(templates('c.html.pm')).toEqual(['template.html']);
+  expect(templates('a/s.css.pp')).toEqual([]);
 });

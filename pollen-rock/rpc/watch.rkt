@@ -10,7 +10,8 @@
 (require racket/contract
          "stream.rkt")
 
-(provide project-watch)
+(provide project-watch
+         snapshot)
 
 ;; Path -> what identifies the state of the file: any change to it changes this
 ;; (flat, because checking each key again at each use would cost more than looking)

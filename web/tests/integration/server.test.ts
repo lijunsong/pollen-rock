@@ -3,7 +3,10 @@ import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:f
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ApiError, HttpApi } from '../../src/core/api';
+import { HttpApi } from '../../src/core/api';
+import { ApiError } from '../../src/core/errors';
+import { ServerControl } from '../../src/core/server';
+import { ActivityLog } from '../../src/core/activity';
 import { allCommands, parse } from '../../src/core/parser';
 import { callsOf, TraceBuilder, type Trace } from '../../src/core/trace';
 import { formatValue } from '../../src/core/values';
@@ -393,5 +396,62 @@ describe('limits', () => {
     await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
     await noWorkersLeft();
     expect((await api.list('')).entries.length).toBeGreaterThan(0); // the server is fine
+  });
+});
+
+describe('previewing', () => {
+  it('renders text that is not saved, with an example in it', async () => {
+    const before = await readdir(server.root);
+    const text = '#lang pollen\n\n😀 Hi .';
+    const preview = (source: string) =>
+      api.preview({ path: 'index.html.pm', text, example: { source, at: Array.from(text).length - 1, inline: true } });
+    const { html, value, error } = await preview('◊em{there}');
+    expect(error).toBeNull();
+    expect(html).toContain('😀 Hi <span data-pollen-rock-example=""><em>there</em></span>.');
+    expect(value && formatValue(value)).toBe('(em "there")');
+    expect(await preview('◊boom{}')).toEqual({ html: null, value: null, error: 'boom: went wrong' });
+    expect((await readdir(server.root)).filter((name) => name !== 'compiled')).toEqual(before.filter((name) => name !== 'compiled'));
+  });
+});
+
+describe('the server itself', () => {
+  it('hands over all sources', async () => {
+    const { files } = await api.sources();
+    expect(files.map(({ path }) => path)).toEqual(expect.arrayContaining(['pollen.rkt', 'at/pollen.rkt', 'template.html.p']));
+    expect(files.map(({ path }) => path)).not.toContain('notes/plain.txt');
+  });
+
+  // Rendering at the same time fails now and then while the project's code is not loaded yet
+  it('renders the files that a page asks for one after another', async () => {
+    const own = await startServer();
+    try {
+      const log = join(own.root, 'log');
+      const names = ['a.txt', 'b.txt', 'c.txt'];
+      for (const name of names) {
+        await writeFile(join(own.root, `${name}.pp`), `#lang pollen
+          ◊(define (log what) (with-output-to-file "${log}" #:exists 'append (λ () (display what))))
+          ◊(begin (log "<") (sleep 0.1) (log ">"))`);
+      }
+      const answers = await Promise.all(names.map((name) => fetch(`${own.url}/${name}`)));
+      expect(answers.map(({ status }) => status)).toEqual([200, 200, 200]);
+      expect(await readFile(log, 'utf8')).toMatch(/^(<>)+$/);
+    } finally {
+      await own.stop();
+    }
+  });
+
+  it('cleans, restarts and goes on as before', async () => {
+    const own = await startServer();
+    try {
+      const control = new ServerControl(new HttpApi(own.url), new ActivityLog());
+      expect(await control.check()).toBe(true);
+      const { startedAt } = control.state.get();
+      expect(await control.clean()).toBe(true);
+      expect(await control.restart()).toBe(true);
+      expect(control.state.get().startedAt).toBeGreaterThan(startedAt ?? Infinity);
+      expect((await new HttpApi(own.url).read('index.html.pm')).content).toContain('Hello');
+    } finally {
+      await own.stop();
+    }
   });
 });

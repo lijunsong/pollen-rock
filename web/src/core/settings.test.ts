@@ -10,10 +10,10 @@ it('remembers changes', () => {
   const storage = memory();
   expect(storedSettings(storage).get()).toEqual(DEFAULT_SETTINGS);
   storedSettings(storage).update({ deleteOutput: false });
-  expect(storedSettings(storage).get()).toEqual({ deleteOutput: false });
+  expect(storedSettings(storage).get()).toEqual({ ...DEFAULT_SETTINGS, deleteOutput: false });
 });
 
-it.each(['not json', 'null', '[]', '{"deleteOutput":"no"}'])('ignores %s', (stored) => {
+it.each(['not json', 'null', '[]', '{"deleteOutput":"no"}', '{"colours":"pink"}'])('ignores %s', (stored) => {
   expect(storedSettings(memory(stored)).get()).toEqual(DEFAULT_SETTINGS);
 });
 

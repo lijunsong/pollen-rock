@@ -30,16 +30,20 @@ export function isWithin(path: string, ancestor: string): boolean {
   return path === ancestor || path.startsWith(`${ancestor}/`);
 }
 
-/**
- * Whether a change to `path` can change how `document` is rendered. This is a
- * guess from names: Pollen does not say what else a `pollen.rkt` or a document
- * uses. Only markup and Markdown have templates.
- */
-export function affects(path: string, document: string): boolean {
+/** Whether `path` is a template that Pollen could use for `document`. */
+export function isTemplateFor(path: string, document: string): boolean {
   const directory = parentOf(path);
-  const name = nameOf(path);
-  const isUsed = name === 'pollen.rkt' || (name.startsWith('template.') && /\.(pm|pmd)$/.test(document));
-  return isUsed && (directory === '' || isWithin(document, directory));
+  return isPage(document) && nameOf(path).startsWith('template.') && (directory === '' || isWithin(document, directory));
+}
+
+/** Whether a file is written in Pollen or Racket, and so can use or define tags. */
+export function isSource(path: string): boolean {
+  return /\.(?:rkt|pmd?|pp|p)$/.test(path);
+}
+
+/** Whether a file is markup or Markdown, which Pollen puts in a template. */
+export function isPage(path: string): boolean {
+  return /\.pmd?$/.test(path);
 }
 
 /** What Pollen renders a source to: "a.html" for "a.html.pm" and "a_html.pm". Null for other files. */
@@ -47,6 +51,12 @@ export function outputOf(path: string): string | null {
   const output = /^(.*[^/])\.(?:pm|pmd|pp)$/.exec(path)?.[1];
   if (output === undefined) return null;
   return nameOf(output).includes('.') ? output : output.replace(/_([^_/]+)$/, '.$1');
+}
+
+/** Entries without those that Pollen makes from others: they are edited through their source. */
+export function withoutOutputs<E extends { readonly name: string }>(entries: readonly E[]): E[] {
+  const outputs = new Set(entries.map(({ name }) => outputOf(name)));
+  return entries.filter(({ name }) => !outputs.has(name));
 }
 
 /** The part of a path that people usually want to change: "a" in "dir/a.html.pm". */

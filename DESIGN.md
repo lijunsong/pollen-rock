@@ -9,6 +9,8 @@ editor in `editor/` and the `/rest` API. The goals, in order:
 2. **New features are easy to add.**
 3. It shows what Pollen commands *do*: the arguments a command received and
    what it returned.
+4. A project can be managed in the browser alone: writing, its files, its tag
+   functions, and the server.
 
 ## Overview
 
@@ -17,10 +19,20 @@ editor in `editor/` and the `/rest` API. The goals, in order:
     pollen-rock/rpc/          the server side
       files.rkt                 reads and changes files and directories
       watch.rkt                 project.watch: reports changes to files
+      project.rkt               the whole project: its sources, cleaning, rendering; restarting
       build.rkt                 document.build: runs the worker, forwards its events
-      trace/                    the worker: runs one document and records its calls
+      preview.rkt               document.preview: asks the previewer
+      process.rkt               starts and stops the processes that run the project's code
+      trace/                    what runs in them
+        worker.rkt                runs one saved document and records its calls
+        previewer.rkt             renders text that is not saved; stays warm
+        renderer.rkt              renders the pages of the project, one by one
+        run.rkt                   what these three have in common, such as limits
     web/src/protocol/         generated types, and validation of what arrives
     web/src/core/             all behaviour, without browser or React
+      workspace.ts              what is open and shown; everything the user can change
+      tags.ts, library.ts       the index of tag functions and their uses
+      help.ts, draft.ts         what to suggest while typing, and running it
     web/src/ui/               displays the state of core; little logic of its own
     web/fixtures/site/        the Pollen project that the tests use
     web/tests/integration/    core and server together, against the real server
@@ -68,9 +80,11 @@ are not followed. The editor uses it to
 - keep the file tree up to date;
 - show a new version of the open file, keeping cursor and undo, unless there are
   unsaved edits, which then conflict as usual;
-- run the open document again when a `pollen.rkt` or `template.*` above it
-  changes. That goes by name: files that `pollen.rkt` requires, and those in
-  `setup:cache-watchlist`, are not noticed.
+- run an open document again when something it uses changes: its `pollen.rkt`, what
+  that requires, or a `template.*` above it. This is read from the code. Files that
+  are read while a document runs, and those in `setup:cache-watchlist`, are not
+  noticed;
+- keep the index of tags up to date.
 
 It watches only while its page is visible, because browsers allow about six
 connections to a server, and each watching page takes one.
@@ -108,6 +122,62 @@ Things that went wrong in experiments, and what handles them now:
 The page is rendered after the trace, so a document runs twice per build, and so
 do its side effects.
 
+## Previews of what is not saved
+
+A suggestion, or what is in "Try it", is shown as it would look on its page.
+`document.preview` takes the text of a document and an *example*, a command to put in
+it, which is marked with an attribute. The whole document runs, for the same reason
+as in tracing, but nothing is written.
+
+A build takes about half a second, most of it for loading Racket, Pollen and the
+project's code. The previewer is a process that stays, with all of that loaded, so
+that only the document and its template run.
+
+- Each preview gets a namespace of its own, in which the project's modules are
+  compiled but have not run. Counters start anew, as in a build.
+- When any `.rkt` file of the project changes, or it runs too long (10 seconds) or
+  crashes, the next preview gets a new process.
+- One preview runs at a time. `core/draft.ts` waits for its turn in the browser, and
+  then asks for the latest text only. So typing fast cannot pile up work, and what
+  nobody looks at any more is not run.
+- A page that is broken for another reason does not hide the example, which then
+  runs on an empty page. To tell the two apart, the page runs once more without it.
+
+**What this costs.** Before, documents ran only when saved. Now a document also
+runs while one of its commands is being edited, and so do its side effects: one
+that writes a file or uses the network does so for each suggestion looked at.
+Moving the cursor still runs nothing.
+
+To show one example alone, the rest of the page is hidden and not left out, so that
+the page's styles apply to it as they would in place (`onlyExample`).
+
+## Tags
+
+The Tags screen and the suggestions come from an index of every tag function and
+every use of one. `project.sources` sends the project's sources, and the browser
+analyses them with the parser it has anyway. `project.watch` keeps it up to date, a
+file at a time, or all at once when many files change.
+
+Uses are grouped into *forms*: which arguments they have, not their values. The
+definitions are found by reading the Racket code, not running it. So a function
+made by a macro, or imported from a package, is known only by its uses.
+
+## The server's own functions
+
+**Clean** removes what Pollen has saved, as `raco pollen reset` does. **Restart**
+replaces the process by a new one with the same number and arguments (`execv`), so
+that whatever started it, a terminal or a script, still controls it. It does not
+work on Windows. **Render project** continues after a page that fails, hangs or
+crashes, and lists those at the end.
+
+Racket does not keep the compiled `pollen.rkt` by itself, and compiling it took most
+of a build after a clean: 1.6 seconds instead of 0.4. `trace/compile.rkt` keeps it in
+`compiled/`, as `raco make` does. It does not look for changes in installed packages:
+that took 37 ms, a third of each preview.
+
+Pages that are opened directly are rendered in the server, one at a time. Rendering
+two at once failed now and then before the project's code was loaded.
+
 ## Security
 
 The server changes files and runs code, so it must obey only its user.
@@ -133,6 +203,37 @@ text. It must agree with the reader that Pollen uses, so a test compares the two
 on a list of cases and on 20,000 random strings. When you change the parser, run
 that test; try more seeds than the one it uses.
 
+## Interface
+
+The design was reviewed against two books: Krug's *Don't Make Me Think* and Tufte's
+*Envisioning Information*. What came out of it holds for later changes too.
+
+**Nobody should have to think about how the editor works.**
+
+- One control for one question. What to show is Source, Both or Page; there are no
+  separate buttons for hiding panes.
+- What can be clicked looks like it. Commands have a dotted underline, so no text
+  has to explain that they open.
+- Name things by the user's problem, not by our parts. The server screen offers help
+  under "A page looks wrong or out of date", not "cache management".
+- Choosing beats remembering. While someone writes a command, offer the ways and
+  values they have used before, not a signature to fill in.
+- What is rarely needed, such as colours, is in Settings and not in the way.
+- Files rendered from a source that is there are not in the tree. Nobody edits them.
+
+**Show the data, next to what explains it.**
+
+- A tag is shown by its results. One row for each *different* form, with how often it
+  occurs: forty rows that look the same say less than one row and a "40".
+- A source and its result are side by side, never in separate tabs. Seeing the
+  results as HTML or X-expression is one switch for all of them, so that they can be
+  compared.
+- Label arguments where they are, with the values really used.
+- Surfaces differ by a little colour, not by borders and boxes. Line numbers are
+  quiet. What frames the content must not compete with it.
+- Yellow means one thing: the command at hand, its result, and the value being
+  edited. It does not mean anything if it is also used elsewhere.
+
 ## Adding things
 
 **A server method:** describe it in `protocol/schema.json`, run
@@ -141,22 +242,27 @@ that test; try more seeds than the one it uses.
 and in `tests/integration/server.test.ts`.
 
 **Something the user can do:** add it to the list in `core/commands.ts`. That
-gives it a shortcut and a button in a toolbar. The behaviour belongs in `Workspace` or
-`DocumentSession`, where it can be tested without a browser.
+gives it a shortcut and a place in the search box; `CommandButton` makes a button of
+it. The behaviour belongs in `Workspace` or `DocumentSession`, where it can be tested
+without a browser.
 
-If it is about a file, act on `selected` in the workspace's state. If it needs a
-path, or a confirmation, add a kind of `Prompt`; `ui/PromptForm.tsx` shows any of them.
+If it needs a path, a choice or a confirmation, add a kind of `Dialog` in
+`workspace.ts`; `ui/Dialogs.tsx` has one component for each.
 
 **Another view of a command:** `core/trace.ts` has the recorded calls and
-`callsOf` finds those of a command. `ui/Inspector.tsx` is the only view so far.
+`callsOf` finds those of a command. `ui/CommandCard.tsx` shows them in the text, and
+`ui/TagsScreen.tsx` has the views of a result.
+
+**Another language:** add it to `core/languages.ts`; the compiler then points out
+`languageExtension` in `ui/codemirror.ts`.
 
 ## Not done yet
 
-These wait for the redesign of the frontend:
+This frontend is a prototype of the whole experience. What is missing:
 
-- Dragging files in the tree, copying and uploading them.
-- What the old editor has and this one lacks: highlighting of other languages and
-  of Racket code, automatic closing of braces, hiding or resizing panes, and
-  finding selected preview text in the source.
+- Uploading files. `file.write` takes text, and images are not text.
+- `raco pollen publish`. It deletes its destination first, which needs more care than
+  a button.
+- Restarting on Windows.
 - `web/dist` is not committed, so the Racket package does not include the new
   editor. That has to change before it replaces the old one.

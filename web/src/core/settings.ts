@@ -3,9 +3,25 @@ import { Store } from './store';
 export interface Settings {
   /** Renaming or deleting a source also deletes the file rendered from it. */
   readonly deleteOutput: boolean;
+  /** Typing "{" or a quote also types its other half. */
+  readonly closeBrackets: boolean;
+  /** Typing "@" gives the command character. */
+  readonly typeWithAt: boolean;
+  readonly colours: Colours;
 }
 
-export const DEFAULT_SETTINGS: Settings = { deleteOutput: true };
+export type Colours = 'system' | 'light' | 'dark';
+
+export function isColours(value: unknown): value is Colours {
+  return value === 'system' || value === 'light' || value === 'dark';
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  deleteOutput: true,
+  closeBrackets: true,
+  typeWithAt: true,
+  colours: 'system',
+};
 
 /** The part of localStorage that we use. */
 export interface SettingsStorage {
@@ -29,13 +45,22 @@ export function storedSettings(storage: SettingsStorage): Store<Settings> {
 }
 
 function read(storage: SettingsStorage): Settings {
+  let stored: unknown;
   try {
-    const stored: unknown = JSON.parse(storage.getItem(KEY) ?? '{}');
-    if (typeof stored === 'object' && stored && 'deleteOutput' in stored && typeof stored.deleteOutput === 'boolean') {
-      return { deleteOutput: stored.deleteOutput };
-    }
+    stored = JSON.parse(storage.getItem(KEY) ?? '{}');
   } catch {
     // unreadable: use the defaults
   }
-  return DEFAULT_SETTINGS;
+  const given = new Map(Object.entries(typeof stored === 'object' && stored ? stored : {}));
+  const flag = (name: 'deleteOutput' | 'closeBrackets' | 'typeWithAt'): boolean => {
+    const value: unknown = given.get(name);
+    return typeof value === 'boolean' ? value : DEFAULT_SETTINGS[name];
+  };
+  const colours: unknown = given.get('colours');
+  return {
+    deleteOutput: flag('deleteOutput'),
+    closeBrackets: flag('closeBrackets'),
+    typeWithAt: flag('typeWithAt'),
+    colours: isColours(colours) ? colours : DEFAULT_SETTINGS.colours,
+  };
 }

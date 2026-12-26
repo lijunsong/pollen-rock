@@ -1,27 +1,52 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import {
-  Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, type DecorationSet,
+  acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, selectedCompletion,
+  startCompletion, type Completion, type CompletionContext, type CompletionResult,
+} from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { css } from '@codemirror/lang-css';
+import { html } from '@codemirror/lang-html';
+import { javascript } from '@codemirror/lang-javascript';
+import { markdown } from '@codemirror/lang-markdown';
+import { bracketMatching, HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
+import { scheme } from '@codemirror/legacy-modes/mode/scheme';
+import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
+import {
+  Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, WidgetType, type DecorationSet,
 } from '@codemirror/view';
-import { currentTrace, type DocumentSession, type DocumentState } from '../core/document';
-import { commandsAt, parse, type Command, type Node, type ParseResult } from '../core/parser';
-import type { Span } from '../core/positions';
+import { tags } from '@lezer/highlight';
+import { argumentsOf } from '../core/args';
+import { currentTrace, type DocumentSession } from '../core/document';
+import { draftOf, firstChoice, helpAt, nextStop, type Help, type Suggestion } from '../core/help';
+import { racketTokens, tokensOf } from '../core/highlight';
+import { hasCommands, languageOf, type Language } from '../core/languages';
+import { allCommands, commandFrom, commandsAt, parse, type Command, type ParseResult } from '../core/parser';
+import { applyChange, difference, type Span } from '../core/positions';
+import { isPage } from '../core/paths';
+import { analyse, TagIndex } from '../core/tags';
+import { count } from '../core/words';
+import type { Workspace } from '../core/workspace';
+import { drawSource } from './source';
 
 /** Facts about the document that the editor cannot work out from its text. */
 interface Context {
-  readonly buildable: boolean;
+  readonly path: string;
   readonly commandChar: string;
   /** Mistakes found by running the document; dropped once the text changes. */
   readonly errors: readonly Span[];
+  /** Where the command whose details are shown starts. */
+  readonly selected: number | null;
+  readonly index: TagIndex;
 }
 
 const setContext = StateEffect.define<Context>();
 
 const contextField = StateField.define<Context>({
-  create: () => ({ buildable: false, commandChar: '', errors: [] }),
+  create: () => ({ path: '', commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()) }),
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(setContext)) return effect.value;
-    return transaction.docChanged && value.errors.length > 0 ? { ...value, errors: [] } : value;
+    if (!transaction.docChanged) return value;
+    const selected = value.selected === null ? null : transaction.changes.mapPos(value.selected, 1);
+    return { ...value, errors: [], selected };
   },
 });
 
@@ -31,138 +56,416 @@ const parseField = StateField.define<ParseResult>({
   create: () => NOTHING,
   update(value, transaction) {
     const before = transaction.startState.field(contextField);
-    const after = transaction.state.field(contextField);
-    const sameRules = before.commandChar === after.commandChar && before.buildable === after.buildable;
-    if (!transaction.docChanged && sameRules) return value;
-    return after.buildable ? parse(transaction.newDoc.toString(), after.commandChar) : NOTHING;
+    const { path, commandChar } = transaction.state.field(contextField);
+    if (!transaction.docChanged && before.commandChar === commandChar && before.path === path) return value;
+    return hasCommands(path) ? parse(transaction.newDoc.toString(), commandChar) : NOTHING;
   },
 });
 
-const highlighting = EditorView.decorations.compute([parseField, contextField, 'selection'], (state) =>
-  decorate(state),
-);
-
-function decorate(state: EditorState): DecorationSet {
-  const marks: Range<Decoration>[] = [];
-  const mark = (span: Span, name: string) => {
-    const to = Math.min(span.to, state.doc.length);
-    if (span.from < to) marks.push(Decoration.mark({ class: name }).range(span.from, to));
-  };
-  const visit = (nodes: readonly Node[]) => {
-    for (const node of nodes) {
-      if (node.kind === 'comment') {
-        mark(node, 'pr-comment');
-        continue;
-      }
-      mark({ from: node.from, to: node.head?.to ?? node.from + 1 }, 'pr-command');
-      visit(node.children);
-    }
-  };
-  const { nodes, errors } = state.field(parseField);
-  visit(nodes);
-  const active = commandsAt({ nodes, errors }, state.selection.main.head).at(-1);
-  if (active) mark(active, 'pr-active');
-  for (const error of [...errors, ...state.field(contextField).errors]) mark(error, 'pr-error');
-
-  return Decoration.set(marks, true);
-}
-
-/** Typing @ gives the command character, which few keyboards have; @@ gives @. */
-const typeCommandChar = EditorView.inputHandler.of((view, from, to, text) => {
-  const { buildable, commandChar } = view.state.field(contextField);
-  if (text !== '@' || !buildable || commandChar === '@') return false;
-  const before = view.state.sliceDoc(from - commandChar.length, from);
-  const change =
-    from === to && before === commandChar
-      ? { from: from - commandChar.length, to, insert: '@' }
-      : { from, to, insert: commandChar };
-  view.dispatch({
-    changes: change,
-    selection: { anchor: change.from + change.insert.length },
-    userEvent: 'input.type',
-    scrollIntoView: true,
-  });
-  return true;
+/** The tag functions that a Racket file defines, not its helpers. */
+const definitionsField = StateField.define<readonly Span[]>({
+  create: () => [],
+  update(value, transaction) {
+    const { path, index } = transaction.state.field(contextField);
+    const before = transaction.startState.field(contextField);
+    if (!transaction.docChanged && before.path === path && before.index === index) return value;
+    if (!path.endsWith('.rkt')) return [];
+    return analyse(path, transaction.newDoc.toString(), '').definitions
+      .filter(({ name }) => index.lookUp(name, path))
+      .map(({ span }) => span);
+  },
 });
 
-const extensions: Extension = [
-  contextField,
-  parseField,
-  highlighting,
-  typeCommandChar,
-  lineNumbers(),
-  history(),
-  drawSelection(),
-  highlightActiveLine(),
-  EditorView.lineWrapping,
-  EditorView.contentAttributes.of({ 'aria-label': 'Document text' }),
-  keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-];
-
-export function createEditor(
-  parent: HTMLElement,
-  session: DocumentSession,
-  onCommandsAtCursor: (commands: readonly Command[]) => void,
-): { destroy: () => void } {
-  const report = (state: EditorState) => {
-    onCommandsAtCursor(commandsAt(state.field(parseField), state.selection.main.head));
+const marks = EditorView.decorations.compute([parseField, definitionsField, contextField], (state) => {
+  const found: Range<Decoration>[] = [];
+  const mark = (span: Span, name: string) => {
+    const to = Math.min(span.to, state.doc.length);
+    if (span.from < to) found.push(Decoration.mark({ class: name }).range(span.from, to));
   };
+  const text = state.doc.toString();
+  const { errors, selected, path } = state.field(contextField);
+  const parsed = state.field(parseField);
+  if (hasCommands(path)) for (const token of tokensOf(text, parsed.nodes)) mark(token, `pr-${token.kind}`);
+  else if (path.endsWith('.rkt')) for (const token of racketTokens(text)) mark(token, `pr-${token.kind}`);
+
+  for (const command of allCommands(parsed.nodes)) {
+    const name = nameOf(state, command);
+    if (name) mark(name, command.from === selected ? 'pr-open pr-chosen' : 'pr-open');
+  }
+  for (const name of state.field(definitionsField)) mark(name, 'pr-name pr-open');
+
+  for (const error of [...parsed.errors, ...errors]) mark(error, 'pr-error');
+  return Decoration.set(found, true);
+});
+
+/** The value that the cursor is in. Apart from the other marks, which are more work than each move is worth. */
+const editing = EditorView.decorations.compute([parseField, 'selection'], (state) => {
+  const { from, to } = state.selection.main;
+  const command = commandsAt(state.field(parseField), from).at(-1);
+  const argument = command && argumentsOf(state.doc.toString(), command).find(({ kind, span }) =>
+    kind === 'string' && span.from <= from && to <= span.to);
+  if (!argument || argument.span.from === argument.span.to) return Decoration.none;
+  return Decoration.set(Decoration.mark({ class: 'pr-editing' }).range(argument.span.from, argument.span.to));
+});
+
+/** What to click on: ◊em, or only the ◊ of ◊(code), which can be long. Null for a command without details. */
+function nameOf(state: EditorState, { from, head }: Command): Span | null {
+  if (!head) return null;
+  const isCode = state.sliceDoc(head.from, head.from + 1) === '(';
+  return { from, to: isCode ? from + 1 : head.to };
+}
+
+/** The place in the text where React shows the details of a command. */
+class CardWidget extends WidgetType {
+  constructor(readonly host: HTMLElement) { super(); }
+  override eq(other: CardWidget): boolean { return other.host === this.host; }
+  toDOM(): HTMLElement { return this.host; }
+  override ignoreEvent(): boolean { return true; }
+}
+
+const cardHost = StateField.define<HTMLElement>({
+  create: () => {
+    const host = document.createElement('div');
+    host.className = 'card-host';
+    return host;
+  },
+  update: (host) => host,
+});
+
+const card = EditorView.decorations.compute([contextField, parseField, cardHost], (state): DecorationSet => {
+  const { selected } = state.field(contextField);
+  const command = selected === null ? undefined : commandFrom(state.field(parseField), selected);
+  if (!command) return Decoration.none;
+  // Below the arguments. A body can be a whole chapter.
+  const end = state.doc.lineAt(Math.min(command.body?.from ?? command.to, state.doc.length)).to;
+  return Decoration.set(Decoration.widget({ widget: new CardWidget(state.field(cardHost)), block: true, side: 1 }).range(end));
+});
+
+const colours = HighlightStyle.define([
+  { tag: [tags.keyword, tags.definitionKeyword, tags.tagName, tags.propertyName, tags.attributeName], class: 'pr-keyword' },
+  { tag: [tags.string, tags.attributeValue, tags.number, tags.color, tags.regexp], class: 'pr-string' },
+  { tag: tags.comment, class: 'pr-comment' },
+  { tag: tags.heading, class: 'pr-heading' },
+]);
+
+function languageExtension(language: Language): Extension {
+  switch (language) {
+    case 'css':
+      return css();
+    case 'javascript':
+      return javascript();
+    case 'html':
+      return html();
+    case 'markdown':
+      return markdown();
+    case 'racket':
+      return StreamLanguage.define(scheme); // for brackets and indentation; colours come from racketTokens
+    case 'pollen':
+    case 'text':
+      return [];
+    default:
+      return language satisfies never;
+  }
+}
+
+/** What typing "(" and the like also closes. In prose, a quote or parenthesis usually stands alone. */
+const bracketsToClose = (workspace: Workspace): Extension => EditorState.languageData.of((state, position) => {
+  if (!workspace.settings.get().closeBrackets) return [{ closeBrackets: { brackets: [] } }];
+  const { path } = state.field(contextField);
+  if (!hasCommands(path) || languageOf(path) !== 'pollen') return [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }];
+  const command = commandsAt(state.field(parseField), position).at(-1);
+  const inCode = command !== undefined && (command.body === null || position < command.body.from) && position > command.from;
+  return [{ closeBrackets: { brackets: inCode ? ['(', '[', '{', '"'] : ['[', '{'] } }];
+});
+
+interface Kept {
+  readonly state: EditorState;
+  readonly scroll: StateEffect<unknown>;
+}
+
+/** Undo and scrolling of files that are open but not shown. */
+const kept = new WeakMap<DocumentSession, Kept>();
+
+export interface EditorHandle {
+  /** Where to show the details of the selected command. */
+  readonly card: HTMLElement;
+  destroy(): void;
+}
+
+export function createEditor(parent: HTMLElement, session: DocumentSession, workspace: Workspace): EditorHandle {
+  const before = kept.get(session);
   const { text } = session.state.get();
   const view = new EditorView({
     parent,
-    doc: text,
-    // After the #lang line: typing before it would break the document
-    selection: { anchor: /^#lang .*\n+/.exec(text)?.[0].length ?? 0 },
-    extensions: [
-      extensions,
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) session.edit(update.state.doc.toString());
-        const reparsed = update.startState.field(parseField) !== update.state.field(parseField);
-        if (update.selectionSet || reparsed) report(update.state);
-      }),
-    ],
+    state: before?.state ?? EditorState.create({
+      doc: text,
+      // After the #lang line: typing before it would break the document
+      selection: { anchor: /^#lang .*\n+/.exec(text)?.[0].length ?? 0 },
+      extensions: extensionsFor(session, workspace),
+    }),
+    ...(before && { scrollTo: before.scroll }),
   });
 
+  let goal = session.state.get().goal;
+  const goToGoal = () => {
+    if (!goal) return;
+    const end = view.state.doc.length;
+    view.dispatch({
+      selection: EditorSelection.single(Math.min(goal.from, end), Math.min(goal.to, end)),
+      effects: EditorView.scrollIntoView(Math.min(goal.from, end), { y: 'center' }),
+    });
+    view.focus();
+  };
   const followSession = () => {
-    const { text } = session.state.get();
-    const shown = view.state.doc.toString();
-    if (text !== shown) view.dispatch({ changes: difference(shown, text) }); // the file was loaded again
-    const context = contextOf(session.state.get());
-    if (sameContext(view.state.field(contextField), context)) return;
-    view.dispatch({ effects: setContext.of(context) });
+    const state = session.state.get();
+    const change = difference(view.state.doc.toString(), state.text);
+    if (change) view.dispatch({ changes: change }); // the file was loaded again, or a detail was changed
+    const context: Context = {
+      path: state.path,
+      commandChar: state.commandChar,
+      errors: currentTrace(state)?.error?.spans ?? [],
+      selected: state.selected,
+      index: workspace.library.state.get().index,
+    };
+    if (!sameContext(view.state.field(contextField), context)) view.dispatch({ effects: setContext.of(context) });
+    if (state.goal !== goal) {
+      goal = state.goal;
+      goToGoal();
+    }
   };
   followSession();
-  report(view.state);
   view.focus();
-  const unsubscribe = session.state.subscribe(followSession);
+  if (!before) goToGoal();
+  const unsubscribe = [session.state.subscribe(followSession), workspace.library.state.subscribe(followSession)];
 
   return {
+    card: view.state.field(cardHost),
     destroy() {
-      unsubscribe();
+      for (const stop of unsubscribe) stop();
+      closeCompletion(view);
+      kept.set(session, { state: view.state, scroll: view.scrollSnapshot() });
       view.destroy();
     },
   };
 }
 
-/** The one change that turns `before` into `after`, so that the cursor and undo survive. */
-function difference(before: string, after: string): { from: number; to: number; insert: string } {
-  const shorter = Math.min(before.length, after.length);
-  let start = 0;
-  while (start < shorter && before[start] === after[start]) start++;
-  let end = 0;
-  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
-  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+function extensionsFor(session: DocumentSession, workspace: Workspace): Extension {
+  const { path } = session.state.get();
+  return [
+    contextField,
+    parseField,
+    definitionsField,
+    cardHost,
+    marks,
+    editing,
+    card,
+    languageExtension(languageOf(path)),
+    syntaxHighlighting(colours),
+    bracketMatching(),
+    bracketsToClose(workspace),
+    closeBrackets(),
+    keymap.of(closeBracketsKeymap),
+    typeCommandChar(workspace),
+    suggestions(session, workspace),
+    lineNumbers(),
+    history(),
+    drawSelection(),
+    highlightActiveLine(),
+    EditorView.lineWrapping,
+    EditorView.contentAttributes.of({ 'aria-label': 'Document text' }),
+    openOnClick(session, workspace),
+    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+    EditorView.updateListener.of(({ docChanged, state }) => {
+      if (docChanged) session.edit(state.doc.toString());
+    }),
+  ];
 }
 
-function contextOf(state: DocumentState): Context {
-  const { buildable, commandChar } = state;
-  return { buildable, commandChar, errors: currentTrace(state)?.error?.spans ?? [] };
+/** Typing @ gives the command character, which few keyboards have; @@ gives @. */
+function typeCommandChar(workspace: Workspace): Extension {
+  return EditorView.inputHandler.of((view, from, to, text) => {
+    const { path, commandChar } = view.state.field(contextField);
+    if (text !== '@' || !hasCommands(path) || commandChar === '@' || !workspace.settings.get().typeWithAt) return false;
+    const before = view.state.sliceDoc(from - commandChar.length, from);
+    const change =
+      from === to && before === commandChar
+        ? { from: from - commandChar.length, to, insert: '@' }
+        : { from, to, insert: commandChar };
+    view.dispatch({
+      changes: change,
+      selection: { anchor: change.from + change.insert.length },
+      userEvent: 'input.type',
+      scrollIntoView: true,
+    });
+    return true;
+  });
+}
+
+function openOnClick(session: DocumentSession, workspace: Workspace): Extension {
+  return [
+    EditorView.domEventHandlers({
+      // There is no click event: pressing the button moves the cursor, which redraws the line
+      mouseup(event, view) {
+        if (event.button !== 0 || !view.state.selection.main.empty) return false; // text was selected
+        const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (position === null) return false;
+        const names = [
+          ...allCommands(view.state.field(parseField).nodes).flatMap((command) => nameOf(view.state, command) ?? []),
+          ...view.state.field(definitionsField),
+        ];
+        const name = names.find(({ from, to }) => from <= position && position <= to);
+        // The nearest position to a click after the end of a line is that end
+        const end = name && view.coordsAtPos(name.to, -1);
+        return end !== undefined && end !== null && (event.clientY < end.top || event.clientX <= end.right)
+          && openAt(view, name?.from ?? position, session, workspace);
+      },
+    }),
+    keymap.of([{ key: 'Mod-i', run: (view) => openAt(view, view.state.selection.main.head, session, workspace) }]),
+  ];
+}
+
+/** Shows the details of what is at a position, or hides them again. */
+function openAt(view: EditorView, position: number, session: DocumentSession, workspace: Workspace): boolean {
+  const { path, selected, index } = view.state.field(contextField);
+  const name = view.state.field(definitionsField).find(({ from, to }) => from <= position && position <= to);
+  const tag = name && index.lookUp(view.state.sliceDoc(name.from, name.to), path);
+  if (tag) {
+    workspace.showTag(tag.id);
+    return true;
+  }
+  const command = commandsAt(view.state.field(parseField), position).findLast(({ head }) => head !== null);
+  if (!command) return false;
+  session.select(command.from === selected ? null : command.from);
+  return true;
+}
+
+// ---------------------------------------------------------------- suggestions
+
+interface Offered {
+  readonly suggestion: Suggestion;
+  readonly help: Help;
+}
+
+function suggestions(session: DocumentSession, workspace: Workspace): Extension {
+  const offered = new WeakMap<Completion, Offered>();
+  const source = ({ state }: CompletionContext): CompletionResult | null => {
+    if (!hasCommands(state.field(contextField).path)) return null;
+    const help = helpAt(state.doc.toString(), state.selection.main, state.field(contextField));
+    if (!help) return null;
+    const groups = [...new Set(help.suggestions.map(({ group }) => group))];
+    const options = help.suggestions.map((suggestion): Completion => {
+      const completion: Completion = {
+        label: suggestion.label,
+        section: { name: suggestion.group, rank: groups.indexOf(suggestion.group), header: () => drawHeader(suggestion.group, help) },
+        apply: (view, _, from, to) => {
+          workspace.draft.keepUntilBuilt();
+          choose(view, suggestion, { from, to });
+        },
+      };
+      offered.set(completion, { suggestion, help });
+      return completion;
+    });
+    return { from: help.from, to: help.to, options, filter: false };
+  };
+
+  return [
+    autocompletion({
+      override: [source],
+      icons: false,
+      activateOnTypingDelay: 50,
+      tooltipClass: () => 'suggestions',
+      addToOptions: [{
+        position: 20,
+        render: (completion, state) => {
+          const found = offered.get(completion);
+          return found ? drawSuggestion(found.suggestion, state.field(contextField).commandChar) : null;
+        },
+      }],
+    }),
+    keymap.of([{ key: 'Tab', run: (view) => tab(view, offered), shift: (view) => goToStop(view, true) }]),
+    EditorView.updateListener.of(({ state, startState }) => {
+      const completion = selectedCompletion(state);
+      if (completion === selectedCompletion(startState)) return;
+      const found = completion && offered.get(completion);
+      if (!found || found.suggestion.kind === 'keyword' || !isPage(session.path)) {
+        workspace.draft.clear();
+        return;
+      }
+      const { path, commandChar } = state.field(contextField);
+      const { text, example } = draftOf(state.doc.toString(), found.help, found.suggestion, commandChar);
+      workspace.draft.show({ path, text, example });
+    }),
+  ];
+}
+
+/** Takes the suggestion, and goes on to the next value once this one is chosen. */
+function tab(view: EditorView, offered: WeakMap<Completion, Offered>): boolean {
+  const completion = selectedCompletion(view.state);
+  if (!completion || !acceptCompletion(view)) return goToStop(view, false);
+  if (offered.get(completion)?.suggestion.kind === 'value') goToStop(view, false);
+  return true;
+}
+
+function choose(view: EditorView, { kind, insert }: Suggestion, { from, to }: Span): void {
+  const end = from + insert.length;
+  let next: Span = { from: end, to: end };
+  if (kind === 'keyword') next = { from: end - 1, to: end - 1 }; // between the quotes
+  if (kind === 'use') {
+    const after = applyChange(view.state.doc.toString(), { from, to, insert });
+    next = firstChoice(after, end, view.state.field(contextField)) ?? next;
+  }
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: EditorSelection.single(next.from, next.to),
+    userEvent: 'input.complete',
+    scrollIntoView: true,
+  });
+  if (kind !== 'value') startCompletion(view);
+}
+
+function goToStop(view: EditorView, backwards: boolean): boolean {
+  const { path, commandChar } = view.state.field(contextField);
+  if (!hasCommands(path)) return false;
+  const stop = nextStop(view.state.doc.toString(), view.state.selection.main.to, commandChar, backwards);
+  if (!stop) return false;
+  view.dispatch({ selection: EditorSelection.single(stop.from, stop.to), scrollIntoView: true });
+  if (stop.from !== stop.to) startCompletion(view);
+  return true;
+}
+
+function drawHeader(group: string, { about }: Help): HTMLElement {
+  const header = document.createElement('div');
+  header.className = 'suggestions-header';
+  const name = document.createElement('strong');
+  name.textContent = group;
+  header.append(name);
+  if (about) {
+    const distinct = about.distinct === 1 ? 'the same value' : `${String(about.distinct)} different values`;
+    const values = about.uses === 1 ? 'used once' : `${distinct} in ${count(about.uses, 'use')}`;
+    header.append(` ${about.optional ? 'can be left out, ' : ''}${values}`);
+  }
+  return header;
+}
+
+function drawSuggestion({ kind, label, count: times, here }: Suggestion, commandChar: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'suggestion';
+  const code = document.createElement('code');
+  if (kind === 'use') drawSource(code, commandChar + label, commandChar);
+  else code.textContent = label;
+  if (kind === 'value') code.className = 'pr-string';
+  const detail = document.createElement('span');
+  detail.textContent = here ? 'in this file' : String(times);
+  row.append(code, detail);
+  return row;
 }
 
 function sameContext(a: Context, b: Context): boolean {
   return (
-    a.buildable === b.buildable &&
+    a.path === b.path &&
     a.commandChar === b.commandChar &&
+    a.selected === b.selected &&
+    a.index === b.index &&
     (a.errors === b.errors || (a.errors.length === 0 && b.errors.length === 0))
   );
 }

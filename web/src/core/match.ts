@@ -1,0 +1,65 @@
+import type { Value } from '../protocol/messages';
+import type { Span } from './positions';
+import type { Trace } from './trace';
+
+/** An element of a rendered page, as far as needed to find what made it. */
+export interface PageElement {
+  readonly tag: string;
+  readonly text: string;
+}
+
+/**
+ * Pages do not say which command made which element, so the two are matched by
+ * the tag and the text. A template or `root` function can change the text; then
+ * nothing matches. Equal ones are told apart by their order.
+ */
+export function spanOfElement(trace: Trace, elements: readonly PageElement[], index: number): Span | null {
+  const element = elements[index];
+  if (!element) return null;
+  const key = keyOf(element.tag, element.text);
+  const nth = elements.slice(0, index).filter(({ tag, text }) => keyOf(tag, text) === key).length;
+  const made = results(trace).filter((result) => result.key === key);
+  return (made[nth] ?? made.at(-1))?.span ?? null;
+}
+
+/** The element that a command made, by its number in the page. */
+export function elementOfSpan(trace: Trace, elements: readonly PageElement[], span: Span): number | null {
+  const all = results(trace);
+  const own = all.find((result) => result.span.from === span.from && result.span.to === span.to);
+  if (!own) return null;
+  const nth = all.filter(({ key }) => key === own.key).indexOf(own);
+  const found = elements.flatMap(({ tag, text }, i) => (keyOf(tag, text) === own.key ? [i] : []));
+  return found[nth] ?? found.at(-1) ?? null;
+}
+
+function results(trace: Trace): { readonly key: string; readonly span: Span }[] {
+  return trace.calls
+    .flatMap(({ outcome, span }) => {
+      const value = outcome.kind === 'returned' && outcome.values.length === 1 ? outcome.values[0] : undefined;
+      const [tag] = value?.kind === 'list' ? value.items : [];
+      return value && tag?.kind === 'symbol' ? [{ key: keyOf(tag.text, textOf(value)), span }] : [];
+    })
+    .sort((a, b) => a.span.from - b.span.from); // inner calls return before outer ones
+}
+
+function textOf(value: Value): string {
+  switch (value.kind) {
+    case 'string':
+      return value.text;
+    case 'list': {
+      const [, second, ...rest] = value.items;
+      const isAttributes = second?.kind === 'list' && second.items.every((item) => item.kind === 'list');
+      return (isAttributes ? rest : value.items.slice(1)).map(textOf).join('');
+    }
+    default:
+      return '';
+  }
+}
+
+/** The server cuts long values short, so only the start can be compared. */
+const KEY_LENGTH = 80;
+
+/** Without what typography changes: spaces, quotes, dashes and dots. */
+function keyOf(tag: string, text: string): string {
+  return `${tag.toLowerCase()} ${text.replace(/[^\p{L}\p{N}]/gu, '').slice(0, KEY_LENGTH)}`;
+}
