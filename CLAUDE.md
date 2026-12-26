@@ -29,6 +29,7 @@ In `web/`:
     npm run check:lint     # eslint
     npm run check:unit     # vitest: unit tests, and integration with the real server
     npm run check:e2e      # Playwright, on the last `npm run build`
+    npm run build          # `dist` is committed: build before you commit web/
     npm run generate       # after changing protocol/schema.json
 
 One test: `npx vitest run -t 'part of its name'` or

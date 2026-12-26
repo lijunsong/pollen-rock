@@ -234,6 +234,12 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
 - Yellow means one thing: the command at hand, its result, and the value being
   edited. It does not mean anything if it is also used elsewhere.
 
+## The built editor
+
+`web/dist` is committed, because people install the Racket package without having
+npm. The same sources always give the same files, so building again shows whether it
+is up to date.
+
 ## Adding things
 
 **A server method:** describe it in `protocol/schema.json`, run
@@ -264,5 +270,3 @@ This frontend is a prototype of the whole experience. What is missing:
 - `raco pollen publish`. It deletes its destination first, which needs more care than
   a button.
 - Restarting on Windows.
-- `web/dist` is not committed, so the Racket package does not include the new
-  editor. That has to change before it replaces the old one.
