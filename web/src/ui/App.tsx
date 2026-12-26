@@ -1,17 +1,22 @@
-import { useEffect } from 'react';
-import { commandForKey, getCommand } from '../core/commands';
-import type { ServerState } from '../core/server';
-import type { Layout, Screen, Workspace } from '../core/workspace';
-import { Choice, CommandButton, isMac, shortcutOf } from './controls';
+import { useEffect, useRef } from 'react';
+import { commandForKey } from '../core/commands';
+import { shownLayout, showsSideBar, type Screen, type Workspace } from '../core/workspace';
+import { isMac } from './controls';
 import { Dialogs } from './Dialogs';
-import { FileTree } from './FileTree';
 import { ServerScreen } from './ServerScreen';
+import { SideBar } from './SideBar';
 import { TagsScreen } from './TagsScreen';
+import { TopBar } from './TopBar';
 import { useStore } from './useStore';
 import { WriteScreen } from './WriteScreen';
 
+/** Narrower than this, one thing is shown at a time. The style sheet has the same limit. */
+const NARROW = '(max-width: 860px)';
+
 export function App({ workspace }: { workspace: Workspace }) {
-  const { screen, notice } = useStore(workspace.state);
+  const state = useStore(workspace.state);
+  const { screen, notice } = state;
+  const app = useCalm(workspace);
   const { colours } = useStore(workspace.settings);
 
   useEffect(() => {
@@ -42,17 +47,27 @@ export function App({ workspace }: { workspace: Workspace }) {
     else document.documentElement.dataset['colours'] = colours;
   }, [colours]);
 
+  useEffect(() => {
+    const narrow = matchMedia(NARROW);
+    const follow = () => { workspace.setNarrow(narrow.matches); };
+    follow();
+    narrow.addEventListener('change', follow);
+    return () => { narrow.removeEventListener('change', follow); };
+  }, [workspace]);
+
   return (
-    <div className="app" data-screen={screen}>
-      <Header workspace={workspace} />
-      {notice !== null && (
-        <div className="notice" role="alert">
-          <span>{notice}</span>
-          <button type="button" onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
-        </div>
-      )}
-      <Main workspace={workspace} screen={screen} />
-      <Screens workspace={workspace} narrow />
+    <div className="app" ref={app} data-calm={state.isCalm || undefined} data-layout={screen === 'write' ? shownLayout(state) : undefined}>
+      {showsSideBar(state) && <SideBar workspace={workspace} />}
+      <div className="desk">
+        <TopBar workspace={workspace} />
+        {notice !== null && (
+          <div className="notice" role="alert">
+            <span>{notice}</span>
+            <button type="button" onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
+          </div>
+        )}
+        <Main workspace={workspace} screen={screen} />
+      </div>
       <Dialogs workspace={workspace} />
     </div>
   );
@@ -60,21 +75,8 @@ export function App({ workspace }: { workspace: Workspace }) {
 
 function Main({ workspace, screen }: { workspace: Workspace; screen: Screen }) {
   switch (screen) {
-    case 'files':
     case 'write':
-      return (
-        <div className="work">
-          <nav className="sidebar" aria-label="Project files">
-            <header>
-              <h2>Files</h2>
-              <CommandButton id="entry.create" workspace={workspace} label="New" className="outlined" />
-            </header>
-            <FileTree workspace={workspace} />
-            <footer><CommandButton id="settings" workspace={workspace} /></footer>
-          </nav>
-          <WriteScreen workspace={workspace} />
-        </div>
-      );
+      return <WriteScreen workspace={workspace} />;
     case 'tags':
       return <TagsScreen workspace={workspace} />;
     case 'server':
@@ -84,70 +86,27 @@ function Main({ workspace, screen }: { workspace: Workspace; screen: Screen }) {
   }
 }
 
-const LAYOUTS: readonly { value: Layout; title: string }[] = [
-  { value: 'source', title: 'Source' },
-  { value: 'both', title: 'Both' },
-  { value: 'page', title: 'Page' },
-];
+/** What steps back while someone types, and comes back when they reach for it. */
+const CONTROLS = '.top, .sidebar';
 
-function Header({ workspace }: { workspace: Workspace }) {
-  const { screen, layout, page } = useStore(workspace.state);
-  const { project } = useStore(workspace.server.state);
-  const isWriting = screen === 'write' || screen === 'files';
-  const find = getCommand('find');
-  return (
-    <header className="top">
-      <h1>
-        <svg viewBox="0 0 16 22" width="16" height="22" aria-hidden="true"><path d="M8 1.5 15 11 8 20.5 1 11Z" /></svg>
-        {project || 'Pollen Rock'}
-      </h1>
-      <Screens workspace={workspace} />
-      {isWriting && page && (
-        <Choice label="What to show" options={LAYOUTS} value={layout} onChange={(value) => { workspace.setLayout(value); }} />
-      )}
-      <button type="button" className="find" onClick={() => find.run(workspace)}>
-        <span>{find.title}</span>
-        {find.shortcut !== undefined && <kbd>{shortcutOf(find.shortcut)}</kbd>}
-      </button>
-      <ServerStatus workspace={workspace} />
-    </header>
-  );
-}
-
-function Screens({ workspace, narrow = false }: { workspace: Workspace; narrow?: boolean }) {
-  const { screen } = useStore(workspace.state);
-  const screens: readonly { value: Screen; title: string }[] = [
-    ...(narrow ? [{ value: 'files', title: 'Files' } as const] : []),
-    { value: 'write', title: 'Write' },
-    { value: 'tags', title: 'Tags' },
-    { value: 'server', title: 'Server' },
-  ];
-  const current = !narrow && screen === 'files' ? 'write' : screen;
-  return (
-    <nav className={narrow ? 'screens narrow' : 'screens'} aria-label="Screens">
-      {screens.map(({ value, title }) => (
-        <button
-          key={value}
-          type="button"
-          aria-current={value === current ? 'page' : undefined}
-          onClick={() => { workspace.showScreen(value); }}
-        >
-          {title}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-const STATUS: Record<ServerState['status'], string> = {
-  connecting: 'Connecting…',
-  running: 'Server running',
-  cleaning: 'Cleaning…',
-  restarting: 'Restarting…',
-  stopped: 'Server stopped',
-};
-
-function ServerStatus({ workspace }: { workspace: Workspace }) {
-  const { status } = useStore(workspace.server.state);
-  return <p className="server-status" data-status={status} role="status">{STATUS[status]}</p>;
+function useCalm(workspace: Workspace) {
+  const app = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = app.current;
+    if (!element) return;
+    const isIn = ({ target }: Event, selector: string) => target instanceof Element && target.closest(selector) !== null;
+    const listening = new AbortController();
+    const on = <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void) => {
+      element.addEventListener(type, listener, { signal: listening.signal });
+    };
+    const wakeIf = (isWanted: boolean) => { if (isWanted) workspace.setCalm(false); };
+    on('beforeinput', (event) => { if (isIn(event, '.cm-content')) workspace.setCalm(true); });
+    // Some browsers also report a move when something appears under a mouse at rest
+    on('pointermove', (event) => { wakeIf((event.movementX !== 0 || event.movementY !== 0) && isIn(event, CONTROLS)); });
+    // A finger cannot point at something first, to see it
+    on('pointerdown', (event) => { wakeIf(event.pointerType !== 'mouse' || isIn(event, CONTROLS)); });
+    on('focusin', (event) => { wakeIf(isIn(event, CONTROLS)); });
+    return () => { listening.abort(); };
+  }, [workspace]);
+  return app;
 }

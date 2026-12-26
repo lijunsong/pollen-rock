@@ -4,7 +4,7 @@ import {
 } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { Compartment, EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import {
   Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, WidgetType, type DecorationSet,
 } from '@codemirror/view';
@@ -14,9 +14,10 @@ import { currentTrace, type DocumentSession } from '../core/document';
 import { draftOf, firstChoice, helpAt, nextStop, type Help, type Suggestion } from '../core/help';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
 import { hasCommands } from '../core/languages';
+import { lookFor, type Look } from '../core/looks';
 import { allCommands, commandFrom, commandsAt, parse, type Command, type ParseResult } from '../core/parser';
-import { applyChange, difference, type Span } from '../core/positions';
-import { isPage } from '../core/paths';
+import { applyChange, difference, read, type Span } from '../core/positions';
+import { isPage, isProse } from '../core/paths';
 import { analyse, TagIndex } from '../core/tags';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
@@ -32,12 +33,15 @@ interface Context {
   /** Where the command whose details are shown starts. */
   readonly selected: number | null;
   readonly index: TagIndex;
+  readonly looks: ReadonlyMap<string, Look | null>;
+  /** Show a page like code. */
+  readonly isPlain: boolean;
 }
 
 const setContext = StateEffect.define<Context>();
 
 const contextField = StateField.define<Context>({
-  create: () => ({ path: '', commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()) }),
+  create: () => ({ path: '', commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()), looks: new Map(), isPlain: false }),
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(setContext)) return effect.value;
     if (!transaction.docChanged) return value;
@@ -79,13 +83,23 @@ const marks = EditorView.decorations.compute([parseField, definitionsField, cont
     if (span.from < to) found.push(Decoration.mark({ class: name }).range(span.from, to));
   };
   const text = state.doc.toString();
-  const { errors, selected, path } = state.field(contextField);
+  const { errors, selected, path, index, looks } = state.field(contextField);
   const parsed = state.field(parseField);
   for (const span of syntaxOf(parsed.nodes)) mark(span, 'pr-code');
   if (hasCommands(path)) for (const token of tokensOf(text, parsed.nodes)) mark(token, `pr-${token.kind}`);
   else if (path.endsWith('.rkt')) for (const token of racketTokens(text)) mark(token, `pr-${token.kind}`);
 
+  const known = new Map<string, Look | null>(); // looked up once, not for each of thousands
+  const lookOf = (name: string) => {
+    let look = known.get(name);
+    if (look === undefined) known.set(name, look = lookFor(name, path, looks, index));
+    return look;
+  };
+  const isStyled = isDrawnAsProse(state.field(contextField));
   for (const command of allCommands(parsed.nodes)) {
+    const { head, body } = command;
+    const look = isStyled && head && body && lookOf(read(text, head));
+    if (look) mark(body.content, `look-${look}`);
     const name = nameOf(state, command);
     if (name) mark(name, command.from === selected ? 'pr-open pr-chosen' : 'pr-open');
   }
@@ -95,15 +109,29 @@ const marks = EditorView.decorations.compute([parseField, definitionsField, cont
   return Decoration.set(found, true);
 });
 
-/** The value that the cursor is in. Apart from the other marks, which are more work than each move is worth. */
+/** The command and the value that the cursor is in. Apart from the other marks, which are more work than each move is worth. */
 const editing = EditorView.decorations.compute([parseField, 'selection'], (state) => {
   const { from, to } = state.selection.main;
   const command = commandsAt(state.field(parseField), from).at(-1);
-  const argument = command && argumentsOf(state.doc.toString(), command).find(({ kind, span }) =>
+  if (!command) return Decoration.none;
+  const argument = argumentsOf(state.doc.toString(), command).find(({ kind, span }) =>
     kind === 'string' && span.from <= from && to <= span.to);
-  if (!argument || argument.span.from === argument.span.to) return Decoration.none;
-  return Decoration.set(Decoration.mark({ class: 'pr-editing' }).range(argument.span.from, argument.span.to));
+  const here = Decoration.mark({ class: 'pr-here' }).range(command.from, command.to);
+  if (!argument || argument.span.from === argument.span.to) return Decoration.set(here);
+  return Decoration.set([here, Decoration.mark({ class: 'pr-editing' }).range(argument.span.from, argument.span.to)], true);
 });
+
+/** Prose is set like a book: the style sheet does the rest. */
+const appearance = EditorView.editorAttributes.compute([contextField], (state) =>
+  isDrawnAsProse(state.field(contextField)) ? { class: 'prose' } : {});
+
+function isDrawnAsProse({ path, isPlain }: Context): boolean {
+  return !isPlain && isProse(path);
+}
+
+/** The first line, which says that this is Pollen. Needed, but not worth reading. */
+const languageLine = EditorView.decorations.compute(['doc'], (state) =>
+  state.doc.line(1).text.startsWith('#lang ') ? Decoration.set(Decoration.line({ class: 'pr-lang' }).range(0)) : Decoration.none);
 
 /** What to click on: ◊em, or only the ◊ of ◊(code), which can be long. Null for a command without details. */
 function nameOf(state: EditorState, { from, head }: Command): Span | null {
@@ -143,6 +171,9 @@ const colours = HighlightStyle.define([
   { tag: [tags.keyword, tags.tagName, tags.propertyName, tags.attributeName, tags.meta], class: 'host-keyword' },
   { tag: [tags.literal, tags.attributeValue, tags.atom, tags.monospace, tags.url], class: 'host-string' },
   { tag: [tags.comment, tags.processingInstruction], class: 'host-comment' },
+  { tag: tags.heading1, class: 'host-strong look-h1' },
+  { tag: tags.heading2, class: 'host-strong look-h2' },
+  { tag: tags.heading3, class: 'host-strong look-h3' },
   { tag: [tags.heading, tags.strong], class: 'host-strong' },
   { tag: tags.emphasis, class: 'host-emphasis' },
 ]);
@@ -160,6 +191,8 @@ const bracketsToClose = (workspace: Workspace): Extension => EditorState.languag
 
 interface Kept {
   readonly state: EditorState;
+  /** Where it went last. A place to go to can be set while the text is not shown. */
+  readonly goal: Span | null;
   readonly scroll: StateEffect<unknown>;
 }
 
@@ -219,6 +252,8 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
       errors: currentTrace(state)?.error?.spans ?? [],
       selected: state.selected,
       index: workspace.library.state.get().index,
+      looks: workspace.looks.state.get(),
+      isPlain: workspace.state.get().isPlain,
     };
     if (!sameContext(view.state.field(contextField), context)) view.dispatch({ effects: setContext.of(context) });
     followLanguage(context);
@@ -229,15 +264,16 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
   };
   followSession();
   view.focus();
-  if (!before) goToGoal();
-  const unsubscribe = [session.state.subscribe(followSession), workspace.library.state.subscribe(followSession)];
+  if (goal !== before?.goal) goToGoal();
+  const sources = [session.state, workspace.library.state, workspace.looks.state, workspace.state];
+  const unsubscribe = sources.map((source) => source.subscribe(followSession));
 
   return {
     card: view.state.field(cardHost),
     destroy() {
       for (const stop of unsubscribe) stop();
       closeCompletion(view);
-      kept.set(session, { state: view.state, scroll: view.scrollSnapshot() });
+      kept.set(session, { state: view.state, goal, scroll: view.scrollSnapshot() });
       languageKey = '';
       view.destroy();
     },
@@ -250,9 +286,11 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
     parseField,
     definitionsField,
     cardHost,
+    Prec.low(editing), // around the marks, which look different in it
     marks,
-    editing,
     card,
+    appearance,
+    languageLine,
     language.of([]),
     syntaxHighlighting(colours),
     bracketMatching(),
@@ -460,6 +498,8 @@ function sameContext(a: Context, b: Context): boolean {
     a.commandChar === b.commandChar &&
     a.selected === b.selected &&
     a.index === b.index &&
+    a.looks === b.looks &&
+    a.isPlain === b.isPlain &&
     (a.errors === b.errors || (a.errors.length === 0 && b.errors.length === 0))
   );
 }

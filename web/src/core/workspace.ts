@@ -1,10 +1,12 @@
 import type { ChangedEvent, Entry } from '../protocol/messages';
 import { ActivityLog } from './activity';
 import type { Api } from './api';
-import { currentTrace, DocumentSession } from './document';
+import { currentTrace, DocumentSession, selectedCommand } from './document';
 import { DraftRunner, PreviewQueue } from './draft';
 import { isConflict, isNotFound, messageOf } from './errors';
 import { TagLibrary } from './library';
+import type { Section } from './listing';
+import { Looks } from './looks';
 import type { NewEntry } from './newFile';
 import { ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
 import type { Span } from './positions';
@@ -15,13 +17,20 @@ import type { Trace } from './trace';
 
 const RECONNECT_DELAY = 2000;
 
-export type Screen = 'files' | 'write' | 'tags' | 'server';
-export type Layout = 'source' | 'both' | 'page';
+export type Screen = 'write' | 'tags' | 'server';
+/** Writing, writing with the page beside it, or looking at the page. */
+export type Layout = 'text' | 'both' | 'page';
+/**
+ * Where the side bar is shown or not, each on its own: it steps aside for a page
+ * and is back with the text. On a narrow screen it covers everything else.
+ */
+type Place = 'text' | 'page' | 'elsewhere' | 'narrow';
 
 export interface WorkspaceState {
   /** Entries of every directory that has been opened, by path; "" is the root. */
   readonly directories: ReadonlyMap<string, readonly Entry[]>;
   readonly expanded: ReadonlySet<string>;
+  readonly collapsed: ReadonlySet<Section>;
   /** Files stay in one place, so that switching keeps undo and scrolling. */
   readonly tabs: readonly DocumentSession[];
   readonly document: DocumentSession | null;
@@ -29,9 +38,16 @@ export interface WorkspaceState {
   readonly page: DocumentSession | null;
   /** The file or directory last clicked, which commands such as Delete are about. */
   readonly selected: Selection | null;
-  /** "files" is a screen of its own only where there is no room for a side bar. */
   readonly screen: Screen;
+  /** What was asked for. `shownLayout` is what there is to show. */
   readonly layout: Layout;
+  readonly sideBar: Readonly<Record<Place, boolean>>;
+  /** There is no room for two things side by side. */
+  readonly isNarrow: boolean;
+  /** Someone is typing, so everything but the text steps back. */
+  readonly isCalm: boolean;
+  /** Pages are shown as they are written, like code. */
+  readonly isPlain: boolean;
   /** The tag shown on the screen of tags, by its id. */
   readonly tag: string | null;
   readonly dialog: Dialog | null;
@@ -57,17 +73,39 @@ export type Dialog =
       readonly error: string | null;
     }; // `output`: the rendered file that will be deleted too. `error`: why the last try did not work.
 
+/** The layout that fits what is open: a file without a page has at most that of another one beside it. */
+export function shownLayout({ layout, page, document, isNarrow }: WorkspaceState): Layout {
+  if (!page || layout === 'text') return 'text';
+  if (layout === 'page' && page === document) return 'page';
+  return isNarrow ? 'text' : 'both';
+}
+
+export function showsSideBar(state: WorkspaceState): boolean {
+  return state.sideBar[placeOf(state)];
+}
+
+function placeOf(state: WorkspaceState): Place {
+  if (state.isNarrow) return 'narrow';
+  if (state.screen !== 'write') return 'elsewhere';
+  return shownLayout(state) === 'text' ? 'text' : 'page';
+}
+
 /** The whole application, without its user interface. */
 export class Workspace {
   readonly state = new Store<WorkspaceState>({
     directories: new Map(),
     expanded: new Set(),
+    collapsed: new Set(),
     tabs: [],
     document: null,
     page: null,
     selected: null,
     screen: 'write',
-    layout: 'both',
+    layout: 'text',
+    sideBar: { text: true, page: false, elsewhere: true, narrow: true },
+    isNarrow: false,
+    isCalm: false,
+    isPlain: false,
     tag: null,
     dialog: null,
     notice: null,
@@ -75,6 +113,8 @@ export class Workspace {
   readonly activity = new ActivityLog();
   readonly server: ServerControl;
   readonly library: TagLibrary;
+  /** How to draw the text of each tag. */
+  readonly looks = new Looks();
   readonly previews: PreviewQueue;
   /** Shows a suggestion on the page before it is chosen. */
   readonly draft: DraftRunner;
@@ -103,7 +143,7 @@ export class Workspace {
   /** Opens a file, at a place in it if given, after saving the current one. Stays put if that fails. */
   async open(path: string, goal?: Span): Promise<void> {
     const request = ++this.#opening;
-    this.state.update({ selected: { path, kind: 'file' }, screen: 'write' });
+    this.#turnTo({ selected: { path, kind: 'file' }, screen: 'write' });
     const { document: previous, tabs } = this.state.get();
     if (previous?.path !== path) {
       try {
@@ -124,9 +164,18 @@ export class Workspace {
     if (document?.path !== path || request !== this.#opening) return;
     this.#show(document); // now it is known whether it has a page
     if (goal) {
-      if (this.state.get().layout === 'page') this.setLayout('both');
       document.goTo(goal);
+      if (this.state.get().layout === 'page') this.setLayout('both');
     }
+  }
+
+  /** Goes from the page to what is selected on it, right after the name of the command. */
+  async editSelected(): Promise<void> {
+    const { page } = this.state.get();
+    const command = page && selectedCommand(page.state.get());
+    if (!command) return;
+    const at = command.head?.to ?? command.from;
+    await this.open(page.path, { from: at, to: at });
   }
 
   #show(document: DocumentSession): void {
@@ -160,6 +209,7 @@ export class Workspace {
       tabs: left,
       document: next,
       page: page && !gone.includes(page) ? page : null,
+      isCalm: false,
       ...(!isShown && { selected: next && { path: next.path, kind: 'file' } }),
     });
     if (next) this.#show(next);
@@ -167,6 +217,7 @@ export class Workspace {
 
   readonly #onBuilt = (document: DocumentSession, trace: Trace): void => {
     const { path } = document;
+    this.looks.learn(trace, path, this.library.state.get().index);
     // A build that started before a suggestion was chosen does not have it
     if (document === this.state.get().page && currentTrace(document.state.get())) this.draft.built();
     if (trace.error) {
@@ -185,19 +236,61 @@ export class Workspace {
 
   showScreen(screen: Screen): void {
     this.draft.reset();
-    this.state.update({ screen });
+    this.#turnTo({ screen });
+    if (screen === 'tags') this.#setSideBar(true); // which lists them
   }
 
   setLayout(layout: Layout): void {
-    this.state.update({ layout, screen: 'write' });
+    this.#turnTo({ layout, screen: 'write' });
+  }
+
+  /** Shows the page this way, or goes back to writing if it is shown this way already. */
+  toggleLayout(layout: 'both' | 'page'): void {
+    const state = this.state.get();
+    this.setLayout(state.screen === 'write' && shownLayout(state) === layout ? 'text' : layout);
   }
 
   showTag(id: string | null): void {
     this.showScreen('tags');
-    this.state.update({ tag: id });
+    this.#turnTo({ tag: id });
+  }
+
+  toggleSideBar(): void {
+    const state = this.state.get();
+    this.#setSideBar(state.isCalm || !showsSideBar(state)); // nobody hides what they do not see
+  }
+
+  togglePlain(): void {
+    this.state.update({ isPlain: !this.state.get().isPlain });
+  }
+
+  /** Typing makes everything calm. Going for something else, or changing what is shown, ends it. */
+  setCalm(isCalm: boolean): void {
+    if (isCalm !== this.state.get().isCalm) this.state.update({ isCalm }); // asked for with every letter
+  }
+
+  setNarrow(isNarrow: boolean): void {
+    this.state.update({ isNarrow });
+  }
+
+  #setSideBar(isShown: boolean): void {
+    const state = this.state.get();
+    this.state.update({ sideBar: { ...state.sideBar, [placeOf(state)]: isShown }, isCalm: false });
+  }
+
+  /** Shows something else. On a narrow screen, the side bar is in front of that. */
+  #turnTo(change: Partial<WorkspaceState>): void {
+    const { isNarrow, sideBar } = this.state.get();
+    this.state.update({ ...change, isCalm: false, ...(isNarrow && { sideBar: { ...sideBar, narrow: false } }) });
   }
 
   // ------------------------------------------------------------ files
+
+  toggleSection(section: Section): void {
+    const collapsed = new Set(this.state.get().collapsed);
+    if (!collapsed.delete(section)) collapsed.add(section);
+    this.state.update({ collapsed });
+  }
 
   async toggleDirectory(path: string): Promise<void> {
     this.state.update({ selected: { path, kind: 'directory' } });
@@ -430,7 +523,7 @@ export class Workspace {
 
   /** Refreshes the tree with the directories that a path is in open. */
   async #reveal(path: string): Promise<void> {
-    this.state.update({ expanded: new Set([...this.state.get().expanded, ...ancestors(path)]) });
+    this.state.update({ expanded: new Set([...this.state.get().expanded, ...ancestors(path)]), collapsed: new Set() });
     await this.refresh();
   }
 

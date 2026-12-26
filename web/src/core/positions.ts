@@ -5,6 +5,10 @@ export interface Span {
   readonly to: number;
 }
 
+export function read(text: string, { from, to }: Span): string {
+  return text.slice(from, to);
+}
+
 /** Replaces the text of a span. */
 export interface Change extends Span {
   readonly insert: string;

@@ -18,22 +18,27 @@ const VIEWS: readonly { value: View; title: string }[] = [
   { value: 'xexpr', title: 'X-expression' },
 ];
 
+function useCurrentTag(workspace: Workspace): Tag | undefined {
+  const { index } = useStore(workspace.library.state);
+  const { tag } = useStore(workspace.state);
+  return (tag !== null && index.byId(tag)) || index.tags[0];
+}
+
 export function TagsScreen({ workspace }: { workspace: Workspace }) {
   const library = useStore(workspace.library.state);
-  const { tag: chosen } = useStore(workspace.state);
-  const { index } = library;
-  const tag = (chosen !== null && index.byId(chosen)) || index.tags[0];
+  const tag = useCurrentTag(workspace);
   return (
     <main className="tags">
-      <TagList index={index} current={tag} workspace={workspace} />
       {tag
-        ? <TagDetails key={tag.id} tag={tag} index={index} workspace={workspace} />
+        ? <TagDetails key={tag.id} tag={tag} index={library.index} workspace={workspace} />
         : <p className="empty">{library.kind === 'loading' ? 'Reading the project…' : library.kind === 'failed' ? library.message : 'No page uses a tag yet.'}</p>}
     </main>
   );
 }
 
-function TagList({ index, current, workspace }: { index: TagIndex; current: Tag | undefined; workspace: Workspace }) {
+export function TagList({ workspace }: { workspace: Workspace }) {
+  const { index } = useStore(workspace.library.state);
+  const current = useCurrentTag(workspace);
   const [query, setQuery] = useState('');
   const groups = useMemo(() => {
     const found = new Map<string, Tag[]>();
@@ -47,7 +52,7 @@ function TagList({ index, current, workspace }: { index: TagIndex; current: Tag 
     return [...found].sort(([a, x], [b, y]) => Number(a === '') - Number(b === '') || uses(y) - uses(x));
   }, [index]);
   return (
-    <nav className="sidebar" aria-label="Tags">
+    <nav aria-label="Tags">
       <input
         type="search" aria-label="Find a tag" placeholder="Find a tag" spellCheck={false}
         value={query} onChange={(event) => { setQuery(event.target.value); }}

@@ -46,6 +46,11 @@ export function isPage(path: string): boolean {
   return /\.pmd?$/.test(path);
 }
 
+/** Whether a file is mostly text to read, and not code. */
+export function isProse(path: string): boolean {
+  return isPage(path) || /\.(?:md|txt)$/.test(path);
+}
+
 export type TextKind = 'markdown' | 'preprocessor';
 
 /**

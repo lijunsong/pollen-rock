@@ -33,6 +33,8 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       workspace.ts              what is open and shown; everything the user can change
       tags.ts, library.ts       the index of tag functions and their uses
       help.ts, draft.ts         what to suggest while typing, and running it
+      titles.ts, listing.ts     what files are called, and their order in the side bar
+      looks.ts                  how the text of a tag is drawn while writing
     web/src/ui/               displays the state of core; little logic of its own
     web/fixtures/site/        the Pollen project that the tests use
     web/tests/integration/    core and server together, against the real server
@@ -245,24 +247,55 @@ CodeMirror knows works, about 150, told by the file's name without `.pp`.
 The design was reviewed against two books: Krug's *Don't Make Me Think* and Tufte's
 *Envisioning Information*. What came out of it holds for later changes too.
 
+**Writing comes first.**
+
+- The editor opens with the text alone. The page is one click away, beside the text or
+  instead of it. There are no tabs for places to go: a tab is a document, and the tags
+  and the server are reached from the side bar.
+- What is not text goes away. The side bar makes room when a page is shown, and the
+  controls fade while someone types. They come back when someone reaches for them, with
+  the mouse where they are or with a shortcut, and not whenever the mouse moves.
+- Text keeps its lines. Its column is as wide beside a page as it is alone, and only
+  slides, so that showing the page does not move the words someone is reading.
+
+**The document is the text of the file, always.** The editor draws it nicer than it
+is: a heading is large, emphasis is slanted, and the names of tags are small and quiet.
+But every character of the file is there, and typing changes that character. We do not
+edit the rendered page, because a tag can be any function, and nobody can tell what
+source would give a changed result. "Show source" shows the same text plainly.
+
+- A project names its own tags, so a name does not tell how to draw one. `Looks`
+  remembers which HTML element each tag returned when a document ran. A tag that makes
+  something else, such as a list of posts, is drawn as ordinary text.
+- Files are listed by their titles. `titleIn` finds these by reading the source, not
+  running it, so a title made by code is not found, and the file's name is used.
+
 **Nobody should have to think about how the editor works.**
 
-- One control for one question. What to show is Source, Both or Page; there are no
-  separate buttons for hiding panes.
+- One control for one question. How to show the page has two buttons, "Side by side"
+  and "Page only". The one in use says its name and has a cross: the same click goes
+  back to writing.
+- An icon alone only where it is known, or where a picture says it: the view buttons
+  are drawings of what they show. Each has a tooltip with its name and shortcut.
+- Things look like what they are. The open document's tab is of one piece with its text,
+  and the folder that shows the files is open while they are shown.
 - What can be clicked looks like it. Commands have a dotted underline, so no text
   has to explain that they open.
 - Name things by the user's problem, not by our parts. The server screen offers help
   under "A page looks wrong or out of date", not "cache management".
 - Choosing beats remembering. While someone writes a command, offer the ways and
   values they have used before, not a signature to fill in.
-- What is rarely needed, such as colours, is in Settings and not in the way.
-- Files rendered from a source that is there are not in the tree. Nobody edits them.
+- What is rarely needed, such as colours, is in Settings and not in the way. The
+  server is mentioned only when it is not running, and saving only when it failed.
+- Files rendered from a source that is there are not in the side bar. Nobody edits
+  them. What is for readers comes first, whatever it becomes: a `.pm` can be a PDF as
+  well as a web page. The rest, such as `pollen.rkt`, is under "Behind the pages".
 
 **Show the data, next to what explains it.**
 
 - A tag is shown by its results. One row for each *different* form, with how often it
   occurs: forty rows that look the same say less than one row and a "40".
-- A source and its result are side by side, never in separate tabs. Seeing the
+- On the Tags screen, a source and its result are side by side. Seeing the
   results as HTML or X-expression is one switch for all of them, so that they can be
   compared.
 - Label arguments where they are, with the values really used.

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { fieldsOf, setField, strayKeywords, argumentsOf, type Field } from '../core/args';
+import { getCommand } from '../core/commands';
 import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
 import { parse, type Command } from '../core/parser';
 import { textKind, type TextKind } from '../core/paths';
@@ -8,11 +9,14 @@ import { callsOf, type Call, type Trace } from '../core/trace';
 import { formatValue, toHtml } from '../core/values';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
-import { DefinitionLink } from './controls';
+import { CommandButton, DefinitionLink } from './controls';
 import { useStore } from './useStore';
 
 /** What one command was given, ready to change, and what it gave. */
-export function CommandCard({ session, workspace }: { session: DocumentSession; workspace: Workspace }) {
+export function CommandCard({ session, workspace }: {
+  session: DocumentSession;
+  workspace: Workspace;
+}) {
   const state = useStore(session.state);
   const { index } = useStore(workspace.library.state);
   const { text, commandChar, selected, path } = state;
@@ -54,6 +58,7 @@ export function CommandCard({ session, workspace }: { session: DocumentSession; 
         <p key={keyword} role="alert" className="problem">{name} does not take {keyword}.</p>
       ))}
       <footer>
+        {getCommand('document.editSelected').isEnabled(workspace) && <CommandButton id="document.editSelected" workspace={workspace} className="primary" />}
         {tag && <TagLinks tag={tag} workspace={workspace} />}
         <button type="button" className="quiet" onClick={() => { session.select(null); }}>Close</button>
       </footer>
