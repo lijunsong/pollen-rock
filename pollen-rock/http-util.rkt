@@ -46,12 +46,18 @@
   (response/full
    200 #"Okay" (current-seconds)
    TEXT/HTML-MIME-TYPE
-   ;; allow any domain to do anything
-   (list (make-header #"Access-Control-Allow-Origin" #"*"))
+   (list)
    ans))
 
+;; an error message for whoever opened the address
+(define/contract (response/plain code message)
+  (-> (integer-in 100 999) string? response?)
+  (response/full code #f (current-seconds) #"text/plain; charset=utf-8" (list)
+                 (list (string->bytes/utf-8 message))))
+
 ;; Debug use
-(define (print-request req)
+(define/contract (print-request req)
+  (-> request? void?)
   (let ((uri (request-uri req)))
      (log-web-request-debug "query: ~a" (url-query uri))
      (log-web-request-debug "path: ~a" (url-path uri))

@@ -10,7 +10,8 @@
 ;;       (md5 (current-input-port))))) ;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define (directory-list-all folderpath)
+(define/contract (directory-list-all folderpath)
+  (-> path-string? (listof path?))
   (define (list-all-files folder)
     (for/list [(f (directory-list folder #:build? #t))]
       (if (directory-exists? f)
@@ -48,7 +49,8 @@
                       (loop)))))
     (apply sync evts)))
 
-(define (file-watch filepath callback [last-seen-seconds #f] [noexit #f])
+(define/contract (file-watch filepath callback [last-seen-seconds #f] [noexit #f])
+  (->* (path-string? (-> path-string? integer? any)) ((or/c integer? #f) boolean?) any)
   (define cur-mod (file-or-directory-modify-seconds filepath))
   (cond [(or (not last-seen-seconds)
              (= last-seen-seconds cur-mod))

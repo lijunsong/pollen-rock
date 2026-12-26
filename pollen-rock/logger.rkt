@@ -11,7 +11,8 @@
 (define all-levels '(none fatal error warning info debug))
 
 ;; create receiver only after (log-level) has been set correctly.
-(define (start-logging-threads)
+(define/contract (start-logging-threads)
+  (-> void?)
   (define web-request-rc (make-log-receiver web-request-logger (log-level)))
   (define api-rc (make-log-receiver api-logger (log-level)))
   (define rest-rc (make-log-receiver rest-logger (log-level)))

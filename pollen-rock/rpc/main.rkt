@@ -1,0 +1,106 @@
+#lang racket/base
+
+;; POST /rpc/<method>. The messages are defined in protocol/schema.json, and
+;; web/tests/integration checks this server against that file.
+
+(require json
+         racket/contract
+         racket/dict
+         racket/set
+         web-server/http
+         "build.rkt"
+         "errors.rkt"
+         "files.rkt"
+         "../guard.rkt"
+         "../logger.rkt")
+
+(provide rpc-handler)
+
+;; Checks of parameters: each returns the value, or fails.
+
+(define/contract (check-path v)
+  (-> any/c project-path/c)
+  (unless (and (string? v) (safe-relative-path? v))
+    (fail 'bad_request "not a path inside the project: ~s" v))
+  v)
+
+(define/contract (check-directory v)
+  (-> any/c (or/c "" project-path/c))
+  (if (equal? v "") v (check-path v)))
+
+(define/contract (check-string v)
+  (-> any/c string?)
+  (if (string? v) v (fail 'bad_request "expected a string: ~s" v)))
+
+(define/contract (check-string-or-null v)
+  (-> any/c (or/c string? #f))
+  (and v (check-string v))) ; JSON null arrives as #f
+
+;; Each method's function, and the names and checks of its arguments in order
+(define methods
+  (hash "project.list" `(,project-list (path . ,check-directory))
+        "file.read" `(,file-read (path . ,check-path))
+        "file.write" `(,file-write (path . ,check-path)
+                                   (content . ,check-string)
+                                   (baseVersion . ,check-string-or-null))
+        "document.build" `(,document-build (path . ,check-path))))
+
+;; -> a JSON object, or a procedure that writes a stream of them
+(define/contract (call method params)
+  (-> string? jsexpr? (or/c jsexpr? procedure?))
+  (define found (hash-ref methods method (λ () (fail 'not_found "no such method: ~a" method))))
+  (define-values (run expected) (values (car found) (cdr found)))
+  (unless (and (hash? params) (equal? (list->set (hash-keys params)) (list->set (map car expected))))
+    (fail 'bad_request "~a takes exactly: ~a" method (map car expected)))
+  (apply run (for/list ([(name check) (in-dict expected)])
+               (check (hash-ref params name)))))
+
+(define/contract (rpc-handler req method)
+  (-> request? string? response?)
+  (with-handlers ([rpc-error? (λ (e) (error-response (rpc-error-code e) (rpc-error-message e)))]
+                  [exn:fail? (λ (e)
+                               (log-rest-error "~a: ~a" method (exn-message e))
+                               (error-response 'internal (exn-message e)))])
+    (define result (call method (request-json req)))
+    (if (procedure? result)
+        (response/output #:mime-type #"application/x-ndjson" #:headers no-store result)
+        (response/jsexpr result #:headers no-store))))
+
+;; Requiring this content type means a page on another site cannot send the
+;; request at all without the browser asking us first.
+(define/contract (request-json req)
+  (-> request? jsexpr?)
+  (define type (header-ref req #"Content-Type"))
+  (unless (and type (regexp-match? #rx"^application/json *(;|$)" type))
+    (fail 'bad_request "Content-Type must be application/json"))
+  (with-handlers ([exn:fail? (λ (e) (fail 'bad_request "the body is not valid JSON"))])
+    (define body (bytes->jsexpr (or (request-post-data/raw req) #"") #:null #f))
+    (if (eof-object? body) (error "empty") body)))
+
+(define no-store (list (header #"Cache-Control" #"no-store")))
+
+(define/contract (error-response code message)
+  (-> error-code/c string? response?)
+  (response/jsexpr
+   #:code (case code
+            [(bad_request not_text not_buildable) 400]
+            [(not_found) 404]
+            [(conflict) 409]
+            [else 500])
+   #:headers no-store
+   (hasheq 'error (hasheq 'code (symbol->string code) 'message message))))
+
+(module+ test
+  (require rackunit)
+
+  (define (failure method params)
+    (with-handlers ([rpc-error? rpc-error-code]) (call method params) #f))
+
+  (check-equal? (failure "no.such" (hasheq)) 'not_found)
+  (check-false (failure "project.list" (hasheq 'path "")))
+  (for ([params (list (hasheq) (hasheq 'path "" 'extra 1) (hasheq 'path 1) (hasheq 'path #f) '() "x")])
+    (check-equal? (failure "project.list" params) 'bad_request (format "~s" params)))
+  (for* ([method '("file.read" "document.build")]
+         [path '("" "../x" "/etc/hosts" "dir/../../x" "dir//x" "a\\b")])
+    (check-equal? (failure method (hasheq 'path path)) 'bad_request path))
+  (check-equal? (failure "file.write" (hasheq 'path "a" 'content #f 'baseVersion #f)) 'bad_request))

@@ -5,6 +5,7 @@
 
 (require "../http-util.rkt")
 (require "../logger.rkt")
+(require "../guard.rkt")
 (require json)
 (require web-server/http/request-structs)
 
@@ -26,7 +27,8 @@
 ;; arguments. If it takes one argument, url-parts will be converted to
 ;; a path and passed into the function. If two arguments, `req`
 ;; binding `data` will be passed as bytes to the second argument.
-(define (fs-handler req url-parts op-hash)
+(define/contract (fs-handler req url-parts op-hash)
+  (-> request? (listof string?) (hash/c bytes? procedure?) jsexpr?)
   (define url-path (if (empty? url-parts)
                        (build-path ".")
                        (apply build-path url-parts)))
@@ -68,7 +70,8 @@
 ;;
 ;; TOOD: define our own exn here and let func throws exception (fs
 ;; exception, our own exception, and catch those exceptions here)
-(define (op-sanity-checker func)
+(define/contract (op-sanity-checker func)
+  (-> procedure? procedure?)
   (define (fs-op-with-handlers op)
     (lambda args
       (with-handlers
@@ -109,6 +112,10 @@
 (define/contract (mv-op src data)
   (-> relative-path? bytes? void?)
   (define dst (bytes->path data))
+  (unless (safe-relative-path? (bytes->string/utf-8 data #\?))
+    (raise (make-exn:fail:filesystem
+            (format "destination must be inside the project: ~a" dst)
+            (current-continuation-marks))))
   (log-rest-debug "mv-op ~a ~a" src dst)
   (rename-file-or-directory src dst))
 
@@ -159,7 +166,8 @@
 
 
 ;;;; POST /fs/$path
-(define (get-op-hash)
+(define/contract (get-op-hash)
+  (-> (hash/c bytes? procedure?))
   (hash #"mv" mv-op
         #"mkdir" mkdir-op
         #"rm" rm-op

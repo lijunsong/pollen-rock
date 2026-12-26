@@ -34,7 +34,8 @@
 ;; arguments. If it takes one argument, url-parts will be converted to
 ;; a path and passed into the function. If two arguments, `req`
 ;; binding `data` will be passed as bytes to the second argument.
-(define (get-contents-handler req url-parts)
+(define/contract (get-contents-handler req url-parts)
+  (-> request? (listof string?) jsexpr?)
   (log-rest-info "get-contents-handler ~a" url-parts)
   ;; I have to inline the filter. See comments in static-file-handler
   (define file-path

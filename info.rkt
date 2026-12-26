@@ -15,5 +15,9 @@
 (define version "0.7")
 (define pkg-authors '("Junsong Li"))
 
+;; the new editor's sources, tests and sample project are not part of the collection
+(define compile-omit-paths '("web"))
+(define test-omit-paths '("web"))
+
 (define raco-commands
   (list '("pollen-rock" (submod pollen-rock/pollen-rock/main raco) "launch pollen server" #f)))

@@ -1,0 +1,324 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/lijunsong/pollen-rock/protocol",
+  "title": "Protocol",
+  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ProjectListParams", "ProjectListResult",
+    "FileReadParams", "FileReadResult",
+    "FileWriteParams", "FileWriteResult",
+    "DocumentBuildParams", "BuildEvent", "ErrorResult"
+  ],
+  "properties": {
+    "ProjectListParams": { "$ref": "#/definitions/ProjectListParams" },
+    "ProjectListResult": { "$ref": "#/definitions/ProjectListResult" },
+    "FileReadParams": { "$ref": "#/definitions/FileReadParams" },
+    "FileReadResult": { "$ref": "#/definitions/FileReadResult" },
+    "FileWriteParams": { "$ref": "#/definitions/FileWriteParams" },
+    "FileWriteResult": { "$ref": "#/definitions/FileWriteResult" },
+    "DocumentBuildParams": { "$ref": "#/definitions/DocumentBuildParams" },
+    "BuildEvent": { "$ref": "#/definitions/BuildEvent" },
+    "ErrorResult": { "$ref": "#/definitions/ErrorResult" }
+  },
+  "definitions": {
+    "Path": {
+      "description": "Path relative to the project root, separated by \"/\", without \".\" or \"..\".",
+      "type": "string",
+      "minLength": 1
+    },
+    "Version": {
+      "description": "SHA-256 of the file's bytes, in lowercase hex.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Range": {
+      "description": "Start (inclusive) and end (exclusive), counted in Unicode code points with every line break as one. JavaScript strings count UTF-16 units, so convert before use.",
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+
+    "ProjectListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "description": "Directory to list; \"\" is the project root.", "type": "string" }
+      }
+    },
+    "ProjectListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entries"],
+      "properties": {
+        "entries": { "type": "array", "items": { "$ref": "#/definitions/Entry" } }
+      }
+    },
+    "Entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["file", "directory"] }
+      }
+    },
+
+    "FileReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": { "path": { "$ref": "#/definitions/Path" } }
+    },
+    "FileReadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content", "version", "buildable"],
+      "properties": {
+        "content": { "type": "string" },
+        "version": { "$ref": "#/definitions/Version" },
+        "buildable": { "description": "Whether document.build accepts this file.", "type": "boolean" }
+      }
+    },
+
+    "FileWriteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "content", "baseVersion"],
+      "properties": {
+        "path": { "$ref": "#/definitions/Path" },
+        "content": { "type": "string" },
+        "baseVersion": {
+          "description": "The version this edit started from. null creates a new file. If the file on disk differs, nothing is written and the error code is \"conflict\".",
+          "anyOf": [{ "$ref": "#/definitions/Version" }, { "type": "null" }]
+        }
+      }
+    },
+    "FileWriteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version"],
+      "properties": { "version": { "$ref": "#/definitions/Version" } }
+    },
+
+    "ErrorCode": {
+      "enum": ["bad_request", "not_found", "conflict", "not_text", "not_buildable", "internal"]
+    },
+    "ErrorResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "$ref": "#/definitions/ErrorCode" },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+
+    "DocumentBuildParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": { "path": { "$ref": "#/definitions/Path" } }
+    },
+    "Seq": { "description": "1, 2, 3, ... within one stream.", "type": "integer", "minimum": 1 },
+    "CallId": { "description": "Identifies one call within one build.", "type": "integer", "minimum": 0 },
+    "BuildEvent": {
+      "description": "document.build runs the saved file once while recording its function calls, then renders it. The last event is always exactly one of \"done\" or \"error\".",
+      "oneOf": [
+        { "$ref": "#/definitions/StartedEvent" },
+        { "$ref": "#/definitions/ConfigEvent" },
+        { "$ref": "#/definitions/CallEvent" },
+        { "$ref": "#/definitions/ReturnEvent" },
+        { "$ref": "#/definitions/RaisedEvent" },
+        { "$ref": "#/definitions/TruncatedEvent" },
+        { "$ref": "#/definitions/PreviewEvent" },
+        { "$ref": "#/definitions/DoneEvent" },
+        { "$ref": "#/definitions/BuildErrorEvent" }
+      ]
+    },
+    "StartedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "version"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "started" },
+        "version": { "$ref": "#/definitions/Version" }
+      }
+    },
+    "ConfigEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "commandChar"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "config" },
+        "commandChar": { "description": "The character that starts a command in this document.", "type": "string", "minLength": 1 }
+      }
+    },
+    "CallEvent": {
+      "description": "A function call written in the document is about to run. Calls inside pollen.rkt and uses of macros are not reported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "id", "name", "range", "args", "kwargs"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "call" },
+        "id": { "$ref": "#/definitions/CallId" },
+        "name": { "type": "string" },
+        "range": { "$ref": "#/definitions/Range" },
+        "args": { "type": "array", "items": { "$ref": "#/definitions/Value" } },
+        "kwargs": { "type": "array", "items": { "$ref": "#/definitions/KeywordArg" } }
+      }
+    },
+    "KeywordArg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": { "description": "Without the leading \"#:\".", "type": "string" },
+        "value": { "$ref": "#/definitions/Value" }
+      }
+    },
+    "ReturnEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "id", "values"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "return" },
+        "id": { "$ref": "#/definitions/CallId" },
+        "values": { "description": "Usually one; Racket functions may return any number.", "type": "array", "items": { "$ref": "#/definitions/Value" } }
+      }
+    },
+    "RaisedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "id", "message"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "raised" },
+        "id": { "$ref": "#/definitions/CallId" },
+        "message": { "type": "string" }
+      }
+    },
+    "TruncatedEvent": {
+      "description": "The recording limit was reached. The document keeps running, but later calls are not reported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "truncated" }
+      }
+    },
+    "PreviewEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "output"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "preview" },
+        "output": { "description": "The rendered file. Fetch it as /<path>?built to avoid rendering it again.", "allOf": [{ "$ref": "#/definitions/Path" }] }
+      }
+    },
+    "DoneEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "done" }
+      }
+    },
+    "BuildErrorEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "reason", "message", "ranges"],
+      "properties": {
+        "seq": { "$ref": "#/definitions/Seq" },
+        "type": { "const": "error" },
+        "reason": {
+          "description": "document: the document or its pollen.rkt failed. time_limit: it ran too long. crashed: its process died, for example from using too much memory.",
+          "enum": ["document", "time_limit", "crashed"]
+        },
+        "message": { "type": "string" },
+        "ranges": { "description": "Where in this document, if known.", "type": "array", "items": { "$ref": "#/definitions/Range" } }
+      }
+    },
+
+    "Value": {
+      "description": "A Racket value, simplified for display.",
+      "oneOf": [
+        { "$ref": "#/definitions/StringValue" },
+        { "$ref": "#/definitions/NumberValue" },
+        { "$ref": "#/definitions/BooleanValue" },
+        { "$ref": "#/definitions/SymbolValue" },
+        { "$ref": "#/definitions/VoidValue" },
+        { "$ref": "#/definitions/ListValue" },
+        { "$ref": "#/definitions/OpaqueValue" }
+      ]
+    },
+    "StringValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "truncated"],
+      "properties": { "kind": { "const": "string" }, "text": { "type": "string" }, "truncated": { "type": "boolean" } }
+    },
+    "NumberValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "const": "number" }, "value": { "type": "number" } }
+    },
+    "BooleanValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "const": "boolean" }, "value": { "type": "boolean" } }
+    },
+    "SymbolValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": { "kind": { "const": "symbol" }, "text": { "type": "string" } }
+    },
+    "VoidValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": { "kind": { "const": "void" } }
+    },
+    "ListValue": {
+      "description": "Includes X-expressions, which are lists starting with a symbol.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "items", "truncated"],
+      "properties": {
+        "kind": { "const": "list" },
+        "items": { "type": "array", "items": { "$ref": "#/definitions/Value" } },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "OpaqueValue": {
+      "description": "Anything else, such as a function or struct, as Racket prints it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "printed"],
+      "properties": {
+        "kind": { "const": "opaque" },
+        "printed": { "type": "string" }
+      }
+    }
+  }
+}

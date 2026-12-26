@@ -68,13 +68,13 @@ And you'll see the following output
 @verbatim{
 Welcome to Pollen Rock 0.7.0 (Racket 6.12)
 Project root is /Users/user/workspace/blog/
-Pollen Editor is running at http://localhost:8000/editor (accessible by all machines on your network)
+Pollen Editor is running at http://localhost:8000/editor (accessible by only this machine)
 Ctrl-C at any time to terminate Pollen Rock.
 }
 
 If @code{--start-dir} argument is not specified, the project root is the current working directory.
 
-@margin-note{All machines on your network will be able to access your project directory. This is dangerous; other people who know your IP can remotely issue HTTP POST request to remove your project data. To limit the access scope to your own machine, specify @code{--local} in the argument.}
+@margin-note{Only your own machine can connect. With @code{--public}, every machine on your network can, and there is no login: anyone who knows your IP address can read, change and remove your project's files, and run code on your machine.}
 
 @subsection{The Editor Overview}
 
