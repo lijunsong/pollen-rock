@@ -12,6 +12,9 @@ export interface Methods {
   'project.list': { params: Protocol['ProjectListParams']; result: 'ProjectListResult' };
   'file.read': { params: Protocol['FileReadParams']; result: 'FileReadResult' };
   'file.write': { params: Protocol['FileWriteParams']; result: 'FileWriteResult' };
+  'directory.create': { params: Protocol['DirectoryCreateParams']; result: 'EmptyResult' };
+  'entry.move': { params: Protocol['EntryMoveParams']; result: 'EmptyResult' };
+  'entry.trash': { params: Protocol['EntryTrashParams']; result: 'EntryTrashResult' };
   'document.build': { params: Protocol['DocumentBuildParams']; result: 'BuildEvent' };
 }
 

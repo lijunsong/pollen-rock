@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test as base, expect, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import { startServer, type TestServer } from '../server';
@@ -24,12 +24,15 @@ class App {
   readonly inspector: Locator;
   readonly rendered: FrameLocator;
   readonly saveStatus: Locator;
+  /** The input that asks for a name or path. */
+  readonly path: Locator;
 
   constructor(readonly page: Page) {
     this.editor = page.getByRole('textbox', { name: 'Document text' });
     this.inspector = page.getByRole('region', { name: 'Command inspector' });
     this.rendered = page.frameLocator('iframe[title="Rendered page"]');
     this.saveStatus = page.getByRole('region', { name: 'Editor' }).getByRole('status');
+    this.path = page.getByRole('textbox', { name: /path/i });
   }
 
   async open(...path: string[]) {
@@ -146,6 +149,70 @@ test('saves at once with the keyboard', async ({ app, server }) => {
   await app.page.keyboard.press('ControlOrMeta+s');
   await expect(app.saveStatus).toHaveText('Saved');
   expect(await readFile(join(server.root, 'notes/plain.txt'), 'utf8')).toContain('Now: ');
+});
+
+test('creates a file and types into it', async ({ app, server }) => {
+  await app.open('notes', 'plain.txt');
+  await app.page.getByRole('button', { name: 'New file' }).click();
+  await expect(app.path).toHaveValue('notes/');
+  await app.page.keyboard.type('today.html.pm');
+  await app.page.keyboard.press('Enter');
+  await expect(app.page.getByRole('heading', { name: 'notes/today.html.pm' })).toBeVisible();
+  await expect(app.editor).toBeFocused();
+  await app.page.keyboard.type('It is @em{sunny}.');
+  await expect(app.rendered.locator('body')).toContainText('It is sunny.');
+  expect(await readFile(join(server.root, 'notes/today.html.pm'), 'utf8')).toBe('#lang pollen\n\nIt is ◊em{sunny}.');
+});
+
+test('renames the open file without losing the place or undo', async ({ app, server }) => {
+  await app.open('index.html.pm');
+  await app.editor.click();
+  await app.page.keyboard.press('ControlOrMeta+End');
+  await app.page.keyboard.type('END');
+  await app.page.getByRole('button', { name: 'Rename' }).click();
+  await app.page.keyboard.type('home'); // only the name is selected, not .html.pm
+  await expect(app.path).toHaveValue('home.html.pm');
+  await app.page.keyboard.press('Enter');
+  await expect(app.page.getByRole('heading', { name: 'home.html.pm' })).toBeVisible();
+  await expect(app.page.getByRole('heading', { name: 'home.html', exact: true })).toBeVisible(); // the preview
+  await expect(app.rendered.locator('article')).toContainText('END');
+  await expect(app.page.getByRole('button', { name: 'index.html.pm' })).toHaveCount(0);
+
+  await app.editor.focus();
+  await app.page.keyboard.press('ControlOrMeta+z');
+  await expect(app.editor).not.toContainText('END');
+  await expect(app.saveStatus).toHaveText('Saved');
+  expect(await readFile(join(server.root, 'home.html.pm'), 'utf8')).not.toContain('END');
+});
+
+test('says why a name does not work, and lets you try again', async ({ app }) => {
+  await app.page.getByRole('button', { name: 'New folder' }).click();
+  await app.page.keyboard.type('notes');
+  await app.page.keyboard.press('Enter');
+  await expect(app.page.getByRole('alert')).toHaveText('notes already exists');
+  await app.path.fill('../notes');
+  await app.page.getByRole('button', { name: 'Create' }).click();
+  await expect(app.page.getByRole('alert')).toContainText('not a path inside the project');
+  await app.path.fill('letters');
+  await app.page.getByRole('button', { name: 'Create' }).click();
+  await expect(app.page.getByRole('button', { name: 'letters' })).toBeVisible();
+  await expect(app.path).toHaveCount(0);
+  await app.page.getByRole('button', { name: 'New folder' }).click();
+  await app.page.keyboard.press('Escape');
+  await expect(app.path).toHaveCount(0);
+});
+
+test('deletes, and undoes it', async ({ app, server }) => {
+  const path = join(server.root, 'index.html.pm');
+  await app.open('index.html.pm');
+  await app.page.getByRole('button', { name: 'Delete' }).click();
+  await expect(app.page.getByText('Deleted index.html.pm')).toBeVisible();
+  await expect(app.editor).toHaveCount(0);
+  await expect(app.page.getByRole('button', { name: 'index.html.pm' })).toHaveCount(0);
+  await expect(access(path)).rejects.toThrow();
+  await app.page.getByRole('button', { name: 'Undo' }).click();
+  await expect(app.editor).toContainText('Hello');
+  await access(path);
 });
 
 test('works on a narrow screen', async ({ app }) => {

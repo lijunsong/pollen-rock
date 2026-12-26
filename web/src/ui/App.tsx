@@ -1,14 +1,15 @@
 import { useEffect } from 'react';
 import { commandForKey, commands, getCommand, type AppCommand } from '../core/commands';
-import type { Workspace } from '../core/workspace';
+import type { Notice, Workspace } from '../core/workspace';
 import { DocumentView } from './DocumentView';
 import { FileTree } from './FileTree';
+import { PathPrompt } from './PathPrompt';
 import { useStore } from './useStore';
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 export function App({ workspace }: { workspace: Workspace }) {
-  const { document, notice } = useStore(workspace.state);
+  const { document, notice, prompt } = useStore(workspace.state);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -16,7 +17,7 @@ export function App({ workspace }: { workspace: Workspace }) {
       if (!command) return;
       event.preventDefault(); // even when disabled: Mod+S must not open the browser's dialog
       event.stopPropagation();
-      if (command.isEnabled(workspace)) void command.run(workspace);
+      if (command.isEnabled(workspace)) command.run(workspace);
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       const current = workspace.state.get().document;
@@ -40,17 +41,16 @@ export function App({ workspace }: { workspace: Workspace }) {
           <h1>Pollen Rock</h1>
           <CommandButton command={getCommand('project.refresh')} workspace={workspace} label="Refresh" />
         </header>
+        <div className="bar tools" role="toolbar" aria-label="Files">
+          <Toolbar name="files" workspace={workspace} />
+        </div>
+        {prompt && <PathPrompt key={`${prompt.kind} ${prompt.initial}`} prompt={prompt} workspace={workspace} />}
         <FileTree workspace={workspace} />
       </nav>
       <main className="main">
-        {notice && (
-          <div className="notice" role="alert">
-            <span>{notice}</span>
-            <button onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
-          </div>
-        )}
+        {notice && <NoticeBar notice={notice} workspace={workspace} />}
         {document ? (
-          <DocumentView key={document.path} session={document} workspace={workspace} />
+          <DocumentView key={document.id} session={document} workspace={workspace} />
         ) : (
           <p className="empty">Choose a file to start editing.</p>
         )}
@@ -59,9 +59,23 @@ export function App({ workspace }: { workspace: Workspace }) {
   );
 }
 
-export function Toolbar({ workspace }: { workspace: Workspace }) {
+function NoticeBar({ notice, workspace }: { notice: Notice; workspace: Workspace }) {
+  const isError = notice.kind === 'error';
+  return (
+    <div className="notice" data-kind={notice.kind} role={isError ? 'alert' : 'status'}>
+      <span>{isError ? notice.message : `Deleted ${notice.path}`}</span>
+      {!isError && <CommandButton command={getCommand('entry.restore')} workspace={workspace} />}
+      <button onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
+    </div>
+  );
+}
+
+export function Toolbar({ name, workspace }: {
+  name: NonNullable<AppCommand['toolbar']>;
+  workspace: Workspace;
+}) {
   return commands
-    .filter((command) => command.toolbar)
+    .filter((command) => command.toolbar === name)
     .map((command) => <CommandButton key={command.id} command={command} workspace={workspace} />);
 }
 
@@ -74,7 +88,7 @@ export function CommandButton({ command, workspace, label }: {
   return (
     <button
       disabled={!command.isEnabled(workspace)}
-      onClick={() => void command.run(workspace)}
+      onClick={() => command.run(workspace)}
       title={shortcut ? `${command.title} (${shortcut})` : command.title}
     >
       {label ?? command.title}

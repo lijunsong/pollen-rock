@@ -1,43 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BuildEvent } from '../protocol/messages';
-import { ApiError, type Api } from './api';
 import { currentTrace, DocumentSession } from './document';
-import { Workspace } from './workspace';
-
-/** A server in memory. Versions are the text itself. */
-class FakeApi implements Api {
-  readonly files = new Map<string, string>();
-  readonly writes: string[] = [];
-  readonly builds: { path: string; signal: AbortSignal }[] = [];
-  events: (version: string) => AsyncIterable<BuildEvent> = async function* (version) {
-    await Promise.resolve();
-    yield { seq: 1, type: 'started', version };
-    yield { seq: 2, type: 'preview', output: 'a.html' };
-    yield { seq: 3, type: 'done' };
-  };
-  /** Set to hold back writes until the test calls it. */
-  gate: Promise<void> = Promise.resolve();
-
-  list() {
-    return Promise.resolve({ entries: [...this.files.keys()].map((name) => ({ name, kind: 'file' as const })) });
-  }
-  read(path: string) {
-    const content = this.files.get(path);
-    if (content === undefined) return Promise.reject(new ApiError('not_found', 'no such file'));
-    return Promise.resolve({ content, version: content, buildable: path.endsWith('.pm') });
-  }
-  async write(path: string, content: string, baseVersion: string | null) {
-    await this.gate;
-    if ((this.files.get(path) ?? null) !== baseVersion) throw new ApiError('conflict', 'changed');
-    this.files.set(path, content);
-    this.writes.push(content);
-    return { version: content };
-  }
-  build(path: string, signal: AbortSignal) {
-    this.builds.push({ path, signal });
-    return this.events(this.files.get(path) ?? '');
-  }
-}
+import { FakeApi } from './fakeApi';
 
 let api: FakeApi;
 beforeEach(() => {
@@ -196,26 +159,5 @@ describe('building', () => {
   it('leaves files that are not Pollen documents alone', async () => {
     await open('b.txt');
     expect(api.builds).toEqual([]);
-  });
-});
-
-describe('Workspace', () => {
-  it('saves the open file before switching', async () => {
-    const workspace = new Workspace(api);
-    await workspace.open('a.html.pm');
-    workspace.state.get().document?.edit('two');
-    await workspace.open('b.txt');
-    expect(api.files.get('a.html.pm')).toBe('two');
-    expect(workspace.state.get().document?.path).toBe('b.txt');
-  });
-
-  it('stays on a file it cannot save', async () => {
-    const workspace = new Workspace(api);
-    await workspace.open('a.html.pm');
-    api.files.set('a.html.pm', 'theirs');
-    workspace.state.get().document?.edit('mine');
-    await workspace.open('b.txt');
-    expect(workspace.state.get().document?.path).toBe('a.html.pm');
-    expect(workspace.state.get().notice).toContain('a.html.pm');
   });
 });

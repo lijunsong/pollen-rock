@@ -15,7 +15,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
     protocol/schema.json      every message; the only definition of the protocol
     pollen-rock/guard.rkt     decides which requests are allowed at all
     pollen-rock/rpc/          the server side
-      files.rkt                 project.list, file.read, file.write
+      files.rkt                 reads and changes files and directories
       build.rkt                 document.build: runs the worker, forwards its events
       trace/                    the worker: runs one document and records its calls
     web/src/protocol/         generated types, and validation of what arrives
@@ -47,6 +47,14 @@ protobuf support, and its values map naturally to JSON.
 the version it started from and is refused if the file has changed since.
 Modification times are not used because edits within one second look the same.
 
+**Changing files.** Nothing is ever replaced or destroyed: `file.write` without a
+version and `entry.move` refuse if the path is taken, and `entry.trash` moves
+things to `.pollen-rock-trash/CVS/<time>/<original path>`. `entry.move` brings them
+back, which is how the editor offers Undo instead of asking "are you sure?". The
+odd `CVS` is there because Pollen renders and publishes hidden directories, but
+not that name; without it, deleted drafts would be published. Nothing empties the
+trash yet.
+
 **Positions** count Unicode code points, as Racket does, with a line break as
 one. JavaScript counts differently; `core/positions.ts` converts.
 
@@ -75,7 +83,7 @@ Things that went wrong in experiments, and what handles them now:
 | Racket's web server kills the thread of a request whose client left, without running its cleanup | A second thread waits for that and stops the process (`build.rkt`) |
 | The web server closes connections that are quiet for 60 seconds | A heartbeat every second, which is also how a departed client is noticed |
 | A loop recorded 76 MB of calls in 5 seconds | Recording stops after 2,000 calls or 4 MB; the document runs on |
-| Pollen's render cache compares times in whole seconds, so a quick second save previewed the first | `file.write` always moves the file's time forward by a second or more |
+| Pollen's render cache knows a file by its path and its time in whole seconds. A quick second save previewed the first, and a renamed file previewed the one that had the name before | `file.write` and `entry.move` give the file a time not used before (`touch` in `files.rkt`) |
 
 The page is rendered after the trace, so a document runs twice per build, and so
 do its side effects.
@@ -113,16 +121,19 @@ that test; try more seeds than the one it uses.
 and in `tests/integration/server.test.ts`.
 
 **Something the user can do:** add it to the list in `core/commands.ts`. That
-gives it a shortcut and a toolbar button. The behaviour belongs in `Workspace` or
+gives it a shortcut and a button in a toolbar. The behaviour belongs in `Workspace` or
 `DocumentSession`, where it can be tested without a browser.
+
+If it is about a file, act on `selected` in the workspace's state. If it needs a
+path, add a kind of `Prompt`; `ui/PathPrompt.tsx` shows any of them.
 
 **Another view of a command:** `core/trace.ts` has the recorded calls and
 `callsOf` finds those of a command. `ui/Inspector.tsx` is the only view so far.
 
 ## Not done yet
 
-- Creating, renaming, moving and deleting files. Deleting should move to a trash
-  directory; moving must not replace an existing file.
+- Dragging files in the tree, copying and uploading them, and emptying the trash.
+- Renaming or deleting `a.html.pm` leaves the `a.html` that was rendered from it.
 - `project.watch`, a stream of file changes, to replace the old long polling.
 - What the old editor has and this one lacks: highlighting of other languages and
   of Racket code, automatic closing of braces, hiding or resizing panes, and

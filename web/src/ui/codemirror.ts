@@ -107,9 +107,12 @@ export function createEditor(
   const report = (state: EditorState) => {
     onCommandsAtCursor(commandsAt(state.field(parseField), state.selection.main.head));
   };
+  const { text } = session.state.get();
   const view = new EditorView({
     parent,
-    doc: session.state.get().text,
+    doc: text,
+    // After the #lang line: typing before it would break the document
+    selection: { anchor: /^#lang .*\n+/.exec(text)?.[0].length ?? 0 },
     extensions: [
       extensions,
       EditorView.updateListener.of((update) => {
