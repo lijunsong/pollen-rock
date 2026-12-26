@@ -11,28 +11,68 @@
 (require pollen/render)
 (require "config.rkt")
 (require "http-util.rkt")
+(require "guard.rkt")
+(require web-server/http)
+(require web-server/safety-limits)
+(require net/url-structs)
 (require "logger.rkt")
 (require racket/cmdline)
 (require racket/logging)
 
 (require (prefix-in restful: "restful.rkt"))
+(require "rpc/main.rkt")
 
 (provide start-servlet)
 
-(define (static-file-handler req url-parts)
+(define/contract (static-file-handler req url-parts)
+  (-> request? (listof string?) none/c) ; always passes the request on
   (log-web-request-debug "accessing ~s" url-parts)
   (let ((nonempty-urls (filter non-empty-string? url-parts)))
     (define filepath
       (apply build-path (cons (current-directory) nonempty-urls)))
-    (render-from-source-or-output-path filepath)
+    ;; "?built" asks for the output as it is on disk. The new editor uses it
+    ;; right after document.build, which already rendered the file in a process
+    ;; that can be stopped; rendering here again could hang the server.
+    (unless (and (assq 'built (url-query (request-uri req)))
+                 (file-exists? filepath))
+      (render-from-source-or-output-path filepath))
     (next-dispatcher)))
 
-(define (editor-handler req url-parts)
+(define/contract (editor-handler req url-parts)
+  (-> request? (listof string?) response?)
   (log-web-request-debug "editor on url-parts")
   (response/text
    (file->string
     (build-path editor-root "index.html"))))
 
+;; The new editor is a single page; its assets sit next to index.html
+(define/contract (next-editor-handler req url-parts)
+  (-> request? (listof string?) response?)
+  (define parts (filter non-empty-string? url-parts))
+  (define file (apply build-path next-editor-root
+                      (if (empty? parts) '("index.html") parts)))
+  (cond
+    [(file-exists? file)
+     (response/output
+      #:mime-type (match (path-get-extension file)
+                    [#".html" #"text/html; charset=utf-8"]
+                    [#".js" #"text/javascript; charset=utf-8"]
+                    [#".css" #"text/css; charset=utf-8"]
+                    [#".svg" #"image/svg+xml"]
+                    [_ #"application/octet-stream"])
+      (lambda (out) (write-bytes (file->bytes file) out)))]
+    [else
+     (response/plain
+      404 "Not found. If the new editor has not been built yet, run `npm run build` in web/.\n")]))
+
+(define/contract (guarded-dispatch req)
+  (-> request? response?)
+  (define problem (request-problem req #:local-only? (and (listen-ip) #t)))
+  (cond
+    [problem
+     (log-web-request-warning "rejected ~a: ~a" (url->string (request-uri req)) problem)
+     (response/plain 403 (format "Forbidden: ~a\n" problem))]
+    [else (server-dispatch req)]))
 
 (define-values (server-dispatch url)
   (dispatch-rules
@@ -40,25 +80,31 @@
     restful:main-post-handler]
    [("rest" (string-arg) (string-arg) ...)
     restful:main-get-handler]
+   [("rpc" (string-arg)) #:method "post" rpc-handler]
+   [("next" (string-arg) ...) next-editor-handler]
    [("editor" (string-arg) ...)
     editor-handler]
    [((string-arg) ...) static-file-handler]))
 
 
-(define (start-servlet ip port)
-  (serve/servlet server-dispatch
+(define/contract (start-servlet ip port)
+  (-> (or/c string? #f) (integer-in 1 65535) any)
+  (serve/servlet guarded-dispatch
                  #:command-line? #t
                  #:banner? #f
                  #:port port
                  #:listen-ip ip
                  #:launch-browser? #f
                  #:servlet-regexp #rx""
+                 #:safety-limits
+                 (make-safety-limits #:max-request-body-length max-request-bytes)
                  #:extra-files-paths (list (current-directory) editor-root)
                  #:servlet-current-directory (current-directory)))
 
 ;; add runtimeroot to serve pollen-rock's static files when indexing.
 ;; add webroot to serve users' own static files
-(define (start-server)
+(define/contract (start-server)
+  (-> any)
   (parse-command-line
    "pollen-rock"
    (current-command-line-arguments)
@@ -71,11 +117,25 @@
       [("--local")
        ,(lambda (flag)
           (listen-ip "127.0.0.1"))
-       ("Make pollen server accessible by only this machine")]
+       ("Accept connections from only this machine (the default)")]
+      [("--public")
+       ,(lambda (flag)
+          (listen-ip #f))
+       ("Accept connections from any machine. There is no login: anyone on your network can change files and run code")]
       [("--start-dir")
        ,(lambda (flag start-dir)
           (current-directory start-dir))
        ("Set server's working dir (default is current dir)" "start-dir")]
+      [("--build-seconds")
+       ,(lambda (flag n)
+          (build-seconds (string->number n)))
+       (,(format "Stop a document in the new editor after this long (default ~a)" (build-seconds))
+        "seconds")]
+      [("--build-megabytes")
+       ,(lambda (flag n)
+          (build-megabytes (string->number n)))
+       (,(format "Memory limit for a document in the new editor (default ~a)" (build-megabytes))
+        "megabytes")]
       [("--log-level")
        ,(lambda (flag level)
           (let [(level-sym (string->symbol level))]

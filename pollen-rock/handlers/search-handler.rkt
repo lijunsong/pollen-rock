@@ -35,7 +35,8 @@
 ;; whether any source that could produce the output exists. It returns
 ;; both source and output path if any such a source exists, errno is
 ;; set 1 otherwise.
-(define (search-handler req url-parts)
+(define/contract (search-handler req url-parts)
+  (-> request? (listof string?) jsexpr?)
   (log-rest-info "search-handler ~a" url-parts)
   (define file-path (apply build-path `(,(current-directory) ,@url-parts)))
   (with-handlers ([exn:fail? (lambda _ (search-answer 1 "" "" false))])

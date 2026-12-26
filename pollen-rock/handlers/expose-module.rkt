@@ -199,13 +199,13 @@
     (check-equal? mypoint (hasheq 'name "mypoint"
                                   'kind "variable"
                                   'value (json-null)
-                                  'type (json-null))))
+                                  'type "syntax")))
 
   (let [(point (search-name "point" all-bindings))]
     (check-equal? point (hasheq 'name "point"
                                 'kind "variable"
                                 'value (json-null)
-                                'type (json-null))))
+                                'type "syntax")))
 
   (let [(bar (search-name "bar" all-bindings))]
     (check-equal? bar (hasheq 'name "bar"

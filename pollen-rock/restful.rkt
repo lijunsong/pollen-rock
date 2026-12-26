@@ -1,6 +1,7 @@
 #lang racket
 
 (require web-server/http/request-structs)
+(require web-server/http/response-structs)
 (require json)
 (require "http-util.rkt"
          "logger.rkt"
@@ -23,7 +24,8 @@
 
 
 ;; main handler dispatch request to different handlers.
-(define (main-post-handler req type url-parts-raw)
+(define/contract (main-post-handler req type url-parts-raw)
+  (-> request? string? (listof string?) response?)
   (define url-parts (filter non-empty-string? url-parts-raw))
   (define ans
     (match type
@@ -33,7 +35,8 @@
   ;;; convert ans to jsexp
   (response/text (jsexpr->bytes ans)))
 
-(define (main-get-handler req type url-parts-raw)
+(define/contract (main-get-handler req type url-parts-raw)
+  (-> request? string? (listof string?) response?)
   (define url-parts (filter non-empty-string? url-parts-raw))
   (define ans
     (match type

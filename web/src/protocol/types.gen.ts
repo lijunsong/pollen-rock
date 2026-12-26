@@ -1,0 +1,216 @@
+// Generated from protocol/schema.json by `npm run generate`. Do not edit.
+
+/**
+ * Path relative to the project root, separated by "/", without "." or "..".
+ */
+export type Path = string;
+/**
+ * SHA-256 of the file's bytes, in lowercase hex.
+ */
+export type Version = string;
+/**
+ * document.build runs the saved file once while recording its function calls, then renders it. The last event is always exactly one of "done" or "error".
+ */
+export type BuildEvent =
+  | StartedEvent
+  | ConfigEvent
+  | CallEvent
+  | ReturnEvent
+  | RaisedEvent
+  | TruncatedEvent
+  | PreviewEvent
+  | DoneEvent
+  | BuildErrorEvent;
+/**
+ * 1, 2, 3, ... within one stream.
+ */
+export type Seq = number;
+/**
+ * Identifies one call within one build.
+ */
+export type CallId = number;
+/**
+ * Start (inclusive) and end (exclusive), counted in Unicode code points with every line break as one. JavaScript strings count UTF-16 units, so convert before use.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+export type Range = [number, number];
+/**
+ * A Racket value, simplified for display.
+ */
+export type Value = StringValue | NumberValue | BooleanValue | SymbolValue | VoidValue | ListValue | OpaqueValue;
+export type ErrorCode = "bad_request" | "not_found" | "conflict" | "not_text" | "not_buildable" | "internal";
+
+/**
+ * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
+ */
+export interface Protocol {
+  ProjectListParams: ProjectListParams;
+  ProjectListResult: ProjectListResult;
+  FileReadParams: FileReadParams;
+  FileReadResult: FileReadResult;
+  FileWriteParams: FileWriteParams;
+  FileWriteResult: FileWriteResult;
+  DocumentBuildParams: DocumentBuildParams;
+  BuildEvent: BuildEvent;
+  ErrorResult: ErrorResult;
+}
+export interface ProjectListParams {
+  /**
+   * Directory to list; "" is the project root.
+   */
+  path: string;
+}
+export interface ProjectListResult {
+  entries: Entry[];
+}
+export interface Entry {
+  name: string;
+  kind: "file" | "directory";
+}
+export interface FileReadParams {
+  path: Path;
+}
+export interface FileReadResult {
+  content: string;
+  version: Version;
+  /**
+   * Whether document.build accepts this file.
+   */
+  buildable: boolean;
+}
+export interface FileWriteParams {
+  path: Path;
+  content: string;
+  /**
+   * The version this edit started from. null creates a new file. If the file on disk differs, nothing is written and the error code is "conflict".
+   */
+  baseVersion: Version | null;
+}
+export interface FileWriteResult {
+  version: Version;
+}
+export interface DocumentBuildParams {
+  path: Path;
+}
+export interface StartedEvent {
+  seq: Seq;
+  type: "started";
+  version: Version;
+}
+export interface ConfigEvent {
+  seq: Seq;
+  type: "config";
+  /**
+   * The character that starts a command in this document.
+   */
+  commandChar: string;
+}
+/**
+ * A function call written in the document is about to run. Calls inside pollen.rkt and uses of macros are not reported.
+ */
+export interface CallEvent {
+  seq: Seq;
+  type: "call";
+  id: CallId;
+  name: string;
+  range: Range;
+  args: Value[];
+  kwargs: KeywordArg[];
+}
+export interface StringValue {
+  kind: "string";
+  text: string;
+  truncated: boolean;
+}
+export interface NumberValue {
+  kind: "number";
+  value: number;
+}
+export interface BooleanValue {
+  kind: "boolean";
+  value: boolean;
+}
+export interface SymbolValue {
+  kind: "symbol";
+  text: string;
+}
+export interface VoidValue {
+  kind: "void";
+}
+/**
+ * Includes X-expressions, which are lists starting with a symbol.
+ */
+export interface ListValue {
+  kind: "list";
+  items: Value[];
+  truncated: boolean;
+}
+/**
+ * Anything else, such as a function or struct, as Racket prints it.
+ */
+export interface OpaqueValue {
+  kind: "opaque";
+  printed: string;
+}
+export interface KeywordArg {
+  /**
+   * Without the leading "#:".
+   */
+  name: string;
+  value: Value;
+}
+export interface ReturnEvent {
+  seq: Seq;
+  type: "return";
+  id: CallId;
+  /**
+   * Usually one; Racket functions may return any number.
+   */
+  values: Value[];
+}
+export interface RaisedEvent {
+  seq: Seq;
+  type: "raised";
+  id: CallId;
+  message: string;
+}
+/**
+ * The recording limit was reached. The document keeps running, but later calls are not reported.
+ */
+export interface TruncatedEvent {
+  seq: Seq;
+  type: "truncated";
+}
+export interface PreviewEvent {
+  seq: Seq;
+  type: "preview";
+  /**
+   * The rendered file. Fetch it as /<path>?built to avoid rendering it again.
+   */
+  output: Path;
+}
+export interface DoneEvent {
+  seq: Seq;
+  type: "done";
+}
+export interface BuildErrorEvent {
+  seq: Seq;
+  type: "error";
+  /**
+   * document: the document or its pollen.rkt failed. time_limit: it ran too long. crashed: its process died, for example from using too much memory.
+   */
+  reason: "document" | "time_limit" | "crashed";
+  message: string;
+  /**
+   * Where in this document, if known.
+   */
+  ranges: Range[];
+}
+export interface ErrorResult {
+  error: {
+    code: ErrorCode;
+    message: string;
+  };
+}

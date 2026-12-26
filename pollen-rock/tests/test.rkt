@@ -34,13 +34,15 @@
 
 
 ;; similar to shell "echo v > path"
-(define (create-file path v)
+(define/contract (create-file path v)
+  (-> path-string? string? void?)
   (display-to-file v path
                    #:mode 'text
                    #:exists 'replace))
 
 ;; similar to shell "mkdir -p path"
-(define (create-directory path)
+(define/contract (create-directory path)
+  (-> path-string? void?)
   (unless (directory-exists? path)
     (make-directory path)))
 

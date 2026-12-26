@@ -1,0 +1,83 @@
+import { useEffect } from 'react';
+import { commandForKey, commands, getCommand, type AppCommand } from '../core/commands';
+import type { Workspace } from '../core/workspace';
+import { DocumentView } from './DocumentView';
+import { FileTree } from './FileTree';
+import { useStore } from './useStore';
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+export function App({ workspace }: { workspace: Workspace }) {
+  const { document, notice } = useStore(workspace.state);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const command = commandForKey(event, isMac);
+      if (!command) return;
+      event.preventDefault(); // even when disabled: Mod+S must not open the browser's dialog
+      event.stopPropagation();
+      if (command.isEnabled(workspace)) void command.run(workspace);
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      const current = workspace.state.get().document;
+      if (!current?.isDirty()) return;
+      void current.save();
+      event.preventDefault();
+    };
+    // Capture, so that shortcuts win over the text editor's own keys
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [workspace]);
+
+  return (
+    <div className="app">
+      <nav className="sidebar" aria-label="Project files">
+        <header className="bar">
+          <h1>Pollen Rock</h1>
+          <CommandButton command={getCommand('project.refresh')} workspace={workspace} label="Refresh" />
+        </header>
+        <FileTree workspace={workspace} />
+      </nav>
+      <main className="main">
+        {notice && (
+          <div className="notice" role="alert">
+            <span>{notice}</span>
+            <button onClick={() => { workspace.dismissNotice(); }}>Dismiss</button>
+          </div>
+        )}
+        {document ? (
+          <DocumentView key={document.path} session={document} workspace={workspace} />
+        ) : (
+          <p className="empty">Choose a file to start editing.</p>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export function Toolbar({ workspace }: { workspace: Workspace }) {
+  return commands
+    .filter((command) => command.toolbar)
+    .map((command) => <CommandButton key={command.id} command={command} workspace={workspace} />);
+}
+
+export function CommandButton({ command, workspace, label }: {
+  command: AppCommand;
+  workspace: Workspace;
+  label?: string;
+}) {
+  const shortcut = command.shortcut?.replace('Mod+', isMac ? '⌘' : 'Ctrl+').replace('Enter', '↵');
+  return (
+    <button
+      disabled={!command.isEnabled(workspace)}
+      onClick={() => void command.run(workspace)}
+      title={shortcut ? `${command.title} (${shortcut})` : command.title}
+    >
+      {label ?? command.title}
+    </button>
+  );
+}

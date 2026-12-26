@@ -16,7 +16,34 @@ suggestions are welcome.
 See [pollen-rock](https://docs.racket-lang.org/pollen-rock/) for documentation.
 
 
+# Development
+
+A new editor, written in TypeScript, is being built in [web/](web). It will
+replace the one in `editor/`; until then both are available, at `/next/` and
+`/editor`. [DESIGN.md](DESIGN.md) explains how it works and how to add to it.
+
+    cd web
+    npm install
+    npx playwright install   # browsers for the tests
+    npm run build
+    npm run check            # types, lint, unit, integration and browser tests
+
+The server is written in Racket. In the repository root:
+
+    raco make pollen-rock/main.rkt
+    racket pollen-rock/main.rkt --start-dir <project>
+    raco test pollen-rock    # all its tests
+
 # ChangeLog
+## Unreleased
+Security
+ - The server accepts connections from only this machine unless started with `--public`
+ - Requests made by other web sites are rejected
+ - Paths can no longer leave the project directory
+
+Bug Fixes
+ - Files over 1 MB can be saved
+
 ## 0.7.0
 Features
  - Server provides mtime on reads and writes of a file to detect modifictions from multiple clients

@@ -9,8 +9,12 @@
 (provide (all-defined-out))
 
 (define HOST "127.0.0.1")
-;; (define PORT 34732)
-(define PORT 8000)
+;; any port that is free now, so that tests can run next to a server
+(define PORT
+  (let ([listener (tcp-listen 0 1 #f HOST)])
+    (define-values (_local-ip port _remote-ip _remote-port) (tcp-addresses listener #t))
+    (tcp-close listener)
+    port))
 
 (define/contract (get-conn)
   (-> http-conn?)
