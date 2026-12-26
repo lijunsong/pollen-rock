@@ -107,9 +107,9 @@
   (define root (make-temporary-directory))
   (define (put name text) (display-to-file text (build-path root name) #:exists 'truncate))
   (define lang "#lang pollen\n")
-  (define (preview text [source ""] #:at [at #f] #:inline [inline #f])
+  (define (preview text [source ""] #:at [at #f] #:inline [inline #f] #:path [path "p.html.pm"])
     (parameterize ([current-directory root])
-      (document-preview "p.html.pm" text (hasheq 'source source 'at at 'inline inline))))
+      (document-preview path text (hasheq 'source source 'at at 'inline inline))))
   (define-check (check-preview result html error)
     (unless (and (if html (regexp-match? html (hash-ref result 'html)) (equal? (hash-ref result 'html) (json-null)))
                  (if error (regexp-match? error (hash-ref result 'error)) (equal? (hash-ref result 'error) (json-null))))
@@ -127,6 +127,16 @@
    (check-false (file-exists? (build-path root "p.html.pm"))))
 
   (test-case
+   "does not depend on what is saved, not even for the template"
+   (for ([path '("p.html.pm" "p.html.pmd")])
+     ;; In Markdown, a function without arguments is a mistake
+     (put path (string-append lang "◊(define-meta template \"gone.html\")◊half ◊(error \"saved\")"))
+     (check-preview (preview (string-append lang "Text") "◊i[]" #:path path) "<body><root>.*Text" #f)
+     (put "other.html" "<other>◊(->html doc)</other>")
+     (check-preview (preview (string-append lang "◊(define-meta template \"other.html\")Text") #:path path) "<other><root>.*Text" #f)
+     (delete-file (build-path root path))))
+
+  (test-case
    "each preview starts from the same state"
    (check-preview (preview (string-append lang "◊note[]")) "<sup>1</sup>" #f))
 
@@ -136,6 +146,19 @@
    (check-preview (preview text "◊local[]") "<div data-pollen-rock-example=\"\">here</div>" #f)
    (check-preview (preview text "◊i{x}" #:at (- (string-length text) 2) #:inline #t)
                   "a <span data-pollen-rock-example=\"\"><i>x</i></span> b" #f))
+
+  (test-case
+   "an example in Markdown, where results are text"
+   (define text (string-append lang "◊(define (bold x) (format \"**~a**\" x))a  b\n\n- c\n"))
+   (define at (- (string-length text) (string-length " b\n\n- c\n")))
+   (define (check source html #:at [at #f] #:inline [inline #f])
+     (check-preview (preview text source #:at at #:inline inline #:path "p.html.pmd") html #f))
+   (check "◊bold{x}" #:at at #:inline #t "a <span data-pollen-rock-example=\"\"><strong>x</strong></span> b")
+   (check "◊bold{x}" #:at at "<div data-pollen-rock-example=\"\"><p><strong>x</strong></p></div><p> ?b</p>")
+   (check "- ◊bold{x}\n\n# y" "<div data-pollen-rock-example=\"\"><ul><li><strong>x</strong></li></ul><h1[^>]*>y</h1></div></root>")
+   ;; An element is not made into HTML, and the preview must not hide that
+   (check "◊i{x}" "<div data-pollen-rock-example=\"\"><p>[^<]*[(]i [^<]*x[^<]*[)]</p></div>")
+   (check-equal? (hash-ref (hash-ref (preview text "◊bold{x}" #:path "p.html.pmd") 'value) 'kind) "list"))
 
   (test-case
    "tells a mistake in the example from one in the page"

@@ -134,7 +134,10 @@ project's code. The previewer is a process that stays, with all of that loaded, 
 that only the document and its template run.
 
 - Each preview gets a namespace of its own, in which the project's modules are
-  compiled but have not run. Counters start anew, as in a build.
+  compiled but have not run. Counters start anew, as in a build. The template gets
+  another one, since in Pollen it does not see what the page did to them either.
+- Nothing is read from the saved page, not even which template it uses. Autosave often
+  has just written a command that is half typed, and that must not break the preview.
 - When any `.rkt` file of the project changes, or it runs too long (10 seconds) or
   crashes, the next preview gets a new process.
 - One preview runs at a time. `core/draft.ts` waits for its turn in the browser, and
@@ -142,6 +145,18 @@ that only the document and its template run.
   nobody looks at any more is not run.
 - A page that is broken for another reason does not hide the example, which then
   runs on an empty page. To tell the two apart, the page runs once more without it.
+
+**Markdown.** In both markup and Markdown, `doc` is an X-expression that the template
+turns into HTML. But in Markdown (`.pmd`), Pollen first makes one text of everything
+that commands give, and then parses that. So a tag that returns `(em "x")` puts
+`'(em "x")` on the page, as words, and one that returns `"*x*"` or `"<em>x</em>"` puts
+an element there. `raco pollen render` does the same. It follows that
+
+- the mark around an example is HTML text. For a block it is two empty elements with
+  the example between them, since Markdown is not read inside of an HTML block;
+  `gather` in `previewer.rkt` then moves the example into the first;
+- the details of a command say so when its result will show up as code;
+- to match a page with its source, `core/match.ts` reads the elements in such strings.
 
 **What this costs.** Before, documents ran only when saved. Now a document also
 runs while one of its commands is being edited, and so do its side effects: one
@@ -203,6 +218,28 @@ text. It must agree with the reader that Pollen uses, so a test compares the two
 on a list of cases and on 20,000 random strings. When you change the parser, run
 that test; try more seeds than the one it uses.
 
+## Languages
+
+Commands can be in any kind of file: `a.css.pp`, `deploy.yaml.pp`, `a.html.pmd`. No
+language knows `◊`, and one quote inside a command would colour the rest of the file
+wrongly. A combined mode for each language, as the old editor had for a few, does not
+scale. Instead, the parser of the language gets the text without the commands, with
+every character at its place (`hostText` in `core/languages.ts`):
+
+    a { color: ◊(f "}"); }  ◊when[x]{b { top: 0 }}
+    a { color: xxxxxxxx; }           b { top: 0 }
+
+A command without a body stands for a value, so it becomes a name. Of one with a body,
+the body is left. The colours of commands are drawn over that. So every language that
+CodeMirror knows works, about 150, told by the file's name without `.pp`.
+
+- The command `◊(f)` may give half a string or a brace. We cannot know without running
+  it, and then the colours after it are wrong.
+- CodeMirror parses only what changed. But one `}` can change what is a command far
+  away, so `HostParser` in `ui/languages.ts` keeps only the parts that look the same to
+  the language. A test compares that with parsing anew.
+- The languages are one file of 1.2 MB, loaded when a file needs one.
+
 ## Interface
 
 The design was reviewed against two books: Krug's *Don't Make Me Think* and Tufte's
@@ -259,8 +296,8 @@ If it needs a path, a choice or a confirmation, add a kind of `Dialog` in
 `callsOf` finds those of a command. `ui/CommandCard.tsx` shows them in the text, and
 `ui/TagsScreen.tsx` has the views of a result.
 
-**Another language:** add it to `core/languages.ts`; the compiler then points out
-`languageExtension` in `ui/codemirror.ts`.
+**Another language:** if CodeMirror does not know it, add it to `LANGUAGES` in
+`ui/languages.ts`. Commands then work in it.
 
 ## Not done yet
 

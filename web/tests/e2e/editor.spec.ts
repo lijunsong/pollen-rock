@@ -141,6 +141,57 @@ test('offers past uses while typing, and shows them on the page', async ({ app }
   await expect(app.rendered.locator('a')).toHaveCount(2);
 });
 
+test('colours any language, whatever its tags contain', async ({ app, server }) => {
+  await writeFile(join(server.root, 'tool.py.pp'), '#lang pollen\n\na = ◊(string-append "it" "\'s")\n◊when/splice[#t]{if a: pass}\nb = "text"\n');
+  await app.open('tool.py.pp');
+  await expect(app.page.getByRole('region', { name: 'Editor' })).toContainText('Python with Pollen');
+  // With the quote in the first line, the rest would be a string
+  await expect(app.editor.locator('.host-keyword')).toHaveText(['if', 'pass']);
+  await expect(app.editor.locator('.host-string').last()).toHaveText('"text"');
+  // A suffix that nothing knows is still a text to edit
+  await writeFile(join(server.root, 'a.unknown.pp'), '#lang pollen\n\nx');
+  await app.open('a.unknown.pp');
+  await expect(app.page.getByRole('region', { name: 'Editor' })).toContainText('Text with Pollen');
+  await app.goToEnd();
+  await app.page.keyboard.type(' y');
+  await expect(app.editor).toContainText('x y');
+});
+
+test('writes Markdown with tags', async ({ app, server }) => {
+  const setup = join(server.root, 'pollen.rkt');
+  await writeFile(setup, `${await readFile(setup, 'utf8')}\n(define (key . xs) (format "<kbd>~a</kbd>" (apply string-append xs)))\n`);
+  await writeFile(join(server.root, 'keys.html.pmd'), '#lang pollen\n\n## Keys\n\nPress ◊key{Enter} **now**.\n\n- ◊em{a}\n');
+  await app.page.reload();
+  await app.open('keys.html.pmd');
+  await expect(app.rendered.locator('h2')).toHaveText('Keys');
+  await expect(app.editor.locator('.host-strong', { hasText: 'Keys' })).toBeVisible();
+
+  // Between the page and the source, as in other pages
+  await app.rendered.locator('kbd').click();
+  await expect(app.card).toHaveAccessibleName('◊key');
+  await expect(app.card).toContainText('<kbd>Enter</kbd>');
+  await expect(app.rendered.locator('kbd')).toHaveAttribute('data-pollen-rock-selected');
+
+  // Pollen makes text of this one, which nobody expects
+  await app.clickOn('◊em');
+  await expect(app.card).toContainText('Here a tag has to return Markdown or HTML');
+  await app.card.getByRole('button', { name: 'Close' }).click();
+
+  const draft = app.page.frameLocator('iframe[title="Page with the suggestion"]');
+  await app.goToEnd();
+  await app.page.keyboard.type('\nOr @ke');
+  await expect(app.suggestions.getByRole('option', { name: '◊key{Enter}' })).toBeVisible();
+  await expect(draft.locator('[data-pollen-rock-example] kbd')).toHaveText('Enter');
+  await expect(draft.locator('strong')).toHaveText('now');
+  await app.page.keyboard.press('Escape');
+
+  await app.clickOn('◊key');
+  await app.card.getByRole('button', { name: /^\d+ uses?$/ }).click();
+  const result = app.page.locator('iframe[title="Result"]').first().contentFrame();
+  await expect(result.locator('[data-pollen-rock-example] kbd')).toHaveText('Enter');
+  await expect(result.locator('h2')).toBeHidden();
+});
+
 test('types the command character for @, and @ for @@', async ({ app }) => {
   await app.open('index.html.pm');
   await app.goToEnd();

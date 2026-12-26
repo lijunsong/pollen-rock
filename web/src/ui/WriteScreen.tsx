@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DocumentSession, SaveState } from '../core/document';
-import { describeLanguage } from '../core/languages';
 import { nameOf } from '../core/paths';
 import type { Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
 import { CommandButton } from './controls';
 import { Editor } from './Editor';
+import { describeLanguage } from './languages';
 import { PagePane } from './PagePane';
 import { useStore } from './useStore';
 

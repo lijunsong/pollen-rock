@@ -11,12 +11,12 @@ import type { Span } from './positions';
  * means depends on the program, which is what document.build is for.
  */
 export interface ParseResult {
-  /** Commands and comments outside of any other command, in order. */
+  /** What is outside of any other command, in order. */
   readonly nodes: readonly Node[];
   readonly errors: readonly ParseError[];
 }
 
-export type Node = Command | Comment;
+export type Node = Command | Comment | Values;
 
 export interface Command extends Span {
   readonly kind: 'command';
@@ -32,6 +32,13 @@ export interface Command extends Span {
 
 export interface Comment extends Span {
   readonly kind: 'comment';
+}
+
+/** ◊|x|: what these expressions give, set apart from the text around it. */
+export interface Values extends Span {
+  readonly kind: 'values';
+  readonly datums: readonly Datum[];
+  readonly children: readonly Node[];
 }
 
 /** One Racket expression. */
@@ -65,8 +72,8 @@ export function commandsAt(result: ParseResult, position: number): Command[] {
     const inside = nodes.filter((node) => node.from <= position && position <= node.to);
     // Between two adjacent commands, prefer the one that starts here.
     const node = inside.at(-1);
-    if (node?.kind !== 'command') return path;
-    path.push(node);
+    if (!node || node.kind === 'comment') return path;
+    if (node.kind === 'command') path.push(node);
     nodes = node.children;
   }
 }
@@ -78,7 +85,11 @@ export function commandFrom(result: ParseResult, position: number): Command | un
 
 /** Every command in the document, outer ones before those inside them. */
 export function allCommands(nodes: readonly Node[]): Command[] {
-  return nodes.flatMap((node) => (node.kind === 'command' ? [node, ...allCommands(node.children)] : []));
+  return nodes.flatMap((node) => {
+    if (node.kind === 'comment') return [];
+    const inside = allCommands(node.children);
+    return node.kind === 'command' ? [node, ...inside] : inside;
+  });
 }
 
 const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
@@ -155,7 +166,9 @@ class Parser {
     const start = this.position;
     if (this.at(`${this.commandChar}|`)) {
       this.position += this.commandChar.length + 1;
-      this.datumsUntil('|', start, nodes);
+      const children: Node[] = [];
+      const datums = this.datumsUntil('|', start, children);
+      nodes.push({ kind: 'values', from: start, to: this.position, datums, children });
     } else {
       this.command(nodes);
     }

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { fieldsOf, setField, strayKeywords, argumentsOf, type Field } from '../core/args';
 import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
-import type { Command } from '../core/parser';
+import { parse, type Command } from '../core/parser';
+import { textKind, type TextKind } from '../core/paths';
 import type { Tag } from '../core/tags';
 import { callsOf, type Call, type Trace } from '../core/trace';
 import { formatValue, toHtml } from '../core/values';
@@ -19,6 +20,11 @@ export function CommandCard({ session, workspace }: { session: DocumentSession; 
     () => selectedCommand({ text, commandChar, selected }),
     [text, commandChar, selected],
   );
+  // Those inside another command give their result to that, whatever it is
+  const textFrom = useMemo(
+    () => (parse(text, commandChar).nodes.some(({ from }) => from === selected) ? textKind(path) : null),
+    [path, text, commandChar, selected],
+  );
   if (!command?.head) return null;
   const { head } = command;
   const name = text.slice(head.from, head.to);
@@ -34,7 +40,7 @@ export function CommandCard({ session, workspace }: { session: DocumentSession; 
       aria-label={isCode ? 'Racket code' : `${commandChar}${name}`}
       onKeyDown={(event) => { if (event.key === 'Escape') session.select(null); }}
     >
-      <Calls trace={trace} command={command}>
+      <Calls trace={trace} command={command} textFrom={textFrom}>
         {(call) => fields.map((field) => (
           <FieldInput
             key={field.name}
@@ -66,9 +72,10 @@ function TagLinks({ tag, workspace }: { tag: Tag; workspace: Workspace }) {
 }
 
 /** Everything about the calls of a command. One in a loop has many. */
-function Calls({ trace, command, children }: {
+function Calls({ trace, command, textFrom, children }: {
   trace: Trace | null;
   command: Command;
+  textFrom: TextKind | null;
   children: (call: Call | null) => React.ReactNode;
 }) {
   const [chosen, setChosen] = useState(0);
@@ -85,7 +92,7 @@ function Calls({ trace, command, children }: {
           <button type="button" aria-label="Next call" disabled={index === calls.length - 1} onClick={() => { setChosen(index + 1); }}>›</button>
         </p>
       )}
-      <Outcome trace={trace} call={call} />
+      <Outcome trace={trace} call={call} textFrom={textFrom} />
     </>
   );
 }
@@ -113,7 +120,7 @@ function FieldInput({ field, call, onChange }: { field: Field; call: Call | null
   );
 }
 
-function Outcome({ trace, call }: { trace: Trace | null; call: Call | null }) {
+function Outcome({ trace, call, textFrom }: { trace: Trace | null; call: Call | null; textFrom: TextKind | null }) {
   if (!trace || (trace.status === 'running' && !call)) return <p className="gives"><span>gives</span><em>Running…</em></p>;
   if (!call) {
     const why = trace.status === 'failed' ? 'Not run, because the page has a problem.'
@@ -128,12 +135,21 @@ function Outcome({ trace, call }: { trace: Trace | null; call: Call | null }) {
     case 'raised':
       return <p role="alert" className="problem">{outcome.message}</p>;
     case 'returned':
-      return outcome.values.map((value, i) => (
-        <p key={i} className="gives">
-          <span>gives</span>
-          <code>{(value.kind === 'list' ? toHtml(value) : null) ?? formatValue(value)}</code>
-        </p>
-      ));
+      return outcome.values.map((value, i) => {
+        const isShownAsCode = textFrom !== null && value.kind === 'list';
+        const why = textFrom === 'markdown'
+          ? 'This shows up as code on the page, because Pollen reads the Markdown after the tags have run. Here a tag has to return Markdown or HTML, as a string.'
+          : 'This shows up as code, because this kind of file is only text. Here a tag has to return a string.';
+        return (
+          <div key={i}>
+            <p className="gives">
+              <span>gives</span>
+              <code>{(value.kind === 'list' && !isShownAsCode ? toHtml(value) : null) ?? formatValue(value)}</code>
+            </p>
+            {isShownAsCode && <p className="problem">{why}</p>}
+          </div>
+        );
+      });
     default:
       return outcome satisfies never;
   }

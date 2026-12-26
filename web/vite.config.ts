@@ -8,7 +8,21 @@ const server = { target: 'http://127.0.0.1:8000', changeOrigin: false };
 export default defineConfig({
   base: '/next/',
   plugins: [react()],
-  build: { chunkSizeWarningLimit: 1500 }, // it comes from this machine
+  build: {
+    chunkSizeWarningLimit: 3000, // it comes from this machine
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // One file for all languages instead of a hundred, since they are committed. Loaded with the first that is needed.
+            { name: 'languages', test: /node_modules\/(?:@codemirror\/(?:lang-|legacy-modes)|@lezer\/(?!common|highlight))/ },
+            // What the languages share with the editor. Otherwise it would be in their file, and that needed at once.
+            { name: 'editor', test: /node_modules\/(?:@codemirror\/(?!lang-|legacy-modes)|@lezer\/(?:common|highlight)|style-mod|w3c-keyname|crelt|@marijn)/, priority: 1 },
+          ],
+        },
+      },
+    },
+  },
   server: { proxy: { '^/(?!next/|@)': server } },
   test: {
     globalSetup: 'tests/compile-server.ts',

@@ -36,10 +36,30 @@ function results(trace: Trace): { readonly key: string; readonly span: Span }[] 
   return trace.calls
     .flatMap(({ outcome, span }) => {
       const value = outcome.kind === 'returned' && outcome.values.length === 1 ? outcome.values[0] : undefined;
+      if (value?.kind === 'string') {
+        const written = elementIn(value.text);
+        return written ? [{ key: keyOf(written.tag, written.text), span }] : [];
+      }
       const [tag] = value?.kind === 'list' ? value.items : [];
       return value && tag?.kind === 'symbol' ? [{ key: keyOf(tag.text, textOf(value)), span }] : [];
     })
     .sort((a, b) => a.span.from - b.span.from); // inner calls return before outer ones
+}
+
+/** What each notation becomes, for tags that return Markdown or HTML as text. */
+const NOTATIONS: readonly (readonly [string, RegExp])[] = [
+  ['strong', /^\*\*([^]+)\*\*$/], ['em', /^([*_])([^]+)\1$/], ['code', /^`([^`]+)`$/], ['a', /^\[([^]+)\]\([^)]*\)$/],
+];
+
+function elementIn(source: string): PageElement | null {
+  const trimmed = source.trim();
+  const html = /^<([a-z][\w-]*)(?:\s[^>]*)?>([^]*)<\/\1>$/i.exec(trimmed);
+  if (html) return { tag: html[1] ?? '', text: (html[2] ?? '').replace(/<[^>]*>|&#?\w+;/g, '') };
+  for (const [tag, notation] of NOTATIONS) {
+    const text = notation.exec(trimmed)?.at(-1);
+    if (text !== undefined) return { tag, text };
+  }
+  return null;
 }
 
 function textOf(value: Value): string {

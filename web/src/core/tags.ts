@@ -1,6 +1,6 @@
 import { argumentsOf, namesOf, type Argument, type Param } from './args';
 import { allCommands, DEFAULT_COMMAND_CHAR, expressions, parse } from './parser';
-import { ancestors, isPage, isTemplateFor, isWithin, joinPath, parentOf } from './paths';
+import { ancestors, isPage, isTemplateFor, isWithin, joinPath, parentOf, textKind } from './paths';
 import { lineAt, type Span } from './positions';
 
 /** Where a tag function is written, and what can be told from that without running it. */
@@ -254,7 +254,9 @@ export class TagIndex {
   /** A page to show a tag in: `preferred`, or any that can use it. */
   pageFor(tag: Tag, preferred: string | undefined): string | undefined {
     if (preferred !== undefined && isPage(preferred)) return preferred;
-    return [...this.#sources.keys()].find((path) => isPage(path) && this.lookUp(tag.name, path)?.id === tag.id);
+    const pages = [...this.#sources.keys()].filter((path) => isPage(path) && this.lookUp(tag.name, path)?.id === tag.id);
+    // Rather markup, where any result works
+    return pages.find((path) => textKind(path) === null) ?? pages[0];
   }
 
   /** The directories a definition is available in; "" is the whole project. */
