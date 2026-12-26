@@ -1,3 +1,4 @@
+import type { FileReadResult } from '../protocol/messages';
 import { ApiError, type Api } from './api';
 import { DEFAULT_COMMAND_CHAR } from './parser';
 import { Store } from './store';
@@ -8,7 +9,7 @@ const TRACE_REFRESH_DELAY = 30;
 
 export type SaveState =
   | { readonly kind: 'saved' | 'unsaved' | 'saving' }
-  /** Someone else changed the file. Nothing is written until the user decides. */
+  /** Someone else changed or removed the file. Nothing is written until the user decides. */
   | { readonly kind: 'conflict' | 'failed'; readonly message: string };
 
 export interface DocumentState {
@@ -18,8 +19,6 @@ export interface DocumentState {
   readonly message: string | null;
   /** The text in the editor. Line breaks are always "\n". */
   readonly text: string;
-  /** Goes up when text was replaced by what is on disk, not by typing. */
-  readonly loads: number;
   readonly save: SaveState;
   /** Whether this is a Pollen document, which can be run and previewed. */
   readonly buildable: boolean;
@@ -45,7 +44,8 @@ export class DocumentSession {
   readonly id = nextId++;
   readonly state: Store<DocumentState>;
   #version: string | null = null;
-  #savedText = '';
+  /** What we know to be on disk. Null when that is to be replaced whatever it is. */
+  #savedText: string | null = '';
   #lineBreak = '\n';
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<boolean> | null = null;
@@ -61,7 +61,6 @@ export class DocumentSession {
       phase: 'loading',
       message: null,
       text: '',
-      loads: 0,
       save: { kind: 'saved' },
       buildable: false,
       commandChar: DEFAULT_COMMAND_CHAR,
@@ -78,24 +77,56 @@ export class DocumentSession {
   async load(): Promise<void> {
     clearTimeout(this.#saveTimer);
     try {
-      const { content, version, buildable } = await this.api.read(this.path);
+      const result = await this.api.read(this.path);
       if (this.#closed) return;
-      this.#version = version;
-      this.#lineBreak = content.includes('\r\n') ? '\r\n' : '\n';
-      this.#savedText = content.replace(/\r\n?/g, '\n');
-      this.state.update({
-        phase: 'ready',
-        message: null,
-        text: this.#savedText,
-        loads: this.state.get().loads + 1,
-        save: { kind: 'saved' },
-        buildable,
-      });
+      this.#show(result);
     } catch (error) {
       if (!this.#closed) this.state.update({ phase: 'failed', message: messageOf(error) });
       return;
     }
     void this.build();
+  }
+
+  #show({ content, version, buildable }: FileReadResult): void {
+    this.#version = version;
+    this.#lineBreak = content.includes('\r\n') ? '\r\n' : '\n';
+    const text = content.replace(/\r\n?/g, '\n');
+    this.#savedText = text;
+    this.state.update({ phase: 'ready', message: null, text, save: { kind: 'saved' }, buildable });
+  }
+
+  /**
+   * Catches up with the disk after another program may have changed the file.
+   * Edits are never dropped: if there are any, saving them reports the conflict.
+   * Resolves to true if there was something new, which is then also built.
+   */
+  async sync(): Promise<boolean> {
+    while (this.#saving) await this.#saving;
+    if (this.state.get().phase === 'failed') {
+      await this.load();
+      return this.state.get().phase === 'ready';
+    }
+    const busy = () => this.#closed || this.isDirty() || this.#saving !== null || this.state.get().phase !== 'ready';
+    if (busy()) return false;
+    const { path } = this;
+    let disk: FileReadResult | null = null;
+    try {
+      disk = await this.api.read(path);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'not_found')) return false; // it will be tried again
+    }
+    if (busy() || path !== this.path) return false;
+    if (!disk) {
+      this.state.update({ save: { kind: 'conflict', message: `${path} was deleted or moved` } });
+      return false;
+    }
+    if (disk.version === this.#version) {
+      this.state.update({ save: { kind: 'saved' } }); // it may have been gone for a while
+      return false;
+    }
+    this.#show(disk);
+    void this.build();
+    return true;
   }
 
   edit(text: string): void {
@@ -120,8 +151,8 @@ export class DocumentSession {
   }
 
   async #saveUntilClean(): Promise<boolean> {
-    if (this.state.get().save.kind === 'conflict') return false;
     if (!this.isDirty()) return true;
+    if (this.state.get().save.kind === 'conflict') return false;
     while (this.isDirty()) {
       const { text } = this.state.get();
       this.state.update({ save: { kind: 'saving' } });
@@ -173,6 +204,7 @@ export class DocumentSession {
       }
       this.#version = null;
     }
+    this.#savedText = null;
     this.state.update({ save: { kind: 'unsaved' } });
     return this.save();
   }
@@ -180,13 +212,14 @@ export class DocumentSession {
   /** Runs the saved document, replacing a build that is still going. */
   async build(): Promise<void> {
     this.#build?.abort();
-    if (!this.state.get().buildable || this.#closed) return;
+    const text = this.#savedText;
+    if (!this.state.get().buildable || this.#closed || text === null) return;
     const controller = new AbortController();
     this.#build = controller;
     const current = () => !controller.signal.aborted;
 
     const version = this.#version;
-    const builder = new TraceBuilder(this.#savedText);
+    const builder = new TraceBuilder(text);
     this.state.update({ trace: builder.snapshot() });
     let refresh: ReturnType<typeof setTimeout> | undefined;
     const publish = () => {

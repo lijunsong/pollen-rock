@@ -21,6 +21,16 @@ export function isWithin(path: string, ancestor: string): boolean {
   return path === ancestor || path.startsWith(`${ancestor}/`);
 }
 
+/**
+ * Whether a change to `path` can change how `document` is rendered. These are
+ * the files that Pollen itself keeps track of.
+ */
+export function affects(path: string, document: string): boolean {
+  const directory = ancestors(path).at(-1) ?? '';
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return (name === 'pollen.rkt' || name.startsWith('template.')) && (directory === '' || isWithin(document, directory));
+}
+
 /** What Pollen renders a source to: "a.html" for "a.html.pm" and "a_html.pm". Null for other files. */
 export function outputOf(path: string): string | null {
   const output = /^(.*[^/])\.(?:pm|pmd|pp)$/.exec(path)?.[1];

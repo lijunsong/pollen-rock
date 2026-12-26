@@ -106,7 +106,74 @@ describe('when another program changes the file', () => {
   it('can load theirs', async () => {
     const session = await conflict();
     await session.load();
-    expect(session.state.get()).toMatchObject({ text: 'theirs', save: { kind: 'saved' }, loads: 2 });
+    expect(session.state.get()).toMatchObject({ text: 'theirs', save: { kind: 'saved' } });
+  });
+});
+
+describe('sync', () => {
+  it('shows what another program wrote, and builds it', async () => {
+    const session = await open();
+    api.files.set('a.html.pm', 'theirs');
+    expect(await session.sync()).toBe(true);
+    await settle();
+    expect(session.state.get()).toMatchObject({ text: 'theirs', save: { kind: 'saved' }, trace: { text: 'theirs' } });
+    session.edit('and mine');
+    await settle();
+    expect(api.files.get('a.html.pm')).toBe('and mine');
+  });
+
+  it('does nothing after our own save', async () => {
+    const session = await open();
+    session.edit('two');
+    await settle();
+    expect(await session.sync()).toBe(false);
+    await settle();
+    expect(api.builds).toHaveLength(2);
+  });
+
+  it('never drops an edit', async () => {
+    const session = await open();
+    session.edit('mine');
+    api.files.set('a.html.pm', 'theirs');
+    expect(await session.sync()).toBe(false);
+    expect(session.state.get().text).toBe('mine');
+    await settle();
+    expect(session.state.get().save.kind).toBe('conflict');
+
+    // typed while the file is being read
+    const other = await open('b.txt');
+    api.files.set('b.txt', 'theirs');
+    const synced = other.sync();
+    other.edit('mine');
+    expect(await synced).toBe(false);
+    expect(other.state.get().text).toBe('mine');
+  });
+
+  it('says when the file is gone, lets you leave or keep it, and notices when it is back', async () => {
+    const session = await open();
+    api.files.delete('a.html.pm');
+    await session.sync();
+    expect(session.state.get()).toMatchObject({ text: 'one\n', save: { kind: 'conflict' } });
+    expect(await session.save()).toBe(true); // nothing to lose, so other files can be opened
+    expect(api.files.has('a.html.pm')).toBe(false);
+
+    api.files.set('a.html.pm', 'one\n');
+    await session.sync();
+    expect(session.state.get().save.kind).toBe('saved');
+
+    api.files.delete('a.html.pm');
+    await session.sync();
+    expect(await session.keepMine()).toBe(true);
+    expect(api.files.get('a.html.pm')).toBe('one\n');
+  });
+
+  it('loads a file that could not be read before', async () => {
+    const session = new DocumentSession('later.txt', api);
+    await session.load();
+    expect(session.state.get().phase).toBe('failed');
+    api.files.set('later.txt', 'here');
+    expect(await session.sync()).toBe(true);
+    expect(session.state.get()).toMatchObject({ phase: 'ready', text: 'here' });
   });
 });
 

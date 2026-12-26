@@ -252,3 +252,65 @@ describe('deleting', () => {
     expect(state().document?.path).toBe('a.html.pm');
   });
 });
+
+describe('watching', () => {
+  /** Reports one change, then stays silent. */
+  function report(change: { added?: string[]; modified?: string[] }) {
+    api.changes = async function* () {
+      await Promise.resolve();
+      yield { seq: 1, type: 'ready' };
+      yield { seq: 2, type: 'changed', added: [], removed: [], modified: [], ...change };
+      await new Promise(() => {});
+    };
+    void workspace.watch(new AbortController().signal);
+    return settle();
+  }
+
+  it('shows files as they come and go', async () => {
+    api.files.set('new.txt', '');
+    await report({ added: ['new.txt'] });
+    expect(tree()).toContain('new.txt');
+  });
+
+  it('catches up with what happened before it started', async () => {
+    await workspace.open('b.txt');
+    api.files.set('b.txt', 'theirs').set('new.txt', '');
+    void workspace.watch(new AbortController().signal);
+    await settle();
+    expect(openText()).toBe('theirs');
+    expect(tree()).toContain('new.txt');
+  });
+
+  it('builds again when what the document depends on changes, once', async () => {
+    await workspace.open('notes/n.html.pm');
+    await settle();
+    expect(api.builds).toHaveLength(1);
+    await report({ modified: ['b.txt', 'pollen.rkt', 'template.html.p'] });
+    expect(api.builds).toHaveLength(2);
+  });
+
+  it('does not build for anything else', async () => {
+    await workspace.open('a.html.pm');
+    await settle();
+    await report({ modified: ['a.html', 'notes/pollen.rkt', 'a.html.pm'] });
+    expect(api.builds).toHaveLength(1);
+  });
+
+  it('comes back after the server was gone, and stops when told', async () => {
+    let connections = 0;
+    // eslint-disable-next-line @typescript-eslint/require-await
+    api.changes = async function* () {
+      connections++;
+      throw new TypeError('fetch failed');
+    };
+    const controller = new AbortController();
+    const watching = workspace.watch(controller.signal);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(connections).toBe(3);
+    expect(state().notice).toBeNull();
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(5000);
+    await watching;
+    expect(connections).toBe(3);
+  });
+});

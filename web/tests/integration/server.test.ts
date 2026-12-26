@@ -333,6 +333,29 @@ describe('document.build', () => {
   });
 });
 
+describe('project.watch', () => {
+  it('reports changes, whoever makes them, until the client leaves', async () => {
+    const controller = new AbortController();
+    const seen: string[] = [];
+    const watching = (async () => {
+      for await (const event of api.watch(controller.signal)) {
+        if (event.type === 'ready') seen.push('ready');
+        else seen.push(...event.added.map((p) => `+${p}`), ...event.modified.map((p) => `~${p}`), ...event.removed.map((p) => `-${p}`));
+      }
+    })();
+    const reported = (change: string) => expect.poll(() => seen, { timeout: 5000 }).toContain(change);
+    await reported('ready');
+    await writeFile(join(server.root, 'watched.txt'), 'one');
+    await reported('+watched.txt');
+    await writeFile(join(server.root, 'watched.txt'), 'two');
+    await reported('~watched.txt');
+    await api.delete('watched.txt', false);
+    await reported('-watched.txt');
+    controller.abort();
+    await expect(watching).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
 describe('limits', () => {
   const workers = () => {
     const out = execFileSync('ps', ['-axo', 'ppid=,command='], { encoding: 'utf8' });

@@ -32,7 +32,7 @@ export function DocumentView({ session, workspace }: { session: DocumentSession;
             <CommandButton command={getCommand('document.keepMine')} workspace={workspace} />
           </div>
         )}
-        <Editor key={state.loads} session={session} onCommandsAtCursor={setCommands} />
+        <Editor session={session} onCommandsAtCursor={setCommands} />
       </section>
       {state.buildable && (
         <>

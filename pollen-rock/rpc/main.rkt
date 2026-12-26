@@ -11,6 +11,7 @@
          "build.rkt"
          "errors.rkt"
          "files.rkt"
+         "watch.rkt"
          "../guard.rkt"
          "../logger.rkt")
 
@@ -43,6 +44,7 @@
 ;; Each method's function, and the names and checks of its arguments in order
 (define methods
   (hash "project.list" `(,project-list (path . ,check-directory))
+        "project.watch" `(,project-watch)
         "file.read" `(,file-read (path . ,check-path))
         "file.write" `(,file-write (path . ,check-path)
                                    (content . ,check-string)

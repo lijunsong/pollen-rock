@@ -73,8 +73,8 @@ another one.
 ## Protocol
 
 `protocol/schema.json` comes first: change it, run `npm run generate`, then
-change both sides. Never edit `types.gen.ts`. Streams end with exactly one `done`
-or `error`, whatever happens.
+change both sides. Never edit `types.gen.ts`. `document.build` ends with exactly
+one `done` or `error`, whatever happens. Use `rpc/stream.rkt` for new streams.
 
 ## Testing
 
@@ -98,9 +98,10 @@ This server edits files and runs code on the user's machine.
 - Never overwrite or delete a user's file silently. Writes name the version they
   started from, moves refuse to replace, and deleting asks first, because it is
   permanent. Anything that changes files takes `project-lock` in `rpc/files.rkt`.
-- Documents run only in the worker process, within its limits, and never because
-  the cursor moved. The old API and pages opened directly still render in the
-  server; do not add to that.
+- Documents run only in the worker process, within its limits, and only when they
+  are opened or saved, when a file they depend on changes, or when the user asks:
+  never because the cursor moved. The old API and pages opened directly still
+  render in the server; do not add to that.
 - Test on a copy of a project, never on a real one: rendering writes files.
 
 ## Style

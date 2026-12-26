@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ancestors, movedPath, outputOf, stem } from './paths';
+import { affects, ancestors, movedPath, outputOf, stem } from './paths';
 
 it('ancestors', () => {
   expect(ancestors('a/b/c.pm')).toEqual(['a', 'a/b']);
@@ -24,4 +24,11 @@ it('outputOf', () => {
   expect(['a.html.pm', 'd.d/s.css.pp', 'a_html.pmd', 'i.ptree', 'a.html', 'd/.pm'].map(outputOf)).toEqual([
     'a.html', 'd.d/s.css', 'a.html', null, null, null,
   ]);
+});
+
+it('affects', () => {
+  const affecting = (document: string) =>
+    ['pollen.rkt', 'a/pollen.rkt', 'a/template.html.p', 'ab/pollen.rkt', 'a/other.rkt'].filter((path) => affects(path, document));
+  expect(affecting('a/b/c.html.pm')).toEqual(['pollen.rkt', 'a/pollen.rkt', 'a/template.html.p']);
+  expect(affecting('c.html.pm')).toEqual(['pollen.rkt']);
 });

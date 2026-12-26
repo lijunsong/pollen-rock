@@ -1,9 +1,11 @@
-import type { Entry } from '../protocol/messages';
+import type { ChangedEvent, Entry } from '../protocol/messages';
 import { ApiError, type Api } from './api';
 import { DocumentSession, messageOf } from './document';
-import { ancestors, isWithin, joinPath, movedPath, outputOf } from './paths';
+import { affects, ancestors, isWithin, joinPath, movedPath, outputOf } from './paths';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
+
+const RECONNECT_DELAY = 2000;
 
 export interface WorkspaceState {
   /** Entries of every directory that has been opened, by path; "" is the root. */
@@ -82,6 +84,36 @@ export class Workspace {
   /** Lists the project root and every expanded directory again. */
   refresh(): Promise<void> {
     return this.#fetch(['', ...this.state.get().expanded]);
+  }
+
+  /** Follows changes that other programs make to the project, until aborted. */
+  async watch(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      try {
+        for await (const event of this.api.watch(signal)) {
+          if (event.type === 'changed') {
+            await this.#follow(event);
+          } else {
+            // Changes from here on are reported; look for those from before
+            await Promise.all([this.refresh(), this.state.get().document?.sync()]);
+          }
+        }
+      } catch {
+        // The server stopped, or we were told to. Anything else the user does
+        // will say so if the server is still gone.
+      }
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY));
+    }
+  }
+
+  async #follow({ added, removed, modified }: ChangedEvent): Promise<void> {
+    if (added.length + removed.length > 0) await this.refresh();
+    const { document } = this.state.get();
+    if (!document) return;
+    const paths = [...added, ...removed, ...modified];
+    const isNew = paths.includes(document.path) && (await document.sync());
+    // Unsaved changes will be built once they are saved
+    if (!isNew && !document.isDirty() && paths.some((path) => affects(path, document.path))) void document.build();
   }
 
   dismissNotice(): void {

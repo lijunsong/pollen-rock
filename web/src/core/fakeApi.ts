@@ -1,4 +1,4 @@
-import type { BuildEvent, Entry, FileReadResult, FileWriteResult, ProjectListResult } from '../protocol/messages';
+import type { BuildEvent, Entry, FileReadResult, FileWriteResult, ProjectListResult, WatchEvent } from '../protocol/messages';
 import { ApiError, type Api } from './api';
 import { ancestors, isWithin, movedPath, outputOf } from './paths';
 
@@ -13,6 +13,12 @@ export class FakeApi implements Api {
     yield { seq: 1, type: 'started', version };
     yield { seq: 2, type: 'preview', output: 'a.html' };
     yield { seq: 3, type: 'done' };
+  };
+  /** What `watch` reports. */
+  changes: () => AsyncIterable<WatchEvent> = async function* () {
+    await Promise.resolve();
+    yield { seq: 1, type: 'ready' };
+    await new Promise(() => {});
   };
   /** Set to hold back changes until the test resolves it. */
   gate: Promise<void> = Promise.resolve();
@@ -37,6 +43,10 @@ export class FakeApi implements Api {
         ...[...this.files.keys()].filter(inside).map(entry('file')),
       ],
     });
+  }
+
+  watch(): AsyncIterable<WatchEvent> {
+    return this.changes();
   }
 
   read(path: string): Promise<FileReadResult> {

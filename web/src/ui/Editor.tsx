@@ -3,7 +3,7 @@ import type { DocumentSession } from '../core/document';
 import type { Command } from '../core/parser';
 import { createEditor } from './codemirror';
 
-/** The text editor. Mount it again (with a new key) to load different text. */
+/** The text editor. It follows the session when the file is loaded again. */
 export function Editor({ session, onCommandsAtCursor }: {
   session: DocumentSession;
   onCommandsAtCursor: (commands: readonly Command[]) => void;
