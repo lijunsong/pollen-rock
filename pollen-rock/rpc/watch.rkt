@@ -8,14 +8,16 @@
 ;; project of 900 files, and works the same on all of them.
 
 (require racket/contract
-         racket/list
-         "stream.rkt"
-         "../guard.rkt")
+         "stream.rkt")
 
 (provide project-watch)
 
 ;; Path -> what identifies the state of the file: any change to it changes this
-(define snapshot/c (hash/c project-path/c any/c))
+;; (flat, because checking each key again at each use would cost more than looking)
+(define snapshot/c (hash/c string? any/c #:flat? #t))
+
+;; Also often enough for a heartbeat
+(define seconds-between-looks 1)
 
 (define/contract (project-watch)
   (-> (-> output-port? void?))
@@ -24,7 +26,7 @@
     (define first-snapshot (snapshot))
     (send (hasheq 'type "ready"))
     (let loop ([before first-snapshot])
-      (sleep heartbeat-seconds)
+      (sleep seconds-between-looks)
       (define after (snapshot))
       (define event (changes before after))
       (if event (send event) (heartbeat out))
@@ -46,18 +48,16 @@
           #:unless (ignored? name))
       (define full (build-path directory name))
       (define path (string-append prefix name))
-      (define type (file-or-directory-type full))
-      (define state (and type (unless-gone (λ () (state-of full type)) #f)))
+      (define state (unless-gone (λ () (state-of full)) #f))
       (when state (hash-set! found path state))
-      (when (eq? type 'directory) (visit-directory full (string-append path "/")))))
+      (when (and (eq? state 'directory) (not (link-exists? full))) (visit-directory full (string-append path "/")))))
   (visit-directory root "")
   found)
 
-(define/contract (state-of path type)
-  (-> path? symbol? any/c)
+(define/contract (state-of path)
+  (-> path? any/c)
   (cond
-    ;; its entries are looked at separately
-    [(or (eq? type 'directory) (and (not (eq? type 'file)) (directory-exists? path))) 'directory]
+    [(directory-exists? path) 'directory] ; its entries are looked at separately
     [else
      (define stat (file-or-directory-stat path))
      (list (hash-ref stat 'modify-time-nanoseconds) (hash-ref stat 'size) (hash-ref stat 'inode))]))
@@ -109,6 +109,9 @@
                             (rename-file-or-directory "new" "h" #t)))
                   '(() () ("h")) "replaced, as most editors do")
     (check-false (report (λ () (make-directory "compiled") (put "compiled/x" "") (put ".hidden" ""))))
+    (unless (eq? (system-type) 'windows)
+      (check-equal? (report (λ () (put "back\\slash" ""))) '(("back\\slash") () ())
+                    "a name that the API refuses"))
     (check-equal? (report (λ () (delete-directory/files "a"))) '(() ("a" "a/b" "a/b/f") ()))
 
     (make-directory "loop")

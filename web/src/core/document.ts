@@ -1,5 +1,5 @@
 import type { FileReadResult } from '../protocol/messages';
-import { ApiError, type Api } from './api';
+import { ApiError, isNotFound, type Api } from './api';
 import { DEFAULT_COMMAND_CHAR } from './parser';
 import { Store } from './store';
 import { TraceBuilder, type Trace } from './trace';
@@ -82,17 +82,27 @@ export class DocumentSession {
       this.#show(result);
     } catch (error) {
       if (!this.#closed) this.state.update({ phase: 'failed', message: messageOf(error) });
-      return;
     }
-    void this.build();
   }
 
+  /** What is on disk, or null if the file is gone. */
+  async #readIfThere(): Promise<FileReadResult | null> {
+    try {
+      return await this.api.read(this.path);
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
+  }
+
+  /** Puts what was read in the editor, and builds it. */
   #show({ content, version, buildable }: FileReadResult): void {
     this.#version = version;
     this.#lineBreak = content.includes('\r\n') ? '\r\n' : '\n';
     const text = content.replace(/\r\n?/g, '\n');
     this.#savedText = text;
     this.state.update({ phase: 'ready', message: null, text, save: { kind: 'saved' }, buildable });
+    void this.build();
   }
 
   /**
@@ -109,11 +119,11 @@ export class DocumentSession {
     const busy = () => this.#closed || this.isDirty() || this.#saving !== null || this.state.get().phase !== 'ready';
     if (busy()) return false;
     const { path } = this;
-    let disk: FileReadResult | null = null;
+    let disk: FileReadResult | null;
     try {
-      disk = await this.api.read(path);
-    } catch (error) {
-      if (!(error instanceof ApiError && error.code === 'not_found')) return false; // it will be tried again
+      disk = await this.#readIfThere();
+    } catch {
+      return false; // it will be tried again
     }
     if (busy() || path !== this.path) return false;
     if (!disk) {
@@ -121,11 +131,11 @@ export class DocumentSession {
       return false;
     }
     if (disk.version === this.#version) {
-      this.state.update({ save: { kind: 'saved' } }); // it may have been gone for a while
+      // It may have been gone for a while. After our own saves there is nothing to say.
+      if (this.state.get().save.kind !== 'saved') this.state.update({ save: { kind: 'saved' } });
       return false;
     }
     this.#show(disk);
-    void this.build();
     return true;
   }
 
@@ -195,14 +205,10 @@ export class DocumentSession {
   /** Settles a conflict by replacing what is on disk with the editor's text. */
   async keepMine(): Promise<boolean> {
     try {
-      const { version } = await this.api.read(this.path);
-      this.#version = version;
+      this.#version = (await this.#readIfThere())?.version ?? null;
     } catch (error) {
-      if (!(error instanceof ApiError && error.code === 'not_found')) {
-        this.state.update({ save: { kind: 'conflict', message: messageOf(error) } });
-        return false;
-      }
-      this.#version = null;
+      this.state.update({ save: { kind: 'conflict', message: messageOf(error) } });
+      return false;
     }
     this.#savedText = null;
     this.state.update({ save: { kind: 'unsaved' } });

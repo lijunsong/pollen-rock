@@ -46,11 +46,7 @@ export function App({ workspace }: { workspace: Workspace }) {
           <Toolbar name="files" workspace={workspace} />
         </div>
         {prompt && (
-          <PromptForm
-            key={`${prompt.kind} ${prompt.kind === 'delete' ? prompt.path : prompt.initial}`}
-            prompt={prompt}
-            workspace={workspace}
-          />
+          <PromptForm key={`${prompt.kind} ${prompt.path}`} prompt={prompt} workspace={workspace} />
         )}
         <FileTree workspace={workspace} />
         <SettingsPanel settings={workspace.settings} />

@@ -11,15 +11,12 @@ void workspace.refresh();
 
 // Watch only while the page can be seen: each watching page keeps a connection
 // open, and browsers allow about six of those to one server.
-let watching: AbortController | null = null;
+let watching = new AbortController();
 function watchWhileVisible(): void {
-  if (document.hidden) {
-    watching?.abort();
-    watching = null;
-  } else if (!watching) {
-    watching = new AbortController();
-    void workspace.watch(watching.signal);
-  }
+  watching.abort();
+  if (document.hidden) return;
+  watching = new AbortController();
+  void workspace.watch(watching.signal);
 }
 document.addEventListener('visibilitychange', watchWhileVisible);
 watchWhileVisible();

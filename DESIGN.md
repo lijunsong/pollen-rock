@@ -55,20 +55,22 @@ a second, so that is the cost to watch.
 **Changing files.** `file.write` without a version and `entry.move` refuse if the
 path is taken, so neither replaces anything. `entry.delete` is permanent, and the
 editor asks first. Both can also delete the file rendered from a source
-(`deleteOutput`), which is a setting in the editor, on by default. There is no trash: writing in Pollen is programming, and we
-expect people to keep their projects in git.
+(`deleteOutput`), which is a setting in the editor, on by default. There is no
+trash: writing in Pollen is programming, and we expect people to keep their
+projects in git.
 
 **Watching.** `project.watch` compares the whole project with a second ago, every
-second. For 900 files that takes 5 ms, about 0.3% of a processor including
-overhead, and unlike the systems' own notifications it works the same everywhere.
+second. For 900 files that takes 5 ms, about 0.5% of a processor, and unlike the
+systems' own notifications it works the same everywhere.
 Hidden files, `compiled` and `node_modules` are left out, and links to directories
 are not followed. The editor uses it to
 
 - keep the file tree up to date;
 - show a new version of the open file, keeping cursor and undo, unless there are
   unsaved edits, which then conflict as usual;
-- run the open document again when a `pollen.rkt` or `template.*` it uses changes,
-  which are the files that Pollen itself keeps track of.
+- run the open document again when a `pollen.rkt` or `template.*` above it
+  changes. That goes by name: files that `pollen.rkt` requires, and those in
+  `setup:cache-watchlist`, are not noticed.
 
 It watches only while its page is visible, because browsers allow about six
 connections to a server, and each watching page takes one.

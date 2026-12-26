@@ -22,6 +22,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'not_found';
+}
+
 /** What the rest of the app needs from the server. Tests can supply their own. */
 export interface Api {
   list(path: string): Promise<ProjectListResult>;

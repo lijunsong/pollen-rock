@@ -12,6 +12,15 @@ export function ancestors(path: string): string[] {
   return names.map((_, i) => names.slice(0, i + 1).join('/'));
 }
 
+/** The directory a path is directly in; "" is the project itself. */
+export function parentOf(path: string): string {
+  return ancestors(path).at(-1) ?? '';
+}
+
+export function nameOf(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
 /** Where `path` is after `from`, which may be a directory it is in, was moved to `to`. */
 export function movedPath(path: string, from: string, to: string): string {
   return isWithin(path, from) ? to + path.slice(from.length) : path;
@@ -22,21 +31,22 @@ export function isWithin(path: string, ancestor: string): boolean {
 }
 
 /**
- * Whether a change to `path` can change how `document` is rendered. These are
- * the files that Pollen itself keeps track of.
+ * Whether a change to `path` can change how `document` is rendered. This is a
+ * guess from names: Pollen does not say what else a `pollen.rkt` or a document
+ * uses. Only markup and Markdown have templates.
  */
 export function affects(path: string, document: string): boolean {
-  const directory = ancestors(path).at(-1) ?? '';
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  return (name === 'pollen.rkt' || name.startsWith('template.')) && (directory === '' || isWithin(document, directory));
+  const directory = parentOf(path);
+  const name = nameOf(path);
+  const isUsed = name === 'pollen.rkt' || (name.startsWith('template.') && /\.(pm|pmd)$/.test(document));
+  return isUsed && (directory === '' || isWithin(document, directory));
 }
 
 /** What Pollen renders a source to: "a.html" for "a.html.pm" and "a_html.pm". Null for other files. */
 export function outputOf(path: string): string | null {
   const output = /^(.*[^/])\.(?:pm|pmd|pp)$/.exec(path)?.[1];
   if (output === undefined) return null;
-  const name = output.slice(output.lastIndexOf('/') + 1);
-  return name.includes('.') ? output : output.replace(/_([^_/]+)$/, '.$1');
+  return nameOf(output).includes('.') ? output : output.replace(/_([^_/]+)$/, '.$1');
 }
 
 /** The part of a path that people usually want to change: "a" in "dir/a.html.pm". */

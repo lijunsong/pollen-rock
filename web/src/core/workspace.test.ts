@@ -62,13 +62,13 @@ describe('opening', () => {
 describe('creating', () => {
   it('starts in the directory of what is selected', async () => {
     void run('file.create');
-    expect(state().prompt).toMatchObject({ initial: '' });
+    expect(state().prompt).toMatchObject({ path: '' });
     await workspace.open('notes/n.html.pm');
     void run('file.create');
-    expect(state().prompt).toMatchObject({ initial: 'notes/' });
+    expect(state().prompt).toMatchObject({ path: 'notes/' });
     await workspace.toggleDirectory('notes/old');
     void run('directory.create');
-    expect(state().prompt).toMatchObject({ initial: 'notes/old/' });
+    expect(state().prompt).toMatchObject({ path: 'notes/old/' });
   });
 
   it('makes a file, shows it in the tree and opens it', async () => {
@@ -255,9 +255,8 @@ describe('deleting', () => {
 
 describe('watching', () => {
   /** Reports one change, then stays silent. */
-  function report(change: { added?: string[]; modified?: string[] }) {
+  function report(change: { added?: string[]; removed?: string[]; modified?: string[] }) {
     api.changes = async function* () {
-      await Promise.resolve();
       yield { seq: 1, type: 'ready' };
       yield { seq: 2, type: 'changed', added: [], removed: [], modified: [], ...change };
       await new Promise(() => {});
@@ -294,6 +293,27 @@ describe('watching', () => {
     await settle();
     await report({ modified: ['a.html', 'notes/pollen.rkt', 'a.html.pm'] });
     expect(api.builds).toHaveLength(1);
+  });
+
+  it('does not build a template again because building wrote it', async () => {
+    api.files.set('template.html.pm', '');
+    await workspace.open('template.html.pm');
+    await settle();
+    await report({ modified: ['template.html', 'template.html.pm'] });
+    expect(api.builds).toHaveLength(1);
+  });
+
+  it('lists only the directories that changed', async () => {
+    await workspace.toggleDirectory('notes');
+    await workspace.toggleDirectory('notes/old');
+    api.directories.delete('notes/old');
+    api.files.delete('notes/old/o.txt');
+    const watching = report({ removed: ['notes/old', 'notes/old/o.txt'], added: ['closed/new.txt'] });
+    const list = vi.spyOn(api, 'list');
+    await watching;
+    // All three because watching starts with that, then what changed
+    expect(list.mock.calls.flat()).toEqual(['', 'notes', 'notes/old', 'notes']);
+    expect(tree()).toEqual(['notes/', 'notes/n.html.pm', 'a.html.pm', 'b.txt']);
   });
 
   it('comes back after the server was gone, and stops when told', async () => {

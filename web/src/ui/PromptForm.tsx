@@ -11,10 +11,9 @@ const TEXT: Record<Prompt['kind'], { title: string; submit: string }> = {
 
 export function PromptForm({ prompt, workspace }: { prompt: Prompt; workspace: Workspace }) {
   const input = useRef<HTMLInputElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    (input.current ?? button.current)?.focus();
     if (!input.current) return;
+    input.current.focus();
     const { from, to } = stem(input.current.value);
     input.current.setSelectionRange(from, to);
   }, []);
@@ -38,14 +37,14 @@ export function PromptForm({ prompt, workspace }: { prompt: Prompt; workspace: W
       ) : (
         <label>
           {title}
-          <input ref={input} defaultValue={prompt.initial} required spellCheck={false} autoCapitalize="off" autoComplete="off" />
+          <input ref={input} defaultValue={prompt.path} required spellCheck={false} autoCapitalize="off" autoComplete="off" />
         </label>
       )}
       {'output' in prompt && prompt.output !== null && (
         <p>The rendered <strong>{prompt.output}</strong> will be deleted too.</p>
       )}
       {prompt.error !== null && <p role="alert">{prompt.error}</p>}
-      <button ref={button} type="submit">{submit}</button>
+      <button type="submit" autoFocus={prompt.kind === 'delete'}>{submit}</button>
       <button type="button" onClick={() => { workspace.dismissPrompt(); }}>Cancel</button>
     </form>
   );
