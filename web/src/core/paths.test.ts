@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ancestors, movedPath, stem } from './paths';
+import { ancestors, movedPath, outputOf, stem } from './paths';
 
 it('ancestors', () => {
   expect(ancestors('a/b/c.pm')).toEqual(['a', 'a/b']);
@@ -18,4 +18,10 @@ it('stem', () => {
   expect(text('dir/README')).toBe('README');
   expect(text('.gitignore')).toBe('.gitignore');
   expect(text('dir/')).toBe('');
+});
+
+it('outputOf', () => {
+  expect(['a.html.pm', 'd.d/s.css.pp', 'a_html.pmd', 'i.ptree', 'a.html', 'd/.pm'].map(outputOf)).toEqual([
+    'a.html', 'd.d/s.css', 'a.html', null, null, null,
+  ]);
 });

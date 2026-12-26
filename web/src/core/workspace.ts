@@ -1,7 +1,8 @@
 import type { Entry } from '../protocol/messages';
 import { ApiError, type Api } from './api';
 import { DocumentSession, messageOf } from './document';
-import { ancestors, isWithin, joinPath, movedPath } from './paths';
+import { ancestors, isWithin, joinPath, movedPath, outputOf } from './paths';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
 
 export interface WorkspaceState {
@@ -22,9 +23,9 @@ export type Prompt = {
   readonly error: string | null;
 } & (
   | { readonly kind: 'newFile' | 'newDirectory'; readonly initial: string }
-  | { readonly kind: 'move'; readonly from: string; readonly initial: string }
-  | { readonly kind: 'delete'; readonly path: string; readonly entry: Entry['kind'] }
-);
+  | { readonly kind: 'move'; readonly from: string; readonly initial: string; readonly output: string | null }
+  | { readonly kind: 'delete'; readonly path: string; readonly entry: Entry['kind']; readonly output: string | null }
+); // `output`: the rendered file that will be deleted too
 
 /** The whole application, without its user interface. */
 export class Workspace {
@@ -39,7 +40,10 @@ export class Workspace {
   #opening = 0;
   #answering = false;
 
-  constructor(readonly api: Api) {}
+  constructor(
+    readonly api: Api,
+    readonly settings = new Store<Settings>(DEFAULT_SETTINGS),
+  ) {}
 
   /** Opens a file after saving the current one. Stays put if that fails. */
   async open(path: string): Promise<void> {
@@ -94,15 +98,25 @@ export class Workspace {
   /** Asks where to move what is selected. */
   askForMove(): void {
     const from = this.state.get().selected?.path;
-    if (from !== undefined) this.state.update({ prompt: { kind: 'move', from, initial: from, error: null } });
+    if (from === undefined) return;
+    this.state.update({ prompt: { kind: 'move', from, initial: from, output: this.#doomedOutput(from), error: null } });
   }
 
   /** Asks whether to delete what is selected. */
   askForDelete(): void {
     const { selected } = this.state.get();
-    if (selected) {
-      this.state.update({ prompt: { kind: 'delete', path: selected.path, entry: selected.kind, error: null } });
-    }
+    if (!selected) return;
+    const { path, kind: entry } = selected;
+    this.state.update({ prompt: { kind: 'delete', path, entry, output: this.#doomedOutput(path), error: null } });
+  }
+
+  /** The file that will be deleted together with a source, if there is one. */
+  #doomedOutput(source: string): string | null {
+    const output = outputOf(source);
+    if (output === null || !this.settings.get().deleteOutput) return null;
+    const directory = ancestors(output).at(-1) ?? '';
+    const entries = this.state.get().directories.get(directory) ?? [];
+    return entries.some(({ name }) => joinPath(directory, name) === output) ? output : null;
   }
 
   dismissPrompt(): void {
@@ -149,7 +163,7 @@ export class Workspace {
 
   async #move(from: string, to: string): Promise<void> {
     const { document } = this.state.get();
-    const move = () => this.api.move(from, to);
+    const move = () => this.api.move(from, to, this.settings.get().deleteOutput);
     if (document && isWithin(document.path, from)) {
       await saved(document);
       await document.relocate(movedPath(document.path, from, to), move);
@@ -164,7 +178,7 @@ export class Workspace {
   }
 
   async #delete(path: string): Promise<void> {
-    await this.api.delete(path);
+    await this.api.delete(path, this.settings.get().deleteOutput);
     const { document, selected } = this.state.get();
     if (document && isWithin(document.path, path)) {
       document.close();

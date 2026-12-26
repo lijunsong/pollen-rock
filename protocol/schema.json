@@ -119,15 +119,26 @@
       "description": "Renames or moves a file or directory. If something is at \"to\" already, nothing happens and the error code is \"conflict\".",
       "type": "object",
       "additionalProperties": false,
-      "required": ["from", "to"],
-      "properties": { "from": { "$ref": "#/definitions/Path" }, "to": { "$ref": "#/definitions/Path" } }
+      "required": ["from", "to", "deleteOutput"],
+      "properties": {
+        "from": { "$ref": "#/definitions/Path" },
+        "to": { "$ref": "#/definitions/Path" },
+        "deleteOutput": { "$ref": "#/definitions/DeleteOutput" }
+      }
     },
     "EntryDeleteParams": {
       "description": "Deletes a file, or a directory and everything in it, for good.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["path"],
-      "properties": { "path": { "$ref": "#/definitions/Path" } }
+      "required": ["path", "deleteOutput"],
+      "properties": {
+        "path": { "$ref": "#/definitions/Path" },
+        "deleteOutput": { "$ref": "#/definitions/DeleteOutput" }
+      }
+    },
+    "DeleteOutput": {
+      "description": "Whether to also delete the file rendered from it: a.html for a.html.pm. It is kept if another source has the same output. Means nothing for directories and files that are not Pollen sources.",
+      "type": "boolean"
     },
     "EmptyResult": { "type": "object", "additionalProperties": false },
 

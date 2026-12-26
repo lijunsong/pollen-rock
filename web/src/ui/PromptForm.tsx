@@ -41,6 +41,9 @@ export function PromptForm({ prompt, workspace }: { prompt: Prompt; workspace: W
           <input ref={input} defaultValue={prompt.initial} required spellCheck={false} autoCapitalize="off" autoComplete="off" />
         </label>
       )}
+      {'output' in prompt && prompt.output !== null && (
+        <p>The rendered <strong>{prompt.output}</strong> will be deleted too.</p>
+      )}
       {prompt.error !== null && <p role="alert">{prompt.error}</p>}
       <button ref={button} type="submit">{submit}</button>
       <button type="button" onClick={() => { workspace.dismissPrompt(); }}>Cancel</button>

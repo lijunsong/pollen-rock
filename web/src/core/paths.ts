@@ -21,6 +21,14 @@ export function isWithin(path: string, ancestor: string): boolean {
   return path === ancestor || path.startsWith(`${ancestor}/`);
 }
 
+/** What Pollen renders a source to: "a.html" for "a.html.pm" and "a_html.pm". Null for other files. */
+export function outputOf(path: string): string | null {
+  const output = /^(.*[^/])\.(?:pm|pmd|pp)$/.exec(path)?.[1];
+  if (output === undefined) return null;
+  const name = output.slice(output.lastIndexOf('/') + 1);
+  return name.includes('.') ? output : output.replace(/_([^_/]+)$/, '.$1');
+}
+
 /** The part of a path that people usually want to change: "a" in "dir/a.html.pm". */
 export function stem(path: string): Span {
   const from = path.lastIndexOf('/') + 1;

@@ -96,6 +96,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 .prompt p { flex: 1 0 100%; overflow-wrap: anywhere; }
 .prompt [role='alert'] { color: var(--error); }
+.settings { padding: 7px 12px; border-top: 1px solid var(--line); font-size: 12px; }
+.settings summary { cursor: pointer; color: var(--muted); }
+.settings label { display: flex; align-items: start; gap: 6px; padding-top: 6px; }
 .entry[data-selected='true'] { box-shadow: inset 2px 0 var(--accent); }
 .entry:hover, .entry[aria-current] { background: var(--accent-bg); }
 .entry[aria-current] { color: var(--accent); font-weight: 600; }

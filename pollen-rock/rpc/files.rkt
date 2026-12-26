@@ -8,7 +8,8 @@
          racket/path
          racket/string
          (only-in pollen/file
-                  markup-source? markdown-source? preproc-source? pagetree-source?)
+                  markup-source? markdown-source? preproc-source? pagetree-source?
+                  ->output-path)
          "errors.rkt"
          "version.rkt"
          "../guard.rkt")
@@ -107,8 +108,8 @@
      (make-directory path)))
   (hasheq))
 
-(define/contract (entry-move from to)
-  (-> project-path/c project-path/c jsexpr?)
+(define/contract (entry-move from to delete-output?)
+  (-> project-path/c project-path/c boolean? jsexpr?)
   (call-with-semaphore
    project-lock
    (λ ()
@@ -117,6 +118,8 @@
        (fail 'bad_request "~a cannot be moved into itself" from))
      (define new-case? (same-entry? from to))
      (unless new-case? (check-new to))
+     ;; Before the move, because `to` may be the path of the output
+     (when delete-output? (delete-output-of from))
      (rename-file-or-directory from to new-case?)
      (when (file-exists? to) (touch to))))
   (hasheq))
@@ -130,14 +133,36 @@
        (= (file-or-directory-identity a #t) (file-or-directory-identity b #t))))
 
 ;; Permanent. A link is deleted, not what it points to.
-(define/contract (entry-delete path)
-  (-> project-path/c jsexpr?)
+(define/contract (entry-delete path delete-output?)
+  (-> project-path/c boolean? jsexpr?)
   (call-with-semaphore
    project-lock
    (λ ()
      (check-exists path)
+     (when delete-output? (delete-output-of path))
      (delete-directory/files path)))
   (hasheq))
+
+(define/contract (delete-output-of path)
+  (-> project-path/c void?)
+  (define output (and (file-exists? path) (output-of path)))
+  (when (and output
+             (file-exists? output)
+             (not (for/or ([extension '("pm" "pmd" "pp")])
+                    (define source (string-append output "." extension))
+                    (and (not (string=? source path)) (file-exists? source)))))
+    (delete-file output)))
+
+;; What a source is rendered to, or #f if that is nothing or several files.
+;; "x.poly.pm" has one output for each of the project's targets; finding those
+;; would run the project's code in this process.
+(define/contract (output-of path)
+  (-> project-path/c (or/c project-path/c #f))
+  (cond
+    [(or (not (buildable? path)) (regexp-match? #rx"[._]poly[.][^.]+$" path)) #f]
+    [else
+     (define output (path->string (->output-path path)))
+     (and (not (string=? output path)) output)])) ; a pagetree is its own output
 
 (module+ test
   (require rackunit)
@@ -187,17 +212,17 @@
      (make-directory "from")
      (display-to-file "x" "from/x")
      (display-to-file "y" "y")
-     (entry-move "from/x" "from/z")
-     (entry-move "from" "to")
+     (entry-move "from/x" "from/z" #t)
+     (entry-move "from" "to" #t)
      (check-equal? (file->string "to/z") "x")
      (check-false (directory-exists? "from"))
-     (check-equal? (failure (λ () (entry-move "to/z" "y"))) 'conflict)
-     (check-equal? (failure (λ () (entry-move "y" "to"))) 'conflict)
+     (check-equal? (failure (λ () (entry-move "to/z" "y" #t))) 'conflict)
+     (check-equal? (failure (λ () (entry-move "y" "to" #t))) 'conflict)
      (check-equal? (file->string "y") "y")
-     (check-equal? (failure (λ () (entry-move "gone" "g"))) 'not_found)
-     (check-equal? (failure (λ () (entry-move "y" "missing/y"))) 'not_found)
-     (check-equal? (failure (λ () (entry-move "to" "to/inside"))) 'bad_request)
-     (entry-move "y" "Y")
+     (check-equal? (failure (λ () (entry-move "gone" "g" #t))) 'not_found)
+     (check-equal? (failure (λ () (entry-move "y" "missing/y" #t))) 'not_found)
+     (check-equal? (failure (λ () (entry-move "to" "to/inside" #t))) 'bad_request)
+     (entry-move "y" "Y" #t)
      (check-not-false (member (string->path "Y") (directory-list)))
      (check-false (member (string->path "y") (directory-list))))
 
@@ -206,8 +231,8 @@
      (for ([name '("p" "q")])
        (display-to-file name name)
        (file-or-directory-modify-seconds name 1000000000))
-     (entry-move "p" "old")
-     (entry-move "q" "p")
+     (entry-move "p" "old" #t)
+     (entry-move "q" "p" #t)
      (check-false (= (file-or-directory-modify-seconds "p") (file-or-directory-modify-seconds "old")))
      (check-true (> (file-or-directory-modify-seconds "p") 1000000000)))
 
@@ -216,12 +241,61 @@
      (make-directory* "t/deep")
      (display-to-file "one" "t/deep/f")
      (display-to-file "two" "t/g")
-     (entry-delete "t/g")
+     (entry-delete "t/g" #t)
      (check-false (file-exists? "t/g"))
      (check-true (file-exists? "t/deep/f"))
-     (entry-delete "t")
+     (entry-delete "t" #t)
      (check-false (directory-exists? "t"))
-     (check-equal? (failure (λ () (entry-delete "t"))) 'not_found))
+     (check-equal? (failure (λ () (entry-delete "t" #t))) 'not_found))
+
+    (test-case
+     "the output of a source"
+     (check-equal? (map output-of '("a.html.pm" "d/s.css.pp" "a_html.pmd" "i.ptree" "x.poly.pm" "x_poly.pp" "a.html" "pollen.rkt"))
+                   '("a.html" "d/s.css" "a.html" #f #f #f #f #f)))
+
+    (test-case
+     "deleting outputs"
+     (make-directory "out")
+     (define (create . names)
+       (for ([name names]) (display-to-file name (build-path "out" name) #:exists 'truncate)))
+     (define (left) (sort (map path->string (directory-list "out")) string<?))
+     (define (clear) (delete-directory/files "out") (make-directory "out"))
+
+     (create "a.html.pm" "a.html")
+     (entry-delete "out/a.html.pm" #f)
+     (check-equal? (left) '("a.html"))
+     (create "a.html.pm")
+     (entry-delete "out/a.html.pm" #t)
+     (check-equal? (left) '())
+
+     (create "a.html.pm" "a.html")
+     (entry-move "out/a.html.pm" "out/b.html.pm" #f)
+     (check-equal? (left) '("a.html" "b.html.pm"))
+     (create "b.html")
+     (entry-move "out/b.html.pm" "out/c.html.pm" #t)
+     (check-equal? (left) '("a.html" "c.html.pm"))
+
+     (clear) ; not while another source has it
+     (create "a.html.pm" "a.html.pmd" "a.html")
+     (entry-delete "out/a.html.pm" #t)
+     (check-equal? (left) '("a.html" "a.html.pmd"))
+
+     (clear) ; the source takes the name of its output
+     (create "a.html.pm")
+     (entry-move "out/a.html.pm" "out/a.html" #t)
+     (check-equal? (left) '("a.html"))
+
+     (clear) ; a move that fails deletes nothing
+     (create "a.html.pm" "a.html" "b.html.pm")
+     (check-equal? (failure (λ () (entry-move "out/a.html.pm" "out/b.html.pm" #t))) 'conflict)
+     (check-equal? (left) '("a.html" "a.html.pm" "b.html.pm"))
+
+     (clear) ; an output with its own directory, or other files, are left alone
+     (make-directory "out/d.html")
+     (create "d.html.pm" "plain.txt")
+     (entry-delete "out/d.html.pm" #t)
+     (entry-delete "out/plain.txt" #t)
+     (check-equal? (left) '("d.html")))
 
     (test-case
      "a link is deleted, not what it points to"
@@ -232,7 +306,7 @@
      (make-file-or-directory-link "real" "link")
      (make-file-or-directory-link "nowhere" "broken")
      (for ([path '("link" "broken" "holder")])
-       (entry-delete path)
+       (entry-delete path #t)
        (check-false (or (link-exists? path) (directory-exists? path)) path))
      (check-equal? (file->string "real/f") "kept"))
 

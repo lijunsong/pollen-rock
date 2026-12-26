@@ -219,6 +219,22 @@ test('deletes after asking', async ({ app, server }) => {
   await expect(access(path)).rejects.toThrow();
 });
 
+test('remembers whether to delete rendered files', async ({ app, server }) => {
+  const setting = app.page.getByRole('checkbox', { name: /deletes the file rendered from it/ });
+  await app.page.getByText('Settings').click();
+  await expect(setting).toBeChecked();
+  await setting.uncheck();
+  await app.page.reload();
+  await app.page.getByText('Settings').click();
+  await expect(setting).not.toBeChecked();
+  await app.open('index.html.pm');
+  await expect(app.rendered.locator('article')).toBeVisible();
+  await app.page.getByRole('button', { name: 'Delete' }).click();
+  await app.page.getByRole('form').getByRole('button', { name: 'Delete' }).click();
+  await expect(app.editor).toHaveCount(0);
+  await access(join(server.root, 'index.html'));
+});
+
 test('works on a narrow screen', async ({ app }) => {
   await app.page.setViewportSize({ width: 390, height: 844 });
   await app.open('index.html.pm');
