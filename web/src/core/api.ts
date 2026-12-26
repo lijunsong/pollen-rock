@@ -26,6 +26,11 @@ export interface Api {
   list(path: string): Promise<ProjectListResult>;
   read(path: string): Promise<FileReadResult>;
   write(path: string, content: string, baseVersion: string | null): Promise<FileWriteResult>;
+  createDirectory(path: string): Promise<void>;
+  /** Refuses to replace anything that is at `to`. */
+  move(from: string, to: string): Promise<void>;
+  /** Resolves to where it is now; `move` can bring it back. */
+  trash(path: string): Promise<string>;
   /** Ends after exactly one "done" or "error" event. Abort the signal to stop the work. */
   build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent>;
 }
@@ -43,6 +48,18 @@ export class HttpApi implements Api {
 
   write(path: string, content: string, baseVersion: string | null): Promise<FileWriteResult> {
     return this.#call('file.write', { path, content, baseVersion }, 'FileWriteResult');
+  }
+
+  async createDirectory(path: string): Promise<void> {
+    await this.#call('directory.create', { path }, 'EmptyResult');
+  }
+
+  async move(from: string, to: string): Promise<void> {
+    await this.#call('entry.move', { from, to }, 'EmptyResult');
+  }
+
+  async trash(path: string): Promise<string> {
+    return (await this.#call('entry.trash', { path }, 'EntryTrashResult')).trashPath;
   }
 
   async *build(path: string, signal: AbortSignal): AsyncGenerator<BuildEvent> {

@@ -1,4 +1,5 @@
-import { joinPath, type Workspace } from '../core/workspace';
+import { joinPath } from '../core/paths';
+import type { Workspace } from '../core/workspace';
 import { useStore } from './useStore';
 
 export function FileTree({ workspace }: { workspace: Workspace }) {
@@ -10,7 +11,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
 }
 
 function Directory({ workspace, path }: { workspace: Workspace; path: string }) {
-  const { directories, expanded, document } = useStore(workspace.state);
+  const { directories, expanded, document, selected } = useStore(workspace.state);
   const entries = directories.get(path);
   if (!entries) return <p className="hint">Loading…</p>;
   if (entries.length === 0) return <p className="hint">Empty</p>;
@@ -23,7 +24,12 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
           <li key={name}>
             {kind === 'directory' ? (
               <>
-                <button className="entry" aria-expanded={isOpen} onClick={() => void workspace.toggleDirectory(child)}>
+                <button
+                  className="entry"
+                  data-selected={selected?.path === child}
+                  aria-expanded={isOpen}
+                  onClick={() => void workspace.toggleDirectory(child)}
+                >
                   <span className="twisty" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
                   {name}
                 </button>
@@ -32,6 +38,7 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
             ) : (
               <button
                 className="entry"
+                data-selected={selected?.path === child}
                 aria-current={document?.path === child ? 'page' : undefined}
                 onClick={() => void workspace.open(child)}
               >

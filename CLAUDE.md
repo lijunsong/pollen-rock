@@ -81,7 +81,7 @@ or `error`, whatever happens.
 - A bug fix comes with a test that fails without it.
 - Prefer the real thing: integration tests run the real server on a copy of
   `web/fixtures/site`. Fake the server only to control timing or failures, as in
-  `document.test.ts`.
+  `document.test.ts`, with `core/fakeApi.ts`.
 - `core/parser.ts` is compared with Pollen's own reader. If they disagree, ours
   is wrong.
 - In browser tests, find elements by role and name, as a user would. Wait for
@@ -95,8 +95,9 @@ This server edits files and runs code on the user's machine.
   send `Access-Control-Allow-Origin`.
 - Paths from a client are checked before use: `check-path` in `rpc/main.rkt`.
   Functions that take a path have `project-path/c` in their contract.
-- Never overwrite or delete a user's file silently. Writes name the version they
-  started from.
+- Never overwrite or delete a user's file. Writes name the version they started
+  from, moves refuse to replace, and deleting means `entry-trash`. Anything that
+  changes files takes `project-lock` in `rpc/files.rkt`.
 - Documents run only in the worker process, within its limits, and never because
   the cursor moved. The old API and pages opened directly still render in the
   server; do not add to that.

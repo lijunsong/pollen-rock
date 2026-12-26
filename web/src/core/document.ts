@@ -12,6 +12,7 @@ export type SaveState =
   | { readonly kind: 'conflict' | 'failed'; readonly message: string };
 
 export interface DocumentState {
+  readonly path: string;
   readonly phase: 'loading' | 'ready' | 'failed';
   /** Why loading failed. */
   readonly message: string | null;
@@ -33,11 +34,15 @@ export interface Preview {
   readonly revision: number;
 }
 
+let nextId = 0;
+
 /**
  * One open file: edits are saved shortly after typing stops, and each save of a
  * Pollen document is followed by a build.
  */
 export class DocumentSession {
+  /** Stays the same when the file is renamed. */
+  readonly id = nextId++;
   readonly state: Store<DocumentState>;
   #version: string | null = null;
   #savedText = '';
@@ -48,10 +53,11 @@ export class DocumentSession {
   #closed = false;
 
   constructor(
-    readonly path: string,
+    path: string,
     readonly api: Api,
   ) {
     this.state = new Store<DocumentState>({
+      path,
       phase: 'loading',
       message: null,
       text: '',
@@ -62,6 +68,10 @@ export class DocumentSession {
       trace: null,
       preview: null,
     });
+  }
+
+  get path(): string {
+    return this.state.get().path;
   }
 
   /** Reads the file from disk, dropping any unsaved edits. */
@@ -129,6 +139,26 @@ export class DocumentSession {
     this.state.update({ save: { kind: 'saved' } });
     void this.build();
     return true;
+  }
+
+  /**
+   * Runs `move`, which gives the file another path, and follows it there. What
+   * is typed meanwhile is saved afterwards, to the new path.
+   */
+  async relocate(path: string, move: () => Promise<void>): Promise<void> {
+    while (this.#saving) await this.#saving;
+    const moving = move().then(() => { this.state.update({ path }); });
+    this.#saving = moving
+      .then(() => true, () => true) // if it failed, the old path is still right
+      .then(() => this.#saveUntilClean())
+      .finally(() => (this.#saving = null));
+    await moving;
+    if (this.state.get().phase !== 'ready') return this.load();
+    // The new name can make it a Pollen document, or no longer one
+    const { buildable } = await this.api.read(path).catch(() => this.state.get());
+    this.state.update({ buildable, trace: null, preview: null });
+    await this.#saving;
+    void this.build();
   }
 
   /** Settles a conflict by replacing what is on disk with the editor's text. */

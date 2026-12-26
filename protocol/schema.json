@@ -2,13 +2,14 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/lijunsong/pollen-rock/protocol",
   "title": "Protocol",
-  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
+  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "ProjectListParams", "ProjectListResult",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
+    "DirectoryCreateParams", "EntryMoveParams", "EntryTrashParams", "EntryTrashResult", "EmptyResult",
     "DocumentBuildParams", "BuildEvent", "ErrorResult"
   ],
   "properties": {
@@ -18,6 +19,11 @@
     "FileReadResult": { "$ref": "#/definitions/FileReadResult" },
     "FileWriteParams": { "$ref": "#/definitions/FileWriteParams" },
     "FileWriteResult": { "$ref": "#/definitions/FileWriteResult" },
+    "DirectoryCreateParams": { "$ref": "#/definitions/DirectoryCreateParams" },
+    "EntryMoveParams": { "$ref": "#/definitions/EntryMoveParams" },
+    "EntryTrashParams": { "$ref": "#/definitions/EntryTrashParams" },
+    "EntryTrashResult": { "$ref": "#/definitions/EntryTrashResult" },
+    "EmptyResult": { "$ref": "#/definitions/EmptyResult" },
     "DocumentBuildParams": { "$ref": "#/definitions/DocumentBuildParams" },
     "BuildEvent": { "$ref": "#/definitions/BuildEvent" },
     "ErrorResult": { "$ref": "#/definitions/ErrorResult" }
@@ -103,6 +109,36 @@
       "required": ["version"],
       "properties": { "version": { "$ref": "#/definitions/Version" } }
     },
+
+    "DirectoryCreateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": { "path": { "$ref": "#/definitions/Path" } }
+    },
+    "EntryMoveParams": {
+      "description": "Renames or moves a file or directory. If something is at \"to\" already, nothing happens and the error code is \"conflict\".",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": { "from": { "$ref": "#/definitions/Path" }, "to": { "$ref": "#/definitions/Path" } }
+    },
+    "EntryTrashParams": {
+      "description": "Moves a file or directory to the project's trash directory.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": { "path": { "$ref": "#/definitions/Path" } }
+    },
+    "EntryTrashResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trashPath"],
+      "properties": {
+        "trashPath": { "description": "Where it is now. entry.move can bring it back.", "allOf": [{ "$ref": "#/definitions/Path" }] }
+      }
+    },
+    "EmptyResult": { "type": "object", "additionalProperties": false },
 
     "ErrorCode": {
       "enum": ["bad_request", "not_found", "conflict", "not_text", "not_buildable", "internal"]

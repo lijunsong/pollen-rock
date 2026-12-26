@@ -14,16 +14,16 @@ export function DocumentView({ session, workspace }: { session: DocumentSession;
   // The commands around the cursor, outermost first
   const [commands, setCommands] = useState<readonly Command[]>([]);
 
-  if (state.phase === 'loading') return <p className="empty">Loading {session.path}…</p>;
+  if (state.phase === 'loading') return <p className="empty">Loading {state.path}…</p>;
   if (state.phase === 'failed') return <p className="empty" role="alert">{state.message}</p>;
 
   return (
     <div className="document" data-buildable={state.buildable}>
       <section className="pane editor-pane" aria-label="Editor">
         <header className="bar">
-          <h2>{session.path}</h2>
+          <h2>{state.path}</h2>
           <SaveStatus save={state.save} />
-          <Toolbar workspace={workspace} />
+          <Toolbar name="document" workspace={workspace} />
         </header>
         {state.save.kind === 'conflict' && (
           <div className="notice" role="alert">

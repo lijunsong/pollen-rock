@@ -43,7 +43,7 @@ export type Value = StringValue | NumberValue | BooleanValue | SymbolValue | Voi
 export type ErrorCode = "bad_request" | "not_found" | "conflict" | "not_text" | "not_buildable" | "internal";
 
 /**
- * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
+ * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
  */
 export interface Protocol {
   ProjectListParams: ProjectListParams;
@@ -52,6 +52,11 @@ export interface Protocol {
   FileReadResult: FileReadResult;
   FileWriteParams: FileWriteParams;
   FileWriteResult: FileWriteResult;
+  DirectoryCreateParams: DirectoryCreateParams;
+  EntryMoveParams: EntryMoveParams;
+  EntryTrashParams: EntryTrashParams;
+  EntryTrashResult: EntryTrashResult;
+  EmptyResult: EmptyResult;
   DocumentBuildParams: DocumentBuildParams;
   BuildEvent: BuildEvent;
   ErrorResult: ErrorResult;
@@ -91,6 +96,29 @@ export interface FileWriteParams {
 export interface FileWriteResult {
   version: Version;
 }
+export interface DirectoryCreateParams {
+  path: Path;
+}
+/**
+ * Renames or moves a file or directory. If something is at "to" already, nothing happens and the error code is "conflict".
+ */
+export interface EntryMoveParams {
+  from: Path;
+  to: Path;
+}
+/**
+ * Moves a file or directory to the project's trash directory.
+ */
+export interface EntryTrashParams {
+  path: Path;
+}
+export interface EntryTrashResult {
+  /**
+   * Where it is now. entry.move can bring it back.
+   */
+  trashPath: Path;
+}
+export interface EmptyResult {}
 export interface DocumentBuildParams {
   path: Path;
 }
