@@ -140,13 +140,15 @@ written to the project, where git would list it.
   everywhere, and cannot miss anything.
 - A file is read again when its *stamp* differs: size, inode, and the times of its last
   modification and of its last change, in nanoseconds. That last one cannot be set, so it also gives
-  away files that got an old time from `git`, `cp -p` or `touch`.
+  away files that got an old time from `git`, `cp -p` or `touch`. Windows does not have it:
+  there, a file with another content but the same size and time is not noticed.
 - Some systems count time in large steps. A file that was read within 2.5 seconds of its last
   change could change again without another stamp, so it is read again until it is older.
 - What was read is known by the hash of its contents. What was made of it is kept with
   that, so it cannot be out of date.
 - After the server starts, or when many files change at once, clients see the files at once,
-  and the tags when all are read. With 10,000 pages that is after 0.5 and 7 seconds. Open
+  and the tags when all are read. With 10,000 pages that is after 0.5 and 3 seconds: files
+  are read by up to four threads (`parallel.rkt`), since most of it is parsing. Open
   documents are read first. Files not read yet are listed in the picture (`unread`), so if
   that look is interrupted, the next one goes on.
 

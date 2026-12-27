@@ -176,10 +176,10 @@
      (for/list ([path (in-hash-keys (project-stamps before))]
                 #:when (and (not (hash-has-key? stamps path)) (index-version (project-index before) path)))
        path)))
-  (define still-fresh '())
+  (define still-fresh (make-hash)) ; which several threads can add to
   (define (read path)
     (define-values (content fresh?) (content-of path (hash-ref stamps path #f)))
-    (when fresh? (set! still-fresh (cons path still-fresh)))
+    (when fresh? (hash-set! still-fresh path #t))
     (if content
         (values (version-of content) (with-handlers ([exn:fail:contract? (λ (_) "")]) (bytes->string/utf-8 content)))
         (values #f #f)))
@@ -195,11 +195,11 @@
          (define-values (now later) (partition now? left))
          (define next (index-update index now read))
          (when (or (eq? now? first?) (pair? now))
-           (publish! (project stamps children next later (remove-duplicates still-fresh))))
+           (publish! (project stamps children next later (hash-keys still-fresh))))
          (define-values (some others) (split-at later (min many (length later))))
          (define asked (urgent))
          (loop (index-update next some read) others (λ (path) (member path asked)))])))
-  (define after (project stamps children index '() (remove-duplicates still-fresh)))
+  (define after (project stamps children index '() (hash-keys still-fresh)))
   (if (and (not (project-indexing? (watcher-latest watcher)))
            (eq? index (project-index before))
            (equal? stamps (project-stamps before))
@@ -256,20 +256,25 @@
 
 ;; -> 'directory, or what identifies the state of a file, and when it was last changed in
 ;; milliseconds; or #f and 0. The time of a change, unlike that of a modification, cannot
-;; be set, so files that `cp -p`, `tar` or `touch` give an old time are noticed too.
+;; be set, so files that `cp -p`, `tar` or `touch` give an old time are noticed too. Not on
+;; Windows, if the size is the same as well.
 (define/contract (stamp-and-time path)
   (-> path-string? (values (or/c 'directory string? #f) real?))
   (define stat (unless-gone (λ () (file-or-directory-stat path))))
+  (if stat (stamp-and-time-in stat) (values #f 0)))
+
+(define/contract (stamp-and-time-in stat)
+  (-> hash? (values (or/c 'directory string?) real?))
   (cond
-    [(not stat) (values #f 0)]
     [(= (bitwise-and (hash-ref stat 'mode) #o170000) #o040000) (values 'directory 0)]
     [else
-     (define changed (hash-ref stat 'change-time-nanoseconds))
-     (values (string-append (number->string (hash-ref stat 'modify-time-nanoseconds) 16) "."
+     (define modified (hash-ref stat 'modify-time-nanoseconds))
+     (define changed (hash-ref stat 'change-time-nanoseconds)) ; 0 on Windows, which has none
+     (values (string-append (number->string modified 16) "."
                             (number->string changed 16) "."
                             (number->string (hash-ref stat 'size) 16) "."
                             (number->string (hash-ref stat 'inode) 16))
-             (/ changed 1000000))]))
+             (/ (if (zero? changed) modified changed) 1000000))]))
 
 ;; Racket and Pollen know what they keep of a file by its time in whole seconds. If they
 ;; read one that changes again within the same second, they keep the old one for good. So
@@ -341,6 +346,13 @@
      (check-equal? (project-fresh (look)) '("a.html.pm"))
      (sleep (/ (+ step 100) 1000))
      (check-equal? (project-fresh (look)) '()))
+
+    (test-case
+     "a new file is known as such without a time of change, as on Windows"
+     (define now (* 1000000 (inexact->exact (floor (current-inexact-milliseconds)))))
+     (define-values (_stamp time)
+       (stamp-and-time-in (hasheq 'mode #o100644 'modify-time-nanoseconds now 'change-time-nanoseconds 0 'size 1 'inode 0)))
+     (check-equal? time (/ now 1000000)))
 
     (test-case
      "nothing new is no news"

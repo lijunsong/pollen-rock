@@ -11,6 +11,7 @@
          racket/contract
          racket/list
          racket/string
+         "parallel.rkt"
          "paths.rkt"
          "source.rkt")
 
@@ -52,7 +53,7 @@
 (define read/c (-> string? (values (or/c string? #f) (or/c string? #f))))
 
 ;; The index after some files were changed, made or removed. It can also have files in
-;; which there are no tags, for their versions.
+;; which there are no tags, for their versions. Several threads call `read` at once.
 (define/contract (index-update old changed read)
   (-> index? (listof string?) read/c index?)
   (define serial (index-serial old))
@@ -78,19 +79,30 @@
       (define earlier (if moved? '() (hash-ref before name '())))
       (unless (equal? uses earlier) (count! (entry-home new) name path (length earlier) (length uses)))))
 
-  (define (look-at! path home char)
-    (define was (hash-ref files path #f))
+  ;; -> (list path home char version facts), without facts if they are still right. It
+  ;; only reads, since several threads do this at once.
+  (define ((look-at setups) path)
+    (define was (hash-ref (index-files old) path #f))
+    (define home (if (code? path) #f (home-in setups path)))
+    (define char (char-in setups home))
     (define-values (version text) (read path))
+    (define same? (and was version (equal? version (entry-version was)) (equal? home (entry-home was)) (eqv? char (entry-char was))))
+    (list path home char version (and version (not same?) (analyse path text char))))
+
+  (define (learn! path home char version facts)
     (cond
-      [(not version) (when was (replace! path #f))]
-      [(and was (equal? version (entry-version was)) (equal? home (entry-home was)) (eqv? char (entry-char was))) (void)]
-      [else
+      [(not version) (when (hash-ref files path #f) (replace! path #f))]
+      [facts
        (set! serial (add1 serial))
-       (replace! path (entry version home char (analyse path text char) serial))]))
+       (replace! path (entry version home char facts serial))]))
+
+  (define (look-at-all! paths setups)
+    (for ([found (map/parallel (look-at setups) (remove-duplicates paths))]) (apply learn! found)))
 
   ;; First the code, since it says how to read the rest
-  (define-values (code others) (partition (λ (path) (string-suffix? path ".rkt")) changed))
-  (for ([path code]) (look-at! path #f (setup-command-char default-setup)))
+  (define (code? path) (string-suffix? path ".rkt"))
+  (define-values (code others) (partition code? changed))
+  (look-at-all! code (hash))
   (define setups
     (if (null? code)
         (index-setups old)
@@ -100,13 +112,11 @@
     (if (equal? setups (index-setups old))
         '()
         (for/list ([(path one) (in-hash (index-files old))]
-                   #:unless (string-suffix? path ".rkt")
+                   #:unless (code? path)
                    #:unless (let ([home (home-in setups path)])
                               (and (equal? home (entry-home one)) (eqv? (char-in setups home) (entry-char one)))))
           path)))
-  (for ([path (if (null? moved) others (remove-duplicates (append others moved)))])
-    (define home (home-in setups path))
-    (look-at! path home (char-in setups home)))
+  (look-at-all! (append others moved) setups)
   (define new (index files groups setups serial (make-hash)))
   (cond
     [(eq? files (index-files old)) old]
@@ -509,6 +519,14 @@
   (test-case
    "nothing is new when nothing has changed"
    (check-eq? (index-update all (hash-keys site) (reading site)) all))
+
+  (test-case
+   "many files are read by several threads, with the same result"
+   (define many
+     (for*/hash ([n 40] [(path text) site] #:unless (string=? path "more.rkt"))
+       (values (if (string-suffix? path ".rkt") path (format "~a/~a" n path)) (string-append text (format " ◊em{~a} ◊link[\"~a\"]{" n (modulo n 7)) (if (even? n) "}" "")))))
+   (define one-by-one (for/fold ([an-index empty-index]) ([path (hash-keys many)]) (index-update an-index (list path) (reading many))))
+   (for ([_ 20]) (check-equal? (answers (index-all many)) (answers one-by-one))))
 
   (test-case
    "the version of a tag changes with it, and only then"
