@@ -92,6 +92,11 @@ export function allCommands(nodes: readonly Node[]): Command[] {
   });
 }
 
+/** The source of a command without its text: both ends of it, or all if it has no body. */
+export function markupOf({ from, to, body }: Command): Span[] {
+  return body ? [{ from, to: body.content.from }, { from: body.content.to, to }] : [{ from, to }];
+}
+
 const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 const MIRROR: Record<string, string> = {
   '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<',

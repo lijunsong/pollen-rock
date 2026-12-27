@@ -10,10 +10,11 @@ import { useStore } from './useStore';
 
 export function WriteScreen({ workspace }: { workspace: Workspace }) {
   const state = useStore(workspace.state);
+  const settings = useStore(workspace.settings);
   const { document, page } = state;
   const layout = shownLayout(state);
   const text = useRef<HTMLElement>(null);
-  useSlide(text, `${layout} ${String(showsSideBar(state))}`);
+  useSlide(text, `${layout} ${String(showsSideBar(state, settings))}`);
   return (
     <main className="write">
       {layout !== 'page' && (

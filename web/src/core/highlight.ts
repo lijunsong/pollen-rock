@@ -1,4 +1,4 @@
-import type { Node } from './parser';
+import { markupOf, type Node } from './parser';
 import type { Span } from './positions';
 
 /** A piece of source to colour. */
@@ -38,7 +38,7 @@ export function syntaxOf(nodes: readonly Node[]): Span[] {
     if (node.kind !== 'command' || !node.body) return [node];
     const { content } = node.body;
     const inside = node.children.filter(({ from }) => from >= content.from);
-    return [{ from: node.from, to: content.from }, ...syntaxOf(inside), { from: content.to, to: node.to }];
+    return [...markupOf(node), ...syntaxOf(inside)];
   });
 }
 

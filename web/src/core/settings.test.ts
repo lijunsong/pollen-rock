@@ -9,8 +9,9 @@ function memory(initial?: string) {
 it('remembers changes', () => {
   const storage = memory();
   expect(storedSettings(storage).get()).toEqual(DEFAULT_SETTINGS);
-  storedSettings(storage).update({ deleteOutput: false });
-  expect(storedSettings(storage).get()).toEqual({ ...DEFAULT_SETTINGS, deleteOutput: false });
+  const changes = { deleteOutput: false, focus: true, maximize: true } as const;
+  storedSettings(storage).update(changes);
+  expect(storedSettings(storage).get()).toEqual({ ...DEFAULT_SETTINGS, ...changes });
 });
 
 it.each(['not json', 'null', '[]', '{"deleteOutput":"no"}', '{"colours":"pink"}'])('ignores %s', (stored) => {

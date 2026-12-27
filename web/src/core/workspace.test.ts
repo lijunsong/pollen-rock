@@ -3,7 +3,7 @@ import type { Entry } from '../protocol/messages';
 import { getCommand, type CommandId } from './commands';
 import { FakeApi } from './fakeApi';
 import { NEW_KINDS, newEntry, type NewKind } from './newFile';
-import { showsSideBar, shownLayout, Workspace } from './workspace';
+import { isMaximized, showsSideBar as sideBarIn, shownLayout, Workspace } from './workspace';
 
 let api: FakeApi;
 let workspace: Workspace;
@@ -19,6 +19,9 @@ afterEach(() => vi.useRealTimers());
 
 const settle = () => vi.advanceTimersByTimeAsync(2000);
 const state = () => workspace.state.get();
+const showsSideBar = () => sideBarIn(state(), workspace.settings.get());
+/** What is in front of the maximized text; undefined if it is not maximized. */
+const inFront = () => isMaximized(state(), workspace.settings.get()) ? state().peek : undefined;
 const run = (id: CommandId) => getCommand(id).run(workspace);
 const create = (kind: NewKind['id'], directory: string, name: string) => {
   const found = NEW_KINDS.find(({ id }) => id === kind);
@@ -150,17 +153,6 @@ describe('views', () => {
     expect(document?.state.get().goal).toEqual({ from: 7, to: 7 });
   });
 
-  it('offers the plain source only where text is drawn otherwise', async () => {
-    const isOffered = () => getCommand('view.source').isEnabled(workspace);
-    expect(isOffered()).toBe(false);
-    await workspace.open('a.html.pm');
-    expect(isOffered()).toBe(true);
-    workspace.setLayout('page');
-    expect(isOffered()).toBe(false);
-    void run('view.tags');
-    expect(isOffered()).toBe(false);
-  });
-
   it('goes back to the layout from another screen', async () => {
     await workspace.open('a.html.pm');
     void run('view.both');
@@ -172,18 +164,18 @@ describe('views', () => {
 
   it('puts the side bar away for a page, and back as it was', async () => {
     await workspace.open('a.html.pm');
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
     void run('view.both');
-    expect(showsSideBar(state())).toBe(false);
+    expect(showsSideBar()).toBe(false);
     void run('view.sideBar');
     void run('view.both');
     void run('view.sideBar');
-    expect(showsSideBar(state())).toBe(false);
+    expect(showsSideBar()).toBe(false);
     void run('view.both');
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
     void run('view.sideBar');
     void run('view.tags');
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
   });
 
   it('is calm while someone types, until they turn to something else', async () => {
@@ -195,7 +187,7 @@ describe('views', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     void run('view.sideBar'); // is there, but not to be seen
     expect(state().isCalm).toBe(false);
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
     for (const id of ['view.sideBar', 'view.both', 'view.tags', 'view.server'] as const) {
       workspace.setCalm(true);
       void run(id);
@@ -205,21 +197,72 @@ describe('views', () => {
 
   it('has room for one thing on a narrow screen', async () => {
     workspace.setNarrow(true);
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
     await workspace.open('a.html.pm');
-    expect(showsSideBar(state())).toBe(false);
+    expect(showsSideBar()).toBe(false);
     workspace.setLayout('both');
     expect(layout()).toBe('text');
     void run('view.sideBar');
     void run('view.page');
     expect(layout()).toBe('page');
-    expect(showsSideBar(state())).toBe(false);
+    expect(showsSideBar()).toBe(false);
     void run('view.tags');
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
     workspace.showTag('#em');
-    expect(showsSideBar(state())).toBe(false);
+    expect(showsSideBar()).toBe(false);
     workspace.setNarrow(false);
-    expect(showsSideBar(state())).toBe(true);
+    expect(showsSideBar()).toBe(true);
+  });
+
+  it('has nothing around a maximized text but what someone reaches for', async () => {
+    await workspace.open('a.html.pm');
+    void run('view.maximize');
+    expect(showsSideBar()).toBe(false);
+    expect(inFront()).toBeNull();
+    workspace.peekAt('tabs');
+    expect(inFront()).toBe('tabs');
+    void run('view.sideBar');
+    expect(inFront()).toBe('sideBar');
+    void run('view.sideBar');
+    expect(inFront()).toBeNull();
+
+    workspace.peekAt('sideBar');
+    workspace.setCalm(true); // typing
+    expect(inFront()).toBeNull();
+    void run('view.both');
+    expect(layout()).toBe('both');
+    expect(inFront()).toBeNull();
+
+    // Other screens need the side bar and the tabs, and so does an empty one
+    void run('view.tags');
+    expect(inFront()).toBeUndefined();
+    expect(showsSideBar()).toBe(true);
+    void run('view.write');
+    await workspace.open('a.html.pm');
+    void run('view.maximize');
+    expect(inFront()).toBeUndefined();
+    expect(showsSideBar()).toBe(true);
+  });
+
+  it('puts away what covers a narrow maximized text once something is chosen', async () => {
+    workspace.setNarrow(true);
+    await workspace.open('a.html.pm');
+    void run('view.maximize');
+    workspace.peekAt('sideBar');
+    await workspace.open('b.txt');
+    expect(inFront()).toBeNull();
+  });
+
+  it('offers to focus on a paragraph only where there are some', async () => {
+    const isOffered = () => getCommand('view.focus').isEnabled(workspace);
+    expect(isOffered()).toBe(false);
+    await workspace.open('a.html.pm');
+    expect(isOffered()).toBe(true);
+    workspace.setLayout('page');
+    expect(isOffered()).toBe(false);
+    workspace.setLayout('text');
+    state().document?.edit('#lang racket\n'); // whatever its name says
+    expect(isOffered()).toBe(false);
   });
 });
 

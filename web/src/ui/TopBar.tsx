@@ -9,10 +9,11 @@ import { useStore } from './useStore';
 /** The open documents, and how to look at the one in front. */
 export function TopBar({ workspace }: { workspace: Workspace }) {
   const state = useStore(workspace.state);
-  const { screen, tabs, document, page, isPlain } = state;
+  const settings = useStore(workspace.settings);
+  const { screen, tabs, document, page } = state;
   const layout = shownLayout(state);
   const labels = distinctNames(tabs.map(({ path }) => path));
-  const isListShown = showsSideBar(state);
+  const isListShown = showsSideBar(state, settings) || state.peek === 'sideBar';
   const isWriting = screen === 'write';
   return (
     <header className="top">
@@ -26,8 +27,11 @@ export function TopBar({ workspace }: { workspace: Workspace }) {
         ))}
       </div>
       <ServerStatus workspace={workspace} />
-      {getCommand('view.source').isEnabled(workspace) && (
-        <IconButton id="view.source" workspace={workspace} icon="code" isOn={isPlain} />
+      {getCommand('view.focus').isEnabled(workspace) && (
+        <IconButton id="view.focus" workspace={workspace} icon="focus" isOn={settings.focus} />
+      )}
+      {getCommand('view.maximize').isEnabled(workspace) && (
+        <IconButton id="view.maximize" workspace={workspace} icon="maximize" isOn={settings.maximize} />
       )}
       {isWriting && page && (
         <div className="modes" role="group" aria-label="View">
@@ -63,7 +67,7 @@ const STATUS: Record<ServerState['status'], string> = {
   stopped: 'Server stopped',
 };
 
-function ServerStatus({ workspace }: { workspace: Workspace }) {
+export function ServerStatus({ workspace }: { workspace: Workspace }) {
   const { status } = useStore(workspace.server.state);
   return <p className="server-status" data-status={status} role="status">{STATUS[status]}</p>;
 }

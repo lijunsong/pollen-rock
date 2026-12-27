@@ -1,5 +1,6 @@
 import type { Command, Node } from './parser';
-import { isDefaultTemplate, nameOf, outputsOf } from './paths';
+import { isDefaultTemplate, isPage, nameOf, outputsOf } from './paths';
+import { lineStart } from './positions';
 
 /** What a file is written in: one of Pollen's dialects, the text of a template, Racket code, or null for anything else. */
 export type Dialect = 'markup' | 'markdown' | 'preprocessor' | 'pagetree' | 'template' | 'racket' | null;
@@ -24,6 +25,11 @@ export function dialectOf(path: string, text: string): Dialect {
   const lang = /^\s*#lang\s+(\S+)/.exec(text)?.[1];
   if (lang === undefined || lang === 'pollen') return usual;
   return BY_LANG.get(lang) ?? 'racket';
+}
+
+/** Whether a source is text to write, and not code, whatever its name says. */
+export function isProse(path: string, dialect: Dialect): boolean {
+  return (isPage(path) || /\.(?:md|txt)$/.test(path)) && dialect !== 'racket';
 }
 
 /** Whether the command character starts a command in it. */
@@ -100,7 +106,7 @@ export function hostText(text: string, nodes: readonly Node[], { isProse }: { is
       const { content } = node.body;
       const inner = text.slice(node.body.from, content.from - 1); // "|" in "|{a |◊b{c}}|"
       // Four spaces at the start of a line would make it code in Markdown
-      const isIndent = isProse && text.slice(text.lastIndexOf('\n', node.from - 1) + 1, node.from).trim() === ''
+      const isIndent = isProse && text.slice(lineStart(text, node.from), node.from).trim() === ''
         && /^[^\n]*\S/.test(text.slice(content.from, node.to));
       replace(content.from, isIndent ? content.from - node.from - 1 : 0);
       node.children.filter(({ from }) => from >= content.from).forEach((child) => { visit(child, inner); });

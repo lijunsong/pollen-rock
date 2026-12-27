@@ -23,7 +23,7 @@ type Width = (typeof WIDTHS)[number]['value'];
 const SELECTED = 'data-pollen-rock-selected';
 
 const STYLE = `
-  [${SELECTED}]{background-color:#FFDD77!important;color:#1D2A24!important;scroll-margin:80px}
+  [${SELECTED}]{background-color:#FFDD77!important;color:#1F2120!important;scroll-margin:80px}
   ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px;scroll-margin:80px}`;
 
 /** The output of a source beside its text, or alone. Then there is room to look at a page as on other screens. */

@@ -45,11 +45,6 @@ export function isPage(path: string): boolean {
   return /\.pmd?$/.test(path);
 }
 
-/** Whether a file is mostly text to read, and not code. */
-export function isProse(path: string): boolean {
-  return isPage(path) || /\.(?:md|txt)$/.test(path);
-}
-
 /** Whether Pollen finds this template without being told its name. */
 export function isDefaultTemplate(path: string): boolean {
   return nameOf(path).startsWith('template.');

@@ -12,12 +12,12 @@ import { tags } from '@lezer/highlight';
 import { argumentsOf } from '../core/args';
 import { currentTrace, type DocumentSession } from '../core/document';
 import { draftOf, firstChoice, helpAt, nextStop, type Help, type Suggestion } from '../core/help';
+import { isHeading } from '../core/headings';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
-import { dialectOf, hasCommands, type Dialect } from '../core/languages';
-import { lookFor, type Look } from '../core/looks';
-import { allCommands, commandFrom, commandsAt, parse, type Command, type ParseResult } from '../core/parser';
-import { applyChange, difference, read, type Span } from '../core/positions';
-import { isPage, isProse } from '../core/paths';
+import { dialectOf, hasCommands, isProse, type Dialect } from '../core/languages';
+import { allCommands, commandFrom, commandsAt, markupOf, parse, type Command, type ParseResult } from '../core/parser';
+import { applyChange, difference, paragraphAround, read, type Span } from '../core/positions';
+import { isPage } from '../core/paths';
 import { analyse, TagIndex } from '../core/tags';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
@@ -34,15 +34,19 @@ interface Context {
   /** Where the command whose details are shown starts. */
   readonly selected: number | null;
   readonly index: TagIndex;
-  readonly looks: ReadonlyMap<string, Look | null>;
-  /** Show a page like code. */
-  readonly isPlain: boolean;
+  /** By the id of a tag. */
+  readonly headings: ReadonlyMap<string, boolean>;
+  /** All but the paragraph with the cursor steps back. */
+  readonly isFocused: boolean;
 }
 
 const setContext = StateEffect.define<Context>();
 
 const contextField = StateField.define<Context>({
-  create: () => ({ path: '', dialect: null, commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()), looks: new Map(), isPlain: false }),
+  create: () => ({
+    path: '', dialect: null, commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()),
+    headings: new Map(), isFocused: false,
+  }),
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(setContext)) return effect.value;
     if (!transaction.docChanged) return value;
@@ -77,30 +81,31 @@ const definitionsField = StateField.define<readonly Span[]>({
   },
 });
 
+const markOf = ({ from, to }: Span, name: string): Range<Decoration>[] =>
+  from < to ? [Decoration.mark({ class: name }).range(from, to)] : [];
+
 const marks = EditorView.decorations.compute([parseField, definitionsField, contextField], (state) => {
   const found: Range<Decoration>[] = [];
   const mark = (span: Span, name: string) => {
-    const to = Math.min(span.to, state.doc.length);
-    if (span.from < to) found.push(Decoration.mark({ class: name }).range(span.from, to));
+    found.push(...markOf({ from: span.from, to: Math.min(span.to, state.doc.length) }, name));
   };
   const text = state.doc.toString();
-  const { errors, selected, path, dialect, index, looks } = state.field(contextField);
+  const { errors, selected, path, dialect, index, headings } = state.field(contextField);
   const parsed = state.field(parseField);
   for (const span of syntaxOf(parsed.nodes)) mark(span, 'pr-code');
   if (hasCommands(dialect)) for (const token of tokensOf(text, parsed.nodes)) mark(token, `pr-${token.kind}`);
   else if (dialect === 'racket') for (const token of racketTokens(text)) mark(token, `pr-${token.kind}`);
 
-  const known = new Map<string, Look | null>(); // looked up once, not for each of thousands
-  const lookOf = (name: string) => {
-    let look = known.get(name);
-    if (look === undefined) known.set(name, look = lookFor(name, path, looks, index));
-    return look;
+  const known = new Map<string, boolean>(); // looked up once, not for each of thousands
+  const makesHeading = (name: string) => {
+    const makes = known.get(name) ?? isHeading(name, path, headings, index);
+    known.set(name, makes);
+    return makes;
   };
-  const isStyled = isDrawnAsProse(state.field(contextField));
+  const isText = isProse(path, dialect);
   for (const command of allCommands(parsed.nodes)) {
     const { head, body } = command;
-    const look = isStyled && head && body && lookOf(read(text, head));
-    if (look) mark(body.content, `look-${look}`);
+    if (isText && head && body && makesHeading(read(text, head))) mark(body.content, 'pr-heading');
     const name = nameOf(state, command);
     if (name) mark(name, command.from === selected ? 'pr-open pr-chosen' : 'pr-open');
   }
@@ -110,25 +115,33 @@ const marks = EditorView.decorations.compute([parseField, definitionsField, cont
   return Decoration.set(found, true);
 });
 
-/** The command and the value that the cursor is in. Apart from the other marks, which are more work than each move is worth. */
+/** The tag and the value that the cursor is in. Apart from the other marks, which are more work than each move is worth. */
 const editing = EditorView.decorations.compute([parseField, 'selection'], (state) => {
   const { from, to } = state.selection.main;
   const command = commandsAt(state.field(parseField), from).at(-1);
   if (!command) return Decoration.none;
   const argument = argumentsOf(state.doc.toString(), command).find(({ kind, span }) =>
     kind === 'string' && span.from <= from && to <= span.to);
-  const here = Decoration.mark({ class: 'pr-here' }).range(command.from, command.to);
-  if (!argument || argument.span.from === argument.span.to) return Decoration.set(here);
-  return Decoration.set([here, Decoration.mark({ class: 'pr-editing' }).range(argument.span.from, argument.span.to)], true);
+  const here = markupOf(command).flatMap((span) => markOf(span, 'pr-here'));
+  return Decoration.set(argument ? [...here, ...markOf(argument.span, 'pr-editing')] : here, true);
 });
 
-/** Prose is set like a book: the style sheet does the rest. */
-const appearance = EditorView.editorAttributes.compute([contextField], (state) =>
-  isDrawnAsProse(state.field(contextField)) ? { class: 'prose' } : {});
+/** The lines that stay while the others step back. */
+const focus = EditorView.decorations.compute(['doc', 'selection', contextField], (state) => {
+  if (!state.field(contextField).isFocused) return Decoration.none;
+  const { from, to } = paragraphAround(state.doc.toString(), state.selection.main);
+  const lines: Range<Decoration>[] = [];
+  for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
+    lines.push(Decoration.line({ class: 'pr-near' }).range(line.from));
+    if (line.to >= to) return Decoration.set(lines);
+  }
+});
 
-function isDrawnAsProse({ path, dialect, isPlain }: Context): boolean {
-  return !isPlain && isProse(path) && dialect !== 'racket';
-}
+/** The style sheet does the rest. */
+const appearance = EditorView.editorAttributes.compute([contextField], (state) => {
+  const { path, dialect, isFocused } = state.field(contextField);
+  return { class: `${isProse(path, dialect) ? 'prose' : ''}${isFocused ? ' focused' : ''}` };
+});
 
 /** The first line, which says that this is Pollen. Needed, but not worth reading. */
 const languageLine = EditorView.decorations.compute(['doc'], (state) =>
@@ -172,11 +185,7 @@ const colours = HighlightStyle.define([
   { tag: [tags.keyword, tags.tagName, tags.propertyName, tags.attributeName, tags.meta], class: 'host-keyword' },
   { tag: [tags.literal, tags.attributeValue, tags.atom, tags.monospace, tags.url], class: 'host-string' },
   { tag: [tags.comment, tags.processingInstruction], class: 'host-comment' },
-  { tag: tags.heading1, class: 'host-strong look-h1' },
-  { tag: tags.heading2, class: 'host-strong look-h2' },
-  { tag: tags.heading3, class: 'host-strong look-h3' },
-  { tag: [tags.heading, tags.strong], class: 'host-strong' },
-  { tag: tags.emphasis, class: 'host-emphasis' },
+  { tag: tags.heading, class: 'host-heading' },
 ]);
 const language = new Compartment();
 
@@ -247,15 +256,16 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
     const state = session.state.get();
     const change = difference(view.state.doc.toString(), state.text);
     if (change) view.dispatch({ changes: change }); // the file was loaded again, or a detail was changed
+    const dialect = dialectOf(state.path, state.text);
     const context: Context = {
       path: state.path,
-      dialect: dialectOf(state.path, state.text),
+      dialect,
       commandChar: state.commandChar,
       errors: currentTrace(state)?.error?.spans ?? [],
       selected: state.selected,
       index: workspace.library.state.get().index,
-      looks: workspace.looks.state.get(),
-      isPlain: workspace.state.get().isPlain,
+      headings: workspace.headings.state.get(),
+      isFocused: isProse(state.path, dialect) && workspace.settings.get().focus,
     };
     if (!sameContext(view.state.field(contextField), context)) view.dispatch({ effects: setContext.of(context) });
     followLanguage(context);
@@ -267,7 +277,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
   followSession();
   view.focus();
   if (goal !== before?.goal) goToGoal();
-  const sources = [session.state, workspace.library.state, workspace.looks.state, workspace.state];
+  const sources = [session.state, workspace.library.state, workspace.headings.state, workspace.settings];
   const unsubscribe = sources.map((source) => source.subscribe(followSession));
 
   return {
@@ -290,6 +300,7 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
     cardHost,
     Prec.low(editing), // around the marks, which look different in it
     marks,
+    focus,
     card,
     appearance,
     languageLine,
@@ -501,8 +512,8 @@ function sameContext(a: Context, b: Context): boolean {
     a.commandChar === b.commandChar &&
     a.selected === b.selected &&
     a.index === b.index &&
-    a.looks === b.looks &&
-    a.isPlain === b.isPlain &&
+    a.headings === b.headings &&
+    a.isFocused === b.isFocused &&
     (a.errors === b.errors || (a.errors.length === 0 && b.errors.length === 0))
   );
 }

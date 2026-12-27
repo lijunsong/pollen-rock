@@ -1,7 +1,7 @@
 import type { DocumentPreviewParams } from '../protocol/messages';
 import { argumentsOf, namesOf, type Argument } from './args';
 import { commandsAt, parse, type Command } from './parser';
-import { applyChange, toCodePoints, type Span } from './positions';
+import { applyChange, lineEnd, lineStart, toCodePoints, type Span } from './positions';
 import { argumentNames, valuesOf, type Tag, type TagIndex } from './tags';
 
 /** What to offer at the cursor, all of it taken from what the project already does. */
@@ -48,7 +48,7 @@ export function helpAt(text: string, selected: Span, context: HelpContext): Help
 
 function tagHelp(text: string, { from, to }: Span, { commandChar, index, path }: HelpContext): Help | null {
   if (from !== to) return null;
-  const line = text.slice(text.lastIndexOf('\n', from - 1) + 1, from);
+  const line = text.slice(lineStart(text, from), from);
   const at = line.lastIndexOf(commandChar);
   const typed = line.slice(at + commandChar.length);
   if (at < 0 || /[\s()[\]{}"',;|`]/.test(typed)) return null;
@@ -155,8 +155,8 @@ export type Draft = Pick<DocumentPreviewParams, 'text' | 'example'>;
 export function draftOf(text: string, help: Help, { insert }: Suggestion, commandChar: string): Draft {
   const { from, to } = help.command ?? { from: help.from - commandChar.length, to: help.to };
   const source = applyChange(text.slice(from, to), { from: help.from - from, to: help.to - from, insert });
-  const before = text.slice(text.lastIndexOf('\n', from - 1) + 1, from);
-  const after = /^[^\n]*/.exec(text.slice(to))?.[0] ?? '';
+  const before = text.slice(lineStart(text, from), from);
+  const after = text.slice(to, lineEnd(text, to));
   return {
     text: applyChange(text, { from, to, insert: '' }),
     example: { source, at: toCodePoints(text, from), inline: (before + after).trim() !== '' },

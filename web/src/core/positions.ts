@@ -62,3 +62,22 @@ export function rangeToSpan(text: string): (range: Range) => Span {
   };
   return ([from, to]) => ({ from: convert(from), to: convert(to) });
 }
+
+export function lineStart(text: string, position: number): number {
+  return position === 0 ? 0 : text.lastIndexOf('\n', position - 1) + 1; // it takes a negative start for 0
+}
+
+export function lineEnd(text: string, position: number): number {
+  const end = text.indexOf('\n', position);
+  return end < 0 ? text.length : end;
+}
+
+/** The lines around a span, up to the next empty ones. An empty line is on its own. */
+export function paragraphAround(text: string, { from, to }: Span): Span {
+  const isEmpty = (position: number) => text.slice(lineStart(text, position), lineEnd(text, position)).trim() === '';
+  let start = lineStart(text, from);
+  let end = lineEnd(text, to);
+  if (!isEmpty(from)) while (start > 0 && !isEmpty(start - 1)) start = lineStart(text, start - 1);
+  if (!isEmpty(to)) while (end < text.length && !isEmpty(end + 1)) end = lineEnd(text, end + 1);
+  return { from: start, to: end };
+}

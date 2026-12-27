@@ -52,7 +52,7 @@ const NOTATIONS: readonly (readonly [string, RegExp])[] = [
 ];
 
 /** The element that Markdown or HTML makes, if it makes one. */
-export function elementIn(source: string): PageElement | null {
+function elementIn(source: string): PageElement | null {
   const trimmed = source.trim();
   const html = /^<([a-z][\w-]*)(?:\s[^>]*)?>([^]*)<\/\1>$/i.exec(trimmed);
   if (html) return { tag: html[1] ?? '', text: (html[2] ?? '').replace(/<[^>]*>|&#?\w+;/g, '') };
