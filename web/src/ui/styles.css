@@ -358,13 +358,16 @@ dialog {
 }
 dialog::backdrop { background: rgb(20 20 20 / 40%); }
 dialog form { display: grid; gap: 16px; padding: 28px; }
-dialog h2:focus-visible { outline: none; } /* it cannot be used, only read from */
 dialog h2 { font-size: 1.3125rem; font-weight: 700; overflow-wrap: anywhere; }
 dialog p { color: var(--soft); overflow-wrap: anywhere; }
 dialog p.problem { color: var(--bad); }
-dialog fieldset { display: grid; gap: 14px; margin: 0; padding: 0; border: 0; }
-dialog fieldset + fieldset { margin-top: 12px; }
-dialog legend { margin-bottom: 10px; padding: 0; color: var(--soft); font-weight: 600; }
+[role='tablist'] { display: flex; gap: 2px; margin: 0 -12px 4px; }
+[role='tab'] { color: var(--soft); font-weight: 600; }
+[role='tab'][aria-selected='true'] { background: var(--pick) !important; color: var(--ink); }
+/* All in one place, so that the dialog is as high as the longest and does not jump */
+.panels { display: grid; }
+.panels > div { grid-area: 1 / 1; display: grid; align-content: start; gap: 14px; }
+.panels > [data-shown='false'] { visibility: hidden; }
 .setting { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .setting > input, .setting > p { grid-column: 1 / -1; }
 .setting > p { font-size: var(--small); }
@@ -376,7 +379,7 @@ dialog input[type='checkbox'] { accent-color: var(--leaf); }
 /* Always in sight, however long the rest is */
 dialog form > footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 12px; margin: -12px 0 -28px; padding: 12px 0 28px; background: var(--panel); }
 dialog form > footer button { font-weight: 600; }
-.kinds { grid-template-columns: 1fr 1fr; gap: 8px; }
+.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
 .kinds label { gap: 0; align-content: start; padding: 9px 13px; border: 1px solid var(--line); border-radius: var(--round-small); cursor: pointer; }
 .kinds label:has(:checked) { border-color: var(--leaf); background: var(--pick); }
 .kinds label:has(:focus-visible) { outline: 2px solid var(--leaf); outline-offset: 2px; }
