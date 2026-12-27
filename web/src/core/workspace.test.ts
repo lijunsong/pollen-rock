@@ -614,4 +614,17 @@ describe('following', () => {
     expect(api.cleaned).toBe(1);
     expect(workspace.server.state.get().status).toBe('running');
   });
+
+  it('renders the project once the cache is reset, and not if that failed', async () => {
+    const steps: string[] = [];
+    vi.spyOn(api, 'render').mockImplementation((start) => { steps.push(start ? 'render' : 'stop'); return Promise.resolve(); });
+    const clean = vi.spyOn(api, 'clean').mockImplementation(() => { steps.push('clean'); return Promise.resolve(); });
+    await run('project.resetAndRender');
+    expect(steps).toEqual(['clean', 'render']);
+    expect(state().screen).toBe('server');
+    clean.mockRejectedValue(new Error('in use'));
+    await run('project.resetAndRender');
+    expect(steps).toEqual(['clean', 'render']);
+    expect(workspace.activity.state.get()[0]?.text).toBe('Could not clean the cache: in use');
+  });
 });

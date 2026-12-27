@@ -43,6 +43,10 @@ export function ServerScreen({ workspace }: { workspace: Workspace }) {
         {rendering?.status === 'running'
           ? <CommandButton id="project.stopRendering" workspace={workspace} className="outlined" />
           : <CommandButton id="project.render" workspace={workspace} className="outlined" />}
+        <p>
+          Pages that Pollen believes to be up to date come from its cache. To render those too:
+          <CommandButton id="project.resetAndRender" workspace={workspace} className="link" />
+        </p>
         {rendering && <Progress rendering={rendering} problems={[...problems]} workspace={workspace} />}
       </article>
       <ActivityList workspace={workspace} />

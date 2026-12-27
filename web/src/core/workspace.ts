@@ -539,6 +539,11 @@ export class Workspace {
     if (await this.server.clean()) await this.restartServer();
   }
 
+  /** Renders every page anew, also those that Pollen believes to be up to date. */
+  async resetAndRender(): Promise<void> {
+    if (await this.server.clean()) await this.server.render();
+  }
+
   async restartServer(): Promise<void> {
     await this.server.restart();
   }
