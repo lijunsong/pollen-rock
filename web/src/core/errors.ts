@@ -11,6 +11,14 @@ export class ApiError extends Error {
   }
 }
 
+/** No answer. What was asked may have been done all the same. */
+export class ConnectionError extends Error {
+  override name = 'ConnectionError';
+  constructor() {
+    super('Cannot reach the server. Is pollen-rock still running?');
+  }
+}
+
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'not_found';
 }
@@ -21,7 +29,5 @@ export function isConflict(error: unknown): boolean {
 }
 
 export function messageOf(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof TypeError) return 'Cannot reach the server. Is pollen-rock still running?';
   return error instanceof Error ? error.message : String(error);
 }

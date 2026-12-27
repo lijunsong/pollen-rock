@@ -11,17 +11,19 @@
                   markup-source? markdown-source? preproc-source? null-source? scribble-source?
                   ->output-path)
          "errors.rkt"
+         "lock.rkt"
          "version.rkt"
+         "watch.rkt"
          "../guard.rkt")
 
-(provide project-list
-         file-read
+(provide file-read
          file-write
+         edit?
+         text-after
          directory-create
          entry-move
          entry-delete
-         buildable?
-         project-lock)
+         buildable?)
 
 ;; A pagetree is a source too, but Pollen does not render it. A null source is
 ;; copied as it is, so there is nothing to run.
@@ -29,33 +31,27 @@
   (-> path-string? boolean?)
   (or (markup-source? path) (markdown-source? path) (preproc-source? path)))
 
-;; "" is the project itself
-(define/contract (project-list path)
-  (-> (or/c "" project-path/c) jsexpr?)
-  (define dir
-    (if (string=? path "") (current-directory) (build-path (current-directory) path)))
-  (unless (directory-exists? dir)
-    (fail 'not_found "no such directory: ~a" path))
-  (hasheq 'entries
-          (for/list ([name (directory-list dir)])
-            (hasheq 'name (path->string name)
-                    'kind (if (directory-exists? (build-path dir name)) "directory" "file")))))
-
-(define/contract (file-read path)
-  (-> project-path/c jsexpr?)
+;; `known`: the version that the client has. If that is still right, it gets no content.
+(define/contract (file-read path [known #f])
+  (->* (project-path/c) ((or/c string? #f)) jsexpr?)
   (unless (file-exists? path)
     (fail 'not_found "no such file: ~a" path))
   (define bytes (file->bytes path))
-  (define content
-    (with-handlers ([exn:fail:contract? (λ (e) (fail 'not_text "not a UTF-8 text file: ~a" path))])
-      (bytes->string/utf-8 bytes)))
-  (hasheq 'content content
-          'version (version-of bytes)
+  (define version (version-of bytes))
+  (hasheq 'content (if (equal? version known) (json-null) (text-of path bytes))
+          'version version
           'buildable (buildable? path)))
 
-;; One change at a time. Otherwise two editors could both pass the version check,
-;; or a file could be saved to its old path while it is being moved.
-(define project-lock (make-semaphore 1))
+(define/contract (text-of path bytes)
+  (-> project-path/c bytes? string?)
+  (with-handlers ([exn:fail:contract? (λ (e) (fail 'not_text "not a UTF-8 text file: ~a" path))])
+    (bytes->string/utf-8 bytes)))
+
+;; Every change to the project goes through here. Clients hear of it at once.
+(define/contract (changing change)
+  (-> (-> any) any/c)
+  (begin0 (exclusively change)
+          (look-soon)))
 
 ;; Pollen's render cache knows a file by its path and its modification time in
 ;; whole seconds. Without a time that was not used before, it would show the old
@@ -80,32 +76,57 @@
   (unless (directory-exists? (or (path-only path) (current-directory)))
     (fail 'not_found "no such directory: ~a" (path-only path))))
 
-(define/contract (file-write path content base-version)
-  (-> project-path/c string? (or/c string? #f) jsexpr?)
-  (define bytes (string->bytes/utf-8 content))
-  (call-with-semaphore
-   project-lock
-   (λ ()
-     (cond
-       [(not base-version) (check-new path)]
-       [(not (file-exists? path)) (fail 'conflict "~a was deleted or moved" path)]
-       [(not (equal? base-version (version-of (file->bytes path))))
-        (fail 'conflict "~a was changed by another program" path)])
-     ;; Writes a temporary file and renames it, so a crash cannot truncate the
-     ;; original. The original's permissions are kept.
-     (define mode (and (file-exists? path) (file-or-directory-permissions path 'bits)))
-     (define old-seconds (file-or-directory-modify-seconds path #f (λ () 0)))
-     (call-with-atomic-output-file path (λ (out temporary) (write-bytes bytes out)))
-     (when mode (file-or-directory-permissions path mode))
-     (touch path old-seconds)))
-  (hasheq 'version (version-of bytes)))
+;; Edit in protocol/schema.json: some of a text, and what to put in its place
+(define/contract (edit? v)
+  (-> any/c boolean?)
+  (and (hash? v)
+       (= (hash-count v) 3)
+       (exact-nonnegative-integer? (hash-ref v 'from #f))
+       (exact-nonnegative-integer? (hash-ref v 'to #f))
+       (<= (hash-ref v 'from) (hash-ref v 'to))
+       (string? (hash-ref v 'insert #f))))
+
+(define/contract (edited text edit)
+  (-> string? edit? string?)
+  (unless (<= (hash-ref edit 'to) (string-length text))
+    (fail 'bad_request "the edit is of a longer text"))
+  (string-append (substring text 0 (hash-ref edit 'from)) (hash-ref edit 'insert) (substring text (hash-ref edit 'to))))
+
+;; The text that an edit of a version gives, or of nothing if that is #f. If the file has
+;; another version by now, the edit would be to the wrong place.
+(define/contract (text-after path base-version edit)
+  (-> project-path/c (or/c string? #f) edit? string?)
+  (define bytes
+    (cond
+      [(not base-version) #""]
+      [(file-exists? path) (file->bytes path)]
+      [else (fail 'conflict "~a was deleted or moved" path)]))
+  (when (and base-version (not (equal? base-version (version-of bytes))))
+    (fail 'conflict "~a was changed by another program" path))
+  (edited (text-of path bytes) edit))
+
+(define/contract (file-write path base-version edit)
+  (-> project-path/c (or/c string? #f) edit? jsexpr?)
+  (hasheq
+   'version
+   (changing
+    (λ ()
+      (unless base-version (check-new path))
+      (define bytes (string->bytes/utf-8 (text-after path base-version edit)))
+      ;; Writes a temporary file and renames it, so a crash cannot truncate the
+      ;; original. The original's permissions are kept.
+      (define mode (and (file-exists? path) (file-or-directory-permissions path 'bits)))
+      (define old-seconds (file-or-directory-modify-seconds path #f (λ () 0)))
+      (call-with-atomic-output-file path (λ (out temporary) (write-bytes bytes out)))
+      (when mode (file-or-directory-permissions path mode))
+      (touch path old-seconds)
+      (version-of bytes)))))
 
 ;; ---------------------------------------------------------------- entries
 
 (define/contract (directory-create path)
   (-> project-path/c jsexpr?)
-  (call-with-semaphore
-   project-lock
+  (changing
    (λ ()
      (check-new path)
      (make-directory path)))
@@ -113,8 +134,7 @@
 
 (define/contract (entry-move from to delete-output?)
   (-> project-path/c project-path/c boolean? jsexpr?)
-  (call-with-semaphore
-   project-lock
+  (changing
    (λ ()
      (check-exists from)
      (when (string-prefix? to (string-append from "/"))
@@ -138,8 +158,7 @@
 ;; Permanent. A link is deleted, not what it points to.
 (define/contract (entry-delete path delete-output?)
   (-> project-path/c boolean? jsexpr?)
-  (call-with-semaphore
-   project-lock
+  (changing
    (λ ()
      (check-exists path)
      (when delete-output? (delete-output-of path))
@@ -179,31 +198,43 @@
   (define (failure thunk)
     (with-handlers ([rpc-error? rpc-error-code]) (thunk) #f))
 
+  ;; Writes all of a text, as a client does that has the version `base`
+  (define (write path text [base #f])
+    (define length (if base (string-length (file->string path)) 0))
+    (hash-ref (file-write path base (hasheq 'from 0 'to length 'insert text)) 'version))
+
   (parameterize ([current-directory root])
     (test-case
-     "write, read and list"
+     "write and read"
      (make-directory "dir")
-     (define version (hash-ref (file-write "dir/a.html.pm" "one ◊" #f) 'version))
+     (define version (write "dir/a.html.pm" "one ◊"))
      (check-equal? (file-read "dir/a.html.pm")
                    (hasheq 'content "one ◊" 'version version 'buildable #t))
-     (check-equal? (hash-ref (project-list "") 'entries)
-                   (list (hasheq 'name "dir" 'kind "directory"))))
+     (check-equal? (hash-ref (file-read "dir/a.html.pm" version) 'content) (json-null) "known already"))
+
+    (test-case
+     "an edit of a part"
+     (define version (write "edit.txt" "😀 one\r\ntwo"))
+     (define (edit from to insert) (file-write "edit.txt" version (hasheq 'from from 'to to 'insert insert)))
+     (check-equal? (failure (λ () (edit 0 100 ""))) 'bad_request)
+     (check-equal? (hash-ref (edit 2 7 "1\n") 'version) (version-of (file->bytes "edit.txt")))
+     (check-equal? (file->string "edit.txt") "😀 1\ntwo"))
 
     (test-case
      "a write must know what it replaces"
-     (define version (hash-ref (file-write "b.txt" "one" #f) 'version))
-     (check-equal? (failure (λ () (file-write "b.txt" "two" #f))) 'conflict)
-     (file-write "b.txt" "two" version)
-     (check-equal? (failure (λ () (file-write "b.txt" "three" version))) 'conflict)
-     (check-equal? (failure (λ () (file-write "gone.txt" "x" version))) 'conflict)
+     (define version (write "b.txt" "one"))
+     (check-equal? (failure (λ () (write "b.txt" "two"))) 'conflict)
+     (write "b.txt" "two" version)
+     (check-equal? (failure (λ () (write "b.txt" "three" version))) 'conflict)
+     (check-equal? (failure (λ () (file-write "gone.txt" version (hasheq 'from 0 'to 0 'insert "x")))) 'conflict)
      (check-equal? (file->string "b.txt") "two"))
 
     (test-case
      "every write is a second newer, for Pollen's cache"
      (define (seconds) (file-or-directory-modify-seconds "c.txt"))
-     (define version (hash-ref (file-write "c.txt" "one" #f) 'version))
+     (define version (write "c.txt" "one"))
      (define before (seconds))
-     (file-write "c.txt" "two" version)
+     (write "c.txt" "two" version)
      (check-true (> (seconds) before)))
 
     (test-case

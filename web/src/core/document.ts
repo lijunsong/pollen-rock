@@ -1,19 +1,21 @@
-import type { FileReadResult } from '../protocol/messages';
+import type { Build, DocumentPreviewParams, FileReadResult, FileState, FinishedBuild } from '../protocol/messages';
 import type { Api } from './api';
-import { isConflict, isNotFound, messageOf } from './errors';
+import { ConnectionError, isConflict, isNotFound, messageOf } from './errors';
 import { commandFrom, DEFAULT_COMMAND_CHAR, parse, type Command } from './parser';
 import { outputKind, type OutputKind } from './paths';
-import { applyChange, difference, type Change, type Span } from './positions';
+import { applyChange, difference, editBetween, spanOf, type Change, type Place, type Span } from './positions';
 import { Store } from './store';
-import { TraceBuilder, type Trace } from './trace';
+import { runningTrace, traceOf, type Trace } from './trace';
 
 const AUTOSAVE_DELAY = 800;
-const TRACE_REFRESH_DELAY = 30;
+/** After a save that got no answer. The first sign of a connection also makes it try again. */
+const RETRY_DELAY = 3000;
 
 export type SaveState =
   | { readonly kind: 'saved' | 'unsaved' | 'saving' }
   /** Someone else changed or removed the file. Nothing is written until the user decides. */
-  | { readonly kind: 'conflict' | 'failed'; readonly message: string };
+  | { readonly kind: 'conflict'; readonly message: string }
+  | { readonly kind: 'failed'; readonly message: string; readonly isOffline: boolean };
 
 export interface DocumentState {
   readonly path: string;
@@ -43,35 +45,55 @@ export interface Preview {
   readonly kind: OutputKind;
   /** What is in it, if it can only be shown as text. Null if it is not text either. */
   readonly text: string | null;
-  /** Goes up each time the output was rendered again. */
-  readonly revision: number;
+  /** Another one each time the output was rendered again. */
+  readonly version: string;
+}
+
+/** What a session has to tell. */
+export interface DocumentEvents {
+  /** It ran, and this is what came of it. */
+  onBuilt?(document: DocumentSession, trace: Trace): void;
+  /** Another program changed it. */
+  onReloaded?(document: DocumentSession): void;
 }
 
 let nextId = 0;
 
 /**
- * One open file: edits are saved shortly after typing stops, and each save of a
- * Pollen document is followed by a build.
+ * One open file. Edits are saved shortly after typing stops, as the difference to what is on
+ * disk. The server then runs it, if it is a Pollen document, and `follow` hears of that.
  */
 export class DocumentSession {
   /** Stays the same when the file is renamed. */
   readonly id = nextId++;
   readonly state: Store<DocumentState>;
   #version: string | null = null;
-  /** What we know to be on disk. Null when that is to be replaced whatever it is. */
+  /** What is on disk at that version. */
+  #disk = '';
+  /** The same, as the editor shows it. Null when that is to be replaced whatever it is. */
   #savedText: string | null = '';
   #lineBreak = '\n';
+  /** What was sent, but may not have arrived. */
+  readonly #sent = new Set<string>();
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<boolean> | null = null;
-  #build: AbortController | null = null;
+  /** The file as the server last saw it. Undefined if it did not say, null if there was none. */
+  #seen: FileState | null | undefined;
+  /** The one of these that we caught up with. */
+  #known: string | null | undefined;
+  #isCatchingUp = false;
+  #build: Build | null = null;
+  /** One that does not count anymore, until there is a new one. */
+  #outdated: Build | null = null;
+  /** What `onBuilt` was last told of. */
+  #told = '';
   #closed = false;
-  #revision = 0;
 
   constructor(
     path: string,
-    readonly api: Api,
-    /** Called after each build that was not replaced by a later one. */
-    readonly onBuilt: (document: DocumentSession, trace: Trace) => void = () => undefined,
+    readonly api: Pick<Api, 'read' | 'write'>,
+    readonly events: DocumentEvents = {},
+    commandChar = DEFAULT_COMMAND_CHAR,
   ) {
     this.state = new Store<DocumentState>({
       path,
@@ -80,7 +102,7 @@ export class DocumentSession {
       text: '',
       save: { kind: 'saved' },
       buildable: false,
-      commandChar: DEFAULT_COMMAND_CHAR,
+      commandChar,
       targets: [],
       target: null,
       trace: null,
@@ -94,72 +116,113 @@ export class DocumentSession {
     return this.state.get().path;
   }
 
+  // ------------------------------------------------------------ reading
+
   /** Reads the file from disk, dropping any unsaved edits. */
   async load(): Promise<void> {
     clearTimeout(this.#saveTimer);
     try {
-      const result = await this.api.read(this.path);
+      const { content, version, buildable } = await this.api.read(this.path);
       if (this.#closed) return;
-      this.#show(result);
+      this.#show(content ?? '', version, buildable);
     } catch (error) {
-      if (!this.#closed) this.state.update({ phase: 'failed', message: messageOf(error) });
+      if (this.#closed) return;
+      this.state.update({ phase: 'failed', message: messageOf(error) });
+      if (error instanceof ConnectionError) this.#known = undefined; // the next news is another chance
     }
+    void this.#catchUp();
   }
 
   /** What is on disk, or null if the file is gone. */
-  async #readIfThere(): Promise<FileReadResult | null> {
+  async #readIfThere(known: string | null = null): Promise<FileReadResult | null> {
     try {
-      return await this.api.read(this.path);
+      return await this.api.read(this.path, known);
     } catch (error) {
       if (isNotFound(error)) return null;
       throw error;
     }
   }
 
-  /** Puts what was read in the editor, and builds it. */
-  #show({ content, version, buildable }: FileReadResult): void {
+  /** Remembers what is on disk. */
+  #learn(content: string, version: string | null): void {
     this.#version = version;
+    this.#disk = content;
+    this.#sent.clear();
+  }
+
+  /** Puts what was read in the editor. */
+  #show(content: string, version: string, buildable: boolean): void {
+    this.#learn(content, version);
     this.#lineBreak = content.includes('\r\n') ? '\r\n' : '\n';
-    const text = content.replace(/\r\n?/g, '\n');
+    const text = asShown(content);
     this.#savedText = text;
     const selected = this.#selectedAfter(text);
     this.state.update({ phase: 'ready', message: null, text, selected, save: { kind: 'saved' }, buildable });
-    void this.build();
+    this.#showBuild();
+  }
+
+  /** What the server says about this file: as it is on disk, and what became of it. Undefined if it does not say. */
+  follow(file: FileState | null | undefined, build: Build | undefined): void {
+    this.#seen = file;
+    if (build && build !== this.#build && build !== this.#outdated) {
+      this.#build = build;
+      this.#showBuild();
+    }
+    const { save } = this.state.get();
+    if (save.kind === 'failed' && save.isOffline) void this.save();
+    void this.#catchUp();
   }
 
   /**
-   * Catches up with the disk after another program may have changed the file.
-   * Edits are never dropped: if there are any, saving them reports the conflict.
-   * Resolves to true if there was something new, which is then also built.
+   * Loads what another program changed. Edits are never dropped: if there are any,
+   * saving them reports the conflict.
    */
-  async sync(): Promise<boolean> {
+  async #catchUp(): Promise<void> {
+    if (this.#isCatchingUp) return;
+    this.#isCatchingUp = true;
+    while (await this.#catchUpOnce());
+    this.#isCatchingUp = false;
+  }
+
+  /** True if there may be more. */
+  async #catchUpOnce(): Promise<boolean> {
     while (this.#saving) await this.#saving;
-    if (this.state.get().phase === 'failed') {
+    const isBusy = () => this.#closed || this.isDirty() || this.#saving !== null;
+    const seen = this.#seen;
+    const { path } = this;
+    if (seen === undefined || this.#known === (seen?.stamp ?? null) || isBusy()) return false;
+    const { phase, save } = this.state.get();
+    if (phase === 'loading') return false; // `load` calls this again
+    this.#known = seen?.stamp ?? null;
+    if (phase === 'failed') {
       await this.load();
       return this.state.get().phase === 'ready';
     }
-    const busy = () => this.#closed || this.isDirty() || this.#saving !== null || this.state.get().phase !== 'ready';
-    if (busy()) return false;
-    const { path } = this;
-    let disk: FileReadResult | null;
+    const settle = () => { if (save.kind !== 'saved') this.state.update({ save: { kind: 'saved' } }); };
+    if (seen?.version === this.#version) {
+      settle(); // it may have been gone for a while
+      return true;
+    }
     try {
-      disk = await this.#readIfThere();
+      // The server may have looked before our last save, so this can turn out to be nothing
+      const disk = await this.#readIfThere(this.#version);
+      if (path !== this.path || isBusy()) return true;
+      if (!disk) {
+        this.state.update({ save: { kind: 'conflict', message: `${path} was deleted or moved` } });
+      } else if (disk.content === null) {
+        settle();
+      } else {
+        this.#show(disk.content, disk.version, disk.buildable);
+        this.events.onReloaded?.(this);
+      }
+      return true;
     } catch {
-      return false; // it will be tried again
-    }
-    if (busy() || path !== this.path) return false;
-    if (!disk) {
-      this.state.update({ save: { kind: 'conflict', message: `${path} was deleted or moved` } });
+      this.#known = undefined;
       return false;
     }
-    if (disk.version === this.#version) {
-      // It may have been gone for a while. After our own saves there is nothing to say.
-      if (this.state.get().save.kind !== 'saved') this.state.update({ save: { kind: 'saved' } });
-      return false;
-    }
-    this.#show(disk);
-    return true;
   }
+
+  // ------------------------------------------------------------ editing
 
   edit(text: string): void {
     const { phase, save } = this.state.get();
@@ -167,8 +230,7 @@ export class DocumentSession {
     this.state.update({ text, selected: this.#selectedAfter(text) });
     if (save.kind === 'conflict') return;
     if (save.kind !== 'saving') this.state.update({ save: { kind: 'unsaved' } });
-    clearTimeout(this.#saveTimer);
-    this.#saveTimer = setTimeout(() => void this.save(), AUTOSAVE_DELAY);
+    this.#saveIn(AUTOSAVE_DELAY);
   }
 
   change(change: Change): void {
@@ -180,8 +242,8 @@ export class DocumentSession {
     this.state.update({ selected: position });
   }
 
-  goTo({ from, to }: Span): void {
-    this.state.update({ goal: { from, to } });
+  goTo(goal: Span | Place): void {
+    this.state.update({ goal: 'line' in goal ? spanOf(this.state.get().text, goal) : { from: goal.from, to: goal.to } });
   }
 
   #selectedAfter(text: string): number | null {
@@ -192,69 +254,83 @@ export class DocumentSession {
     return selected === change.from ? selected : null; // it was replaced
   }
 
+  // ------------------------------------------------------------ saving
+
   isDirty(): boolean {
     return this.state.get().phase === 'ready' && this.state.get().text !== this.#savedText;
+  }
+
+  #asSaved(text: string): string {
+    return text.replaceAll('\n', this.#lineBreak);
+  }
+
+  /** How a text differs from what is on disk. */
+  changesTo(text: string): Pick<DocumentPreviewParams, 'baseVersion' | 'edit'> {
+    return { baseVersion: this.#version, edit: editBetween(this.#disk, this.#asSaved(text)) };
+  }
+
+  #saveIn(delay: number): void {
+    clearTimeout(this.#saveTimer);
+    this.#saveTimer = setTimeout(() => void this.save(), delay);
   }
 
   /** Resolves to true once everything typed so far is on disk. */
   save(): Promise<boolean> {
     clearTimeout(this.#saveTimer);
-    this.#saving ??= this.#saveUntilClean().finally(() => (this.#saving = null));
+    this.#saving ??= this.#saveUntilClean().finally(() => {
+      this.#saving = null;
+      void this.#catchUp();
+    });
     return this.#saving;
   }
 
   async #saveUntilClean(): Promise<boolean> {
-    if (!this.isDirty()) return true;
-    if (this.state.get().save.kind === 'conflict') return false;
+    const { save } = this.state.get();
+    if (!this.isDirty()) {
+      if (save.kind === 'unsaved' || save.kind === 'failed') this.state.update({ save: { kind: 'saved' } });
+      return true;
+    }
+    if (save.kind === 'conflict') return false;
     while (this.isDirty()) {
       const { text } = this.state.get();
       this.state.update({ save: { kind: 'saving' } });
       try {
-        const content = text.replaceAll('\n', this.#lineBreak);
-        this.#version = (await this.api.write(this.path, content, this.#version)).version;
+        await this.#write(this.#asSaved(text));
         this.#savedText = text;
+        this.#showBuild();
       } catch (error) {
-        const kind = isConflict(error) ? 'conflict' : 'failed';
-        this.state.update({ save: { kind, message: messageOf(error) } });
+        const isOffline = error instanceof ConnectionError;
+        const message = messageOf(error);
+        this.state.update({ save: isConflict(error) ? { kind: 'conflict', message } : { kind: 'failed', message, isOffline } });
+        if (isOffline && !this.#closed) this.#saveIn(RETRY_DELAY);
         return false;
       }
     }
     clearTimeout(this.#saveTimer);
     this.state.update({ save: { kind: 'saved' } });
-    void this.build();
     return true;
   }
 
-  /**
-   * Runs `move`, which gives the file another path, and follows it there. What
-   * is typed meanwhile is saved afterwards, to the new path.
-   */
-  async relocate(path: string, move: () => Promise<void>): Promise<void> {
-    while (this.#saving) await this.#saving;
-    const moving = move().then(() => { this.state.update({ path }); });
-    this.#saving = moving
-      .then(() => true, () => true) // if it failed, the old path is still right
-      .then(() => this.#saveUntilClean())
-      .finally(() => (this.#saving = null));
-    await moving;
-    if (this.state.get().phase !== 'ready') return this.load();
-    // The new name can make it a Pollen document, or no longer one
-    const { buildable } = await this.api.read(path).catch(() => this.state.get());
-    this.state.update({ buildable, trace: null, preview: null, targets: [], target: null });
-    await this.#saving;
-    void this.build();
-  }
-
-  /** Renders a poly source to another of its targets. */
-  setTarget(target: string): void {
-    this.state.update({ target, trace: null, preview: null });
-    void this.build();
+  async #write(content: string): Promise<void> {
+    this.#sent.add(content);
+    try {
+      const { version } = await this.api.write(this.path, this.#version, editBetween(this.#disk, content));
+      this.#learn(content, version);
+    } catch (error) {
+      if (!isConflict(error)) throw error;
+      // Perhaps the other program was this one: a save arrived, and only its answer was lost
+      const disk = await this.#readIfThere();
+      if (disk?.content == null || !this.#sent.has(disk.content)) throw error;
+      this.#learn(disk.content, disk.version);
+      if (disk.content !== content) await this.#write(content);
+    }
   }
 
   /** Settles a conflict by replacing what is on disk with the editor's text. */
   async keepMine(): Promise<boolean> {
     try {
-      this.#version = (await this.#readIfThere())?.version ?? null;
+      const disk = await this.#readIfThere();
+      this.#learn(disk?.content ?? '', disk?.version ?? null);
     } catch (error) {
       this.state.update({ save: { kind: 'conflict', message: messageOf(error) } });
       return false;
@@ -264,48 +340,71 @@ export class DocumentSession {
     return this.save();
   }
 
-  /** Runs the saved document, replacing a build that is still going. */
-  async build(): Promise<void> {
-    this.#build?.abort();
-    const text = this.#savedText;
-    if (!this.state.get().buildable || this.#closed || text === null) return;
-    const controller = new AbortController();
-    this.#build = controller;
-    const current = () => !controller.signal.aborted;
+  /**
+   * Runs `move`, which gives the file another path, and follows it there. What
+   * is typed meanwhile is saved afterwards, to the new path.
+   */
+  async relocate(path: string, move: () => Promise<void>): Promise<void> {
+    while (this.#saving) await this.#saving;
+    const moving = move().then(() => {
+      this.#seen = undefined;
+      this.#known = undefined;
+      this.#forgetBuild();
+      // The new name can make it a Pollen document, or no longer one
+      this.state.update({ path, trace: null, preview: null, targets: [], target: null });
+    });
+    this.#saving = moving
+      .then(() => true, () => true) // if it failed, the old path is still right
+      .then(() => this.#saveUntilClean())
+      .finally(() => (this.#saving = null));
+    await moving;
+    if (this.state.get().phase !== 'ready') return this.load();
+    const { buildable } = await this.api.read(path, this.#version).catch(() => this.state.get());
+    this.state.update({ buildable });
+    await this.#saving;
+  }
 
-    const version = this.#version;
-    const builder = new TraceBuilder(text);
-    this.state.update({ trace: builder.snapshot() });
-    let refresh: ReturnType<typeof setTimeout> | undefined;
-    const publish = () => {
-      clearTimeout(refresh);
-      refresh = undefined;
-      if (current()) this.state.update({ trace: builder.snapshot() });
-    };
+  // ------------------------------------------------------------ what became of it
 
-    try {
-      for await (const event of this.api.build(this.path, this.state.get().target, controller.signal)) {
-        if (!current()) return;
-        if (event.type === 'started' && event.version !== version) {
-          builder.fail('document', 'The file was changed by another program.');
-          break;
-        }
-        builder.add(event);
-        if (event.type === 'config') this.state.update({ commandChar: event.commandChar, targets: event.targets });
-        if (event.type === 'preview') {
-          const kind = outputKind(event.output);
-          const text = kind === 'text' ? await this.#textOf(event.output) : null;
-          if (!current()) return;
-          this.state.update({ preview: { output: event.output, kind, text, revision: ++this.#revision } });
-        }
-        // Documents can make thousands of calls; don't redraw for each.
-        refresh ??= setTimeout(publish, TRACE_REFRESH_DELAY);
-      }
-    } catch (error) {
-      if (current()) builder.fail('connection', messageOf(error));
+  /** Renders a poly source to another of its targets. */
+  setTarget(target: string): void {
+    this.#forgetBuild();
+    this.state.update({ target, trace: null, preview: null });
+  }
+
+  #forgetBuild(): void {
+    this.#outdated = this.#build ?? this.#outdated;
+    this.#build = null;
+  }
+
+  #showBuild(): void {
+    const build = this.#build;
+    const { phase } = this.state.get();
+    if (!build || phase !== 'ready' || this.#closed) return;
+    if (build.status === 'running') {
+      if (this.#savedText !== null) this.state.update({ trace: runningTrace(this.#savedText) });
+      return;
     }
-    publish();
-    if (current()) this.onBuilt(this, builder.snapshot());
+    // Otherwise it is of a text that we do not have, or not anymore, and another build follows
+    if (build.version !== this.#version || this.#savedText === null) return;
+    const trace = traceOf(this.#savedText, build);
+    const { commandChar, targets } = build;
+    this.state.update({ trace, commandChar, targets });
+    void this.#showOutput(build).then(() => {
+      const outcome = JSON.stringify([build.version, build.output, build.error]);
+      if (build !== this.#build || outcome === this.#told) return;
+      this.#told = outcome;
+      this.events.onBuilt?.(this, trace);
+    });
+  }
+
+  async #showOutput(build: FinishedBuild): Promise<void> {
+    if (!build.output) return;
+    const { path: output, version } = build.output;
+    if (this.state.get().preview?.version === version) return;
+    const kind = outputKind(output);
+    const text = kind === 'text' ? await this.#textOf(output) : null;
+    if (build === this.#build && !this.#closed) this.state.update({ preview: { output, kind, text, version } });
   }
 
   async #textOf(output: string): Promise<string | null> {
@@ -319,8 +418,11 @@ export class DocumentSession {
   close(): void {
     this.#closed = true;
     clearTimeout(this.#saveTimer);
-    this.#build?.abort();
   }
+}
+
+function asShown(content: string): string {
+  return content.replace(/\r\n?/g, '\n');
 }
 
 /** The trace, if it is of the text in the editor and not of an earlier version. */

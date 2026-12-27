@@ -1,3 +1,4 @@
+import type { Param } from '../protocol/messages';
 import type { Command } from './parser';
 import type { Change, Span } from './positions';
 
@@ -8,14 +9,6 @@ export interface Argument {
   readonly kind: 'string' | 'code' | 'body';
   /** The string, code or text itself, without quotes or braces. */
   readonly span: Span;
-}
-
-/** What a tag function takes, from its definition. */
-export interface Param {
-  readonly kind: 'keyword' | 'positional' | 'rest';
-  /** Keywords include their "#:". */
-  readonly name: string;
-  readonly optional: boolean;
 }
 
 const BODY = 'text';
@@ -51,6 +44,12 @@ export function namesOf(args: readonly Pick<Argument, 'keyword' | 'kind'>[], par
     const name = positional[next++]?.name;
     return name ?? (kind === 'body' ? BODY : `argument ${String(next)}`);
   });
+}
+
+/** The `key` of the Form in the protocol that a use has: the same for uses that give the same arguments, whatever their values. */
+export function formKeyOf(args: readonly Pick<Argument, 'keyword' | 'kind'>[]): string {
+  const keywords = args.flatMap(({ keyword }) => keyword ?? []).sort();
+  return [...keywords, ...args.filter(({ keyword }) => keyword === null).map(({ kind }) => kind)].join(' ');
 }
 
 /** One input of the form that shows a command. */

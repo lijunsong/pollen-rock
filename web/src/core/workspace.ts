@@ -1,21 +1,25 @@
-import type { ChangedEvent, Entry } from '../protocol/messages';
+import type { OpenDocument, Role } from '../protocol/messages';
 import { ActivityLog } from './activity';
 import type { Api } from './api';
 import { currentTrace, DocumentSession, selectedCommand } from './document';
 import { DraftRunner, PreviewQueue } from './draft';
-import { isConflict, isNotFound, messageOf } from './errors';
+import { isConflict, messageOf } from './errors';
 import { Headings } from './headings';
 import { TagLibrary } from './library';
-import type { Section } from './listing';
 import type { NewEntry } from './newFile';
 import { ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
-import type { Span } from './positions';
+import { editBetween, type Place, type Span } from './positions';
 import { ServerControl } from './server';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
+import { ProjectSync } from './sync';
 import type { Trace } from './trace';
 
-const RECONNECT_DELAY = 2000;
+/** Of how many tags the details are fetched before they are needed. */
+const LIKELY_TAGS = 30;
+
+/** The two parts of the list of files: what Pollen renders, and the rest. */
+export type Section = 'sources' | 'others';
 
 export type Screen = 'write' | 'tags' | 'server';
 /** Writing, writing with the page beside it, or looking at the page. */
@@ -24,11 +28,9 @@ export type Layout = 'text' | 'both' | 'page';
  * Where the side bar is shown or not, each on its own: it steps aside for a page
  * and is back with the text. On a narrow screen it covers everything else.
  */
-type Place = 'text' | 'page' | 'elsewhere' | 'narrow';
+type Spot = 'text' | 'page' | 'elsewhere' | 'narrow';
 
 export interface WorkspaceState {
-  /** Entries of every directory that has been opened, by path; "" is the root. */
-  readonly directories: ReadonlyMap<string, readonly Entry[]>;
   readonly expanded: ReadonlySet<string>;
   readonly collapsed: ReadonlySet<Section>;
   /** Files stay in one place, so that switching keeps undo and scrolling. */
@@ -41,7 +43,7 @@ export interface WorkspaceState {
   readonly screen: Screen;
   /** What was asked for. `shownLayout` is what there is to show. */
   readonly layout: Layout;
-  readonly sideBar: Readonly<Record<Place, boolean>>;
+  readonly sideBar: Readonly<Record<Spot, boolean>>;
   /** There is no room for two things side by side. */
   readonly isNarrow: boolean;
   /** Someone is typing, so everything but the text steps back. */
@@ -57,7 +59,7 @@ export interface WorkspaceState {
 
 export interface Selection {
   readonly path: string;
-  readonly kind: Entry['kind'];
+  readonly kind: 'file' | 'directory';
 }
 
 /** Something in front of everything else. */
@@ -68,7 +70,7 @@ export type Dialog =
   | {
       readonly kind: 'delete';
       readonly path: string;
-      readonly entry: Entry['kind'];
+      readonly entry: Selection['kind'];
       readonly output: string | null;
       readonly error: string | null;
     }; // `output`: the rendered file that will be deleted too. `error`: why the last try did not work.
@@ -95,7 +97,7 @@ export function showsSideBar(state: WorkspaceState, settings: Settings): boolean
   return !isMaximized(state, settings) && state.sideBar[placeOf(state)];
 }
 
-function placeOf(state: WorkspaceState): Place {
+function placeOf(state: WorkspaceState): Spot {
   if (state.isNarrow) return 'narrow';
   if (state.screen !== 'write') return 'elsewhere';
   return shownLayout(state) === 'text' ? 'text' : 'page';
@@ -104,7 +106,6 @@ function placeOf(state: WorkspaceState): Place {
 /** The whole application, without its user interface. */
 export class Workspace {
   readonly state = new Store<WorkspaceState>({
-    directories: new Map(),
     expanded: new Set(),
     collapsed: new Set(),
     tabs: [],
@@ -122,14 +123,16 @@ export class Workspace {
     notice: null,
   });
   readonly activity = new ActivityLog();
+  /** What the server says about the project. All that is shown of it comes from there. */
+  readonly project: ProjectSync;
   readonly server: ServerControl;
   readonly library: TagLibrary;
   readonly headings = new Headings();
   readonly previews: PreviewQueue;
   /** Shows a suggestion on the page before it is chosen. */
   readonly draft: DraftRunner;
-  /** Documents to run when they are shown again, because something they use changed. */
-  readonly #stale = new Set<DocumentSession>();
+  /** Of all Racket files. */
+  #code: string | null = null;
   #opening = 0;
   #answering = false;
 
@@ -137,24 +140,55 @@ export class Workspace {
     readonly api: Api,
     readonly settings = new Store<Settings>(DEFAULT_SETTINGS),
   ) {
+    this.project = new ProjectSync(api);
     this.server = new ServerControl(api, this.activity);
     this.library = new TagLibrary(api);
     this.previews = new PreviewQueue(api);
     this.draft = new DraftRunner(this.previews);
+    this.project.state.subscribe(() => { this.#follow(); });
+    this.project.isConnected.subscribe(() => { this.#followServer(); });
+    this.state.subscribe(() => { this.#look(); });
   }
 
-  /** Reads what the first screen needs. */
-  async start(): Promise<void> {
-    await Promise.all([this.refresh(), this.server.check(), this.library.load()]);
+  /** Follows the project until aborted. */
+  run(signal: AbortSignal): Promise<void> {
+    return this.project.run(signal);
+  }
+
+  /** Tells the server what is shown, so that it sends that and no more. */
+  #look(): void {
+    const { expanded, tabs, document, page } = this.state.get();
+    this.project.look({
+      directories: ['', ...expanded],
+      documents: tabs.map((tab): OpenDocument => ({ path: tab.path, target: tab.state.get().target, build: tab === document || tab === page })),
+    });
+  }
+
+  #followServer(): void {
+    this.server.follow(this.project.state.get(), this.project.isConnected.get());
+  }
+
+  /** Shows what is new. */
+  #follow(): void {
+    const project = this.project.state.get();
+    this.#followServer();
+    this.library.follow(project);
+    const { code = null } = project.server ?? {};
+    if (code !== this.#code) this.draft.refresh();
+    this.#code = code;
+    const known = new Set(project.view.documents.map(({ path }) => path));
+    for (const tab of this.state.get().tabs) {
+      if (known.has(tab.path)) tab.follow(project.files.get(tab.path) ?? null, project.builds.get(tab.path));
+    }
   }
 
   // ------------------------------------------------------------ documents
 
   /** Opens a file, at a place in it if given, after saving the current one. Stays put if that fails. */
-  async open(path: string, goal?: Span): Promise<void> {
+  async open(path: string, goal?: Span | Place): Promise<void> {
     const request = ++this.#opening;
     this.#turnTo({ selected: { path, kind: 'file' }, screen: 'write' });
-    const { document: previous, tabs } = this.state.get();
+    const { document: previous } = this.state.get();
     if (previous?.path !== path) {
       try {
         await saved(previous);
@@ -163,10 +197,10 @@ export class Workspace {
         return;
       }
       if (request !== this.#opening) return; // another file was chosen meanwhile
-      const known = tabs.find((tab) => tab.path === path);
-      const document = known ?? new DocumentSession(path, this.api, this.#onBuilt);
+      const known = this.state.get().tabs.find((tab) => tab.path === path);
+      const document = known ?? this.#session(path);
       this.draft.reset();
-      this.state.update({ tabs: known ? tabs : [...tabs, document], notice: null });
+      this.state.update({ tabs: known ? this.state.get().tabs : [...this.state.get().tabs, document], document, notice: null });
       this.#show(document);
       if (!known) await document.load();
     }
@@ -177,6 +211,16 @@ export class Workspace {
       document.goTo(goal);
       if (this.state.get().layout === 'page') this.setLayout('both');
     }
+  }
+
+  #session(path: string): DocumentSession {
+    const { index } = this.library.state.get();
+    const session = new DocumentSession(path, this.api, {
+      onBuilt: this.#onBuilt,
+      onReloaded: () => { this.activity.add(`Loaded ${session.path}, which another program changed`); },
+    }, index.setupFor(path).commandChar);
+    session.state.subscribe(() => { this.#look(); });
+    return session;
   }
 
   /** Goes from the page to what is selected on it, right after the name of the command. */
@@ -191,7 +235,8 @@ export class Workspace {
   #show(document: DocumentSession): void {
     const hasPage = document.state.get().buildable;
     this.state.update({ document, ...(hasPage && { page: document }) });
-    if (this.#stale.delete(document)) void document.build();
+    // Suggestions should not have to wait for the network
+    if (hasPage) void this.library.ask(this.library.state.get().index.tagsFor(document.path).slice(0, LIKELY_TAGS));
   }
 
   /** Closes a tab after saving it, and shows the one next to it. */
@@ -207,10 +252,7 @@ export class Workspace {
 
   #drop(gone: readonly DocumentSession[]): void {
     const { tabs, document, page } = this.state.get();
-    for (const session of gone) {
-      session.close();
-      this.#stale.delete(session);
-    }
+    for (const session of gone) session.close();
     const left = tabs.filter((tab) => !gone.includes(tab));
     const isShown = document !== null && !gone.includes(document);
     const place = document ? tabs.indexOf(document) : 0;
@@ -319,78 +361,14 @@ export class Workspace {
     this.state.update({ collapsed });
   }
 
-  async toggleDirectory(path: string): Promise<void> {
-    this.state.update({ selected: { path, kind: 'directory' } });
+  toggleDirectory(path: string): void {
     const expanded = new Set(this.state.get().expanded);
-    if (expanded.delete(path)) {
-      this.state.update({ expanded });
-      return;
-    }
-    await this.#fetch([path]);
-    if (this.state.get().directories.has(path)) {
-      this.state.update({ expanded: new Set(this.state.get().expanded).add(path) });
-    } else {
-      await this.refresh();
-    }
+    if (!expanded.delete(path)) expanded.add(path);
+    this.state.update({ selected: { path, kind: 'directory' }, expanded });
   }
 
   select(selected: Selection): void {
     this.state.update({ selected });
-  }
-
-  /** Lists the project root and every expanded directory again. */
-  refresh(): Promise<void> {
-    return this.#fetch(['', ...this.state.get().expanded]);
-  }
-
-  /** Follows changes that other programs make to the project, until aborted. */
-  async watch(signal: AbortSignal): Promise<void> {
-    const isOver = () => signal.aborted;
-    while (!isOver()) {
-      let connected = 0;
-      try {
-        for await (const event of this.api.watch(signal)) {
-          if (event.type === 'changed') {
-            await this.#follow(event);
-          } else {
-            connected++;
-            // Changes from here on are reported; look for those from before
-            await Promise.all([this.start(), ...this.state.get().tabs.map((tab) => tab.sync())]);
-          }
-        }
-      } catch {
-        // The server stopped, or we were told to
-      }
-      if (isOver()) return;
-      if (connected > 0) this.server.lost();
-      await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY));
-    }
-  }
-
-  async #follow(event: ChangedEvent): Promise<void> {
-    const { added, removed, modified } = event;
-    const paths = [...added, ...removed, ...modified];
-    // The directories that list something else now, or are gone themselves
-    const touched = new Set([...added, ...removed].flatMap((path) => [path, parentOf(path)]));
-    const { index: before } = this.library.state.get();
-    await Promise.all([
-      this.#fetch(['', ...this.state.get().expanded].filter((path) => touched.has(path))),
-      this.library.follow(event),
-    ]);
-    const { index } = this.library.state.get();
-    const { tabs, document, page } = this.state.get();
-    for (const tab of tabs) {
-      const isNew = paths.includes(tab.path) && (await tab.sync());
-      if (isNew) this.activity.add(`Loaded ${tab.path}, which another program changed`);
-      // Building writes the output. If that is a template, it must not start a build.
-      const own = [tab.path, ...index.outputsOf(tab.path)];
-      const isAffected = paths.some((path) => !own.includes(path) && (before.affects(path, tab.path) || index.affects(path, tab.path)));
-      // Unsaved changes will be built once they are saved
-      if (!isAffected || isNew || tab.isDirty()) continue;
-      if (tab === document || tab === page) void tab.build();
-      else this.#stale.add(tab);
-    }
-    if (paths.some((path) => path.endsWith('.rkt'))) this.draft.refresh();
   }
 
   dismissNotice(): void {
@@ -431,28 +409,36 @@ export class Workspace {
   #doomedOutput(source: string): string | null {
     const output = outputOf(source);
     if (output === null || !this.settings.get().deleteOutput) return null;
-    const entries = this.state.get().directories.get(parentOf(output)) ?? [];
-    return entries.some(({ name }) => name === nameOf(output)) ? output : null;
+    return this.#roleOf(output) === 'output' ? output : null;
+  }
+
+  #roleOf(path: string): Role | undefined {
+    return this.project.state.get().directories.get(parentOf(path))?.get(nameOf(path));
   }
 
   async create({ path, text }: NewEntry): Promise<void> {
-    const isDone = await this.#answer(() => (text === null ? this.api.createDirectory(path) : this.api.write(path, text, null)));
+    const isDone = await this.#answer(() => (text === null ? this.api.createDirectory(path) : this.#write(path, text)));
     if (!isDone) return;
-    await this.#reveal(path);
+    this.#reveal(path);
     if (text === null) this.select({ path, kind: 'directory' });
     else await this.open(path);
+  }
+
+  /** Makes a new file. */
+  async #write(path: string, text: string): Promise<void> {
+    await this.api.write(path, null, editBetween('', text));
   }
 
   async moveTo(to: string): Promise<void> {
     const { dialog } = this.state.get();
     if (dialog?.kind !== 'move') return;
-    if (await this.#answer(() => this.#move(dialog.path, to))) await this.#reveal(to);
+    if (await this.#answer(() => this.#move(dialog.path, to))) this.#reveal(to);
   }
 
   async confirmDelete(): Promise<void> {
     const { dialog } = this.state.get();
     if (dialog?.kind !== 'delete') return;
-    if (await this.#answer(() => this.#delete(dialog.path))) await this.refresh();
+    await this.#answer(() => this.#delete(dialog.path));
   }
 
   /** Does what a dialog was for. If that fails, the dialog stays and says why. */
@@ -478,7 +464,7 @@ export class Workspace {
     if (to === path || isWithin(directory, path)) return;
     try {
       await this.#move(path, to);
-      await this.#reveal(to);
+      this.#reveal(to);
     } catch (error) {
       this.#showError(error);
     }
@@ -495,12 +481,11 @@ export class Workspace {
       for (let n = 1; ; n++) {
         const path = `${selected.path.slice(0, to)}-copy${n === 1 ? '' : String(n)}${selected.path.slice(to)}`;
         try {
-          await this.api.write(path, content, null);
+          await this.#write(path, content ?? '');
         } catch (error) {
           if (isConflict(error)) continue; // taken
           throw error;
         }
-        await this.refresh();
         await this.open(path);
         return;
       }
@@ -534,10 +519,9 @@ export class Workspace {
 
   // ------------------------------------------------------------ server
 
-  /** Forgets what Pollen saved and loads all Racket code again, for when a page looks wrong. */
-  /** Runs the page again too: a build that was going on may have lost its files. */
+  /** Forgets what Pollen saved and loads all Racket code again, for when a page looks wrong. The page then runs again. */
   async resetCache(): Promise<void> {
-    if (await this.server.clean()) await this.state.get().page?.build();
+    await this.server.clean();
   }
 
   async resetAndRestart(): Promise<void> {
@@ -545,43 +529,28 @@ export class Workspace {
   }
 
   async restartServer(): Promise<void> {
-    if (!(await this.server.restart())) return;
-    await this.state.get().page?.build();
+    await this.server.restart();
+  }
+
+  /** Runs the page again, as it is in the editor. */
+  async buildAgain(): Promise<void> {
+    const { page } = this.state.get();
+    if (!page) return;
+    try {
+      if (page.isDirty()) await page.save(); // which also runs it
+      else await this.api.build(page.path);
+    } catch (error) {
+      this.#showError(error);
+    }
   }
 
   #showError(error: unknown): void {
     this.state.update({ notice: messageOf(error) });
   }
 
-  /** Refreshes the tree with the directories that a path is in open. */
-  async #reveal(path: string): Promise<void> {
+  /** Opens the directories that a path is in. */
+  #reveal(path: string): void {
     this.state.update({ expanded: new Set([...this.state.get().expanded, ...ancestors(path)]), collapsed: new Set() });
-    await this.refresh();
-  }
-
-  async #fetch(paths: string[]): Promise<void> {
-    await Promise.all(
-      paths.map(async (path) => {
-        try {
-          const { entries } = await this.api.list(path);
-          const directories = new Map(this.state.get().directories);
-          directories.set(path, sortEntries(entries.filter(isInteresting)));
-          this.state.update({ directories });
-        } catch (error) {
-          if (path !== '' && isNotFound(error)) this.#forget(path);
-          else this.#showError(error);
-        }
-      }),
-    );
-  }
-
-  /** Drops a directory that is gone. */
-  #forget(path: string): void {
-    const directories = new Map(this.state.get().directories);
-    const expanded = new Set(this.state.get().expanded);
-    directories.delete(path);
-    expanded.delete(path);
-    this.state.update({ directories, expanded });
   }
 }
 
@@ -589,13 +558,4 @@ async function saved(document: DocumentSession | null): Promise<void> {
   if (document && !(await document.save())) {
     throw new Error(`${document.path} has changes that could not be saved.`);
   }
-}
-
-function isInteresting({ name, kind }: Entry): boolean {
-  return !name.startsWith('.') && !(kind === 'directory' && name === 'compiled');
-}
-
-function sortEntries(entries: readonly Entry[]): Entry[] {
-  const rank = (entry: Entry) => (entry.kind === 'directory' ? 0 : 1);
-  return [...entries].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }

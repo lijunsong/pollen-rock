@@ -1,191 +1,191 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TagDetails, TagSummary } from '../protocol/messages';
 import { FakeApi } from './fakeApi';
-import { draftOf, firstChoice, helpAt, nextStop, type HelpContext } from './help';
+import { draftOf, firstChoice, helpAt, nextStop, type Help, type HelpContext } from './help';
 import { TagLibrary } from './library';
-import { argumentNames, valuesOf, type Tag } from './tags';
+import { ProjectSync } from './sync';
+import { TagIndex } from './tags';
+
+// What the server finds in projects is tested in rpc/index.rkt. Here: what the editor makes of it.
+
+const setup = (commandChar = '◊') => ({ commandChar, polyTargets: ['html'] });
+
+function tag(name: string, path: string | null, uses: number, scopes: string[], details: Partial<TagDetails> = {}): [string, TagSummary & { details: TagDetails }] {
+  return [`${path ?? ''}#${name}`, {
+    name, path, uses, scopes, version: '1', details: { files: 1, definition: null, forms: [], arguments: [], ...details },
+  }];
+}
+
+const TAGS = [
+  tag('link', 'conf/tags.rkt', 3, ['', 'at']),
+  tag('margin', 'conf/tags.rkt', 0, ['', 'at', 'sicp']),
+  tag('link', 'sicp/pollen.rkt', 1, ['sicp']),
+  tag('em', null, 9, []),
+  tag('code', 'sicp/pollen.rkt', 4, ['sicp'], {
+    definition: {
+      line: 2, note: null, source: '',
+      params: [{ kind: 'keyword', name: '#:start', optional: true }, { kind: 'positional', name: 'file', optional: false }],
+    },
+    forms: [
+      { key: '#:start body', uses: 3, path: 'sicp/c.html.pm', source: '◊code[#:start ";; y"]{2.scm}' },
+      { key: 'body', uses: 1, path: 'sicp/c.html.pm', source: '◊code{3.scm}' },
+    ],
+    arguments: [
+      { name: '#:start', optional: true, uses: 3, distinct: 2, values: [{ source: ';; x', kind: 'string', uses: 2 }, { source: ';; y', kind: 'string', uses: 1 }, { source: ' ', kind: 'string', uses: 1 }] },
+      { name: 'file', optional: false, uses: 4, distinct: 40, values: [{ source: '1.scm', kind: 'body', uses: 1 }] },
+    ],
+  }),
+];
+const SETUPS = new Map([['', setup()], ['sicp', setup()], ['at', setup('@')]]);
+
+describe('the index of tags', () => {
+  const index = new TagIndex(new Map(TAGS), SETUPS);
+
+  it('knows what a name means in each directory', () => {
+    const ids = (name: string) => ['a.html.pm', 'sicp/deep/c.html.pm', 'at/x.html.pm'].map((path) => index.idFor(name, path));
+    expect(ids('link')).toEqual(['conf/tags.rkt#link', 'sicp/pollen.rkt#link', 'conf/tags.rkt#link']);
+    expect(ids('code')).toEqual(['#code', 'sicp/pollen.rkt#code', '#code']);
+    expect(ids('em')).toEqual(['#em', '#em', '#em']);
+    expect(index.lookUp('code', 'a.html.pm')).toBeUndefined();
+  });
+
+  it('lists the tags of a file, the most used first', () => {
+    expect(index.tagsFor('a.html.pm').map(({ name }) => name)).toEqual(['em', 'link', 'margin']);
+    expect(index.tagsFor('sicp/c.html.pm').map(({ name }) => name)).toEqual(['em', 'code', 'link', 'margin']);
+  });
+
+  it('knows where a tag can be used, without the directories in those', () => {
+    expect(index.tags.map((one) => index.scopeOf(one))).toEqual([[], ['sicp'], [''], ['sicp'], ['']]);
+  });
+
+  it('knows the settings of each directory', () => {
+    expect(['at/deep/p.html.pm', 'a.html.pm'].map((path) => index.setupFor(path).commandChar)).toEqual(['@', '◊']);
+    expect(new TagIndex().setupFor('a.html.pm')).toEqual(setup());
+    expect(index.outputsOf('at/p.poly.pm')).toEqual(['at/p.html']);
+  });
+});
 
 let api: FakeApi;
 let library: TagLibrary;
-beforeEach(async () => {
+beforeEach(() => {
   api = new FakeApi();
-  api.files
-    .set('pollen.rkt', '#lang racket/base\n(require "conf/tags.rkt" pollen/tag)\n(define (root . xs) xs)\n(define (helper x) x)')
-    .set('conf/tags.rkt', [
-      '#lang racket/base',
-      ';; Reference to',
-      ';; another page',
-      '(define (link url #:class [class "plain"] . xs)',
-      '  `(a ,@xs))',
-      '',
-      "(define-tag-alias+provide margin 'div)",
-      '(define pi 3)',
-    ].join('\n'))
-    .set('sicp/pollen.rkt', '(require "../conf/tags.rkt")\n(define-tag+provide (code #:start [start #f] file) 1)\n(define-tag+provide (link . xs) 1)')
-    .set('a.html.pm', '◊link["one"]{x} ◊link["two" #:class "big"]{y} ◊em{plain} ◊define-meta[a]{b}')
-    .set('b.html.pm', '◊link["one"]{longer text} ◊(link "racket") ◊link')
-    .set('sicp/c.html.pm', '◊code[#:start ";; x"]{1.scm} ◊code[#:start ";; y"]{2.scm} ◊code{3.scm} ◊link{z}')
-    .set('sicp/d.html.pm', '◊code[#:start ";; x"]{4.scm}');
+  for (const [id, one] of TAGS) api.tagsById.set(id, one);
   library = new TagLibrary(api);
-  await library.load();
+  follow();
 });
 
-const index = () => library.state.get().index;
-
-function tag(name: string, path: string): Tag {
-  const found = index().lookUp(name, path);
-  if (!found) throw new Error(`no ${name}`);
-  return found;
+/** As if the server had told of the tags again. */
+function follow() {
+  library.follow({
+    ...new ProjectSync(api).state.get(), setups: SETUPS, tags: new Map(api.tagsById),
+    server: { startedAt: 1, project: 'site', indexing: false, code: '', rendering: null },
+  });
 }
 
-describe('the index of tags', () => {
-  it('reads definitions without running them', () => {
-    expect(tag('link', 'a.html.pm').definition).toMatchObject({
-      path: 'conf/tags.rkt',
-      line: 4,
-      note: 'Reference to another page',
-      params: [
-        { kind: 'positional', name: 'url', optional: false },
-        { kind: 'keyword', name: '#:class', optional: true },
-        { kind: 'rest', name: 'xs', optional: true },
-      ],
-    });
+describe('the library', () => {
+  const CODE = 'sicp/pollen.rkt#code';
+
+  it('asks for all details at once, and only for those that it does not have', async () => {
+    const tags = vi.spyOn(api, 'tags');
+    await Promise.all([library.ask([{ id: CODE }, { id: '#em' }]), library.ask([{ id: CODE }]), library.ask([{ id: '#gone' }])]);
+    await library.ask([{ id: CODE }]);
+    expect(tags.mock.calls).toEqual([[[CODE, '#em']]]);
+    expect(library.state.get().details.get(CODE)?.forms).toHaveLength(2);
   });
 
-  it('counts the uses of the definition that applies in each directory', () => {
-    expect(tag('link', 'a.html.pm').uses).toHaveLength(3);
-    expect(tag('link', 'sicp/c.html.pm').definition?.path).toBe('sicp/pollen.rkt');
-    expect(tag('link', 'sicp/c.html.pm').uses).toHaveLength(1);
+  it('asks again when they have changed, showing the last ones until then', async () => {
+    await library.ask([{ id: CODE }]);
+    const [, before] = TAGS[4] ?? [];
+    if (!before) throw new Error();
+    api.tagsById.set(CODE, { ...before, version: '2', details: { ...before.details, forms: [] } });
+    follow();
+    const asked = library.ask([{ id: CODE }]);
+    expect(library.state.get().details.get(CODE)?.forms).toHaveLength(2);
+    await asked;
+    expect(library.state.get().details.get(CODE)?.forms).toHaveLength(0);
   });
 
-  it('lists tags, but no helpers, constants or functions of Pollen', () => {
-    expect(index().tags.map(({ name }) => name).sort()).toEqual(['code', 'em', 'link', 'link', 'margin']);
+  it('can ask again after there was no answer', async () => {
+    vi.spyOn(api, 'tags').mockRejectedValueOnce(new Error('lost'));
+    await library.ask([{ id: CODE }]);
+    expect(library.state.get().details.size).toBe(0);
+    await library.ask([{ id: CODE }]);
+    expect(library.state.get().details.size).toBe(1);
   });
 
-  it('knows where a tag can be used', () => {
-    const { definition } = tag('code', 'sicp/c.html.pm');
-    expect(definition && index().scopeOf(definition)).toEqual(['sicp']);
-    expect(index().tagsFor('a.html.pm').map(({ name }) => name)).not.toContain('code');
-  });
-
-  it('knows what a page depends on', () => {
-    const affected = (path: string) => ['a.html.pm', 'sicp/c.html.pm'].filter((document) => index().affects(path, document));
-    expect(affected('conf/tags.rkt')).toEqual(['a.html.pm', 'sicp/c.html.pm']);
-    expect(affected('sicp/pollen.rkt')).toEqual(['sicp/c.html.pm']);
-    expect(affected('template.html')).toEqual(['a.html.pm', 'sicp/c.html.pm']);
-    expect(affected('other.rkt')).toEqual([]);
-  });
-
-  it('knows templates that a source names, with their own source or without', async () => {
-    api.files
-      .set('sicp/d.html.pm', '◊(define-meta template "../cover.html")').set('cover.html.p', '')
-      .set('e.poly.pm', '◊(define-meta template (list "one.html.p" "two.ltx"))').set('one.html.p', '')
-      .set('f.html.pm', '◊define-meta[template]{three.html}◊define-meta[title]{x.html}').set('x.html.p', '');
-    await library.load();
-    expect(['cover.html.p', 'cover.html', 'one.html.p', 'two.ltx', 'three.html', 'template.html', 'x.html.p', 'f.html.pm'].filter((path) => index().isTemplate(path)))
-      .toEqual(['cover.html.p', 'cover.html', 'one.html.p', 'two.ltx', 'three.html', 'template.html']);
-    expect(['sicp/d.html.pm', 'e.poly.pm', 'f.html.pm'].filter((document) => index().affects('cover.html.p', document))).toEqual(['sicp/d.html.pm']);
-  });
-
-  it('finds no tags in a source that is written in Racket', async () => {
-    api.files.set('feed.xml.pp', '#lang racket/base\n(define s "◊em{x}")');
-    await library.load();
-    expect(tag('em', 'a.html.pm').uses.some(({ path }) => path === 'feed.xml.pp')).toBe(false);
-  });
-
-  it('groups uses that differ only in values', () => {
-    expect(tag('link', 'a.html.pm').forms.map(({ uses, key }) => [key, uses.length])).toEqual([
-      ['string body', 2], ['#:class string body', 1],
-    ]);
-  });
-
-  it('collects the values of an argument, those of this file first', () => {
-    const code = tag('code', 'sicp/c.html.pm');
-    expect(valuesOf(code, '#:start').map(({ source, count }) => [source, count])).toEqual([[';; x', 2], [';; y', 1]]);
-    expect(valuesOf(code, 'file', 'sicp/d.html.pm')[0]?.source).toBe('4.scm');
-    expect(argumentNames(code)).toEqual([
-      { name: '#:start', optional: true, uses: 3 }, { name: 'file', optional: false, uses: 4 },
-    ]);
-  });
-
-  it('stays the same object while nothing changes', async () => {
-    const before = index();
-    await library.load();
-    await library.follow({ added: [], removed: [], modified: ['a.html.pm'] });
-    expect(index()).toBe(before);
-  });
-
-  it('knows the command character of each file, and where a tag can be tried', async () => {
-    api.files.set('at/pollen.rkt', '(module setup racket/base (define command-char #\\@))\n(define (shout . xs) xs)');
-    api.files.set('at/p.html.pm', '@em{x}');
-    api.files.set('at/s.css.pp', '@em{x}');
-    await library.load();
-    expect(['at/p.html.pm', 'a.html.pm'].map((path) => index().setupFor(path).commandChar)).toEqual(['@', '◊']);
-    const shout = tag('shout', 'at/p.html.pm');
-    expect([undefined, 'at/s.css.pp', 'other.html.pm'].map((path) => index().pageFor(shout, path)))
-      .toEqual(['at/p.html.pm', 'at/p.html.pm', 'other.html.pm']);
-  });
-
-  it('follows changes', async () => {
-    api.files.set('b.html.pm', '◊margin{new}');
-    api.files.delete('a.html.pm');
-    await library.follow({ added: [], removed: ['a.html.pm'], modified: ['b.html.pm'] });
-    expect(tag('margin', 'b.html.pm').uses).toHaveLength(1);
-    expect(tag('link', 'b.html.pm').uses).toHaveLength(0);
-  });
-
-  it('reads the command character of each directory', async () => {
-    api.files.set('at/pollen.rkt', '(module setup racket/base (define command-char #\\@))').set('at/x.html.pm', '@em{a} ◊em{b}');
-    await library.load();
-    expect(tag('em', 'at/x.html.pm').uses.map(({ source }) => source)).toEqual(['◊em{plain}', '@em{a}']);
+  it('stays the same while nothing changes', () => {
+    const { index } = library.state.get();
+    const { tags, setups } = new ProjectSync(api).state.get();
+    const state = { ...new ProjectSync(api).state.get(), tags, setups };
+    library.follow(state);
+    const now = library.state.get().index;
+    library.follow({ ...state });
+    expect(now).not.toBe(index);
+    expect(library.state.get().index).toBe(now);
   });
 });
 
 describe('help while typing', () => {
-  const context = (path: string): HelpContext => ({ commandChar: '◊', index: index(), path });
-  /** "|" is the cursor. Two of them are a selection. */
-  function help(marked: string, path = 'sicp/d.html.pm') {
+  const context = (path: string): HelpContext => ({
+    commandChar: '◊', path, index: library.state.get().index, details: library.state.get().details,
+    valuesOf: (id, argument, typed) => library.valuesOf(id, argument, typed),
+  });
+  /** "|" is the cursor. Two of them are a selection. Asks for what is missing, as the editor does. */
+  async function help(marked: string, path = 'sicp/d.html.pm'): Promise<Help | null> {
     const [before = '', middle = '', after] = marked.split('|');
     const text = before + middle + (after ?? '');
-    return helpAt(text, { from: before.length, to: before.length + (after === undefined ? 0 : middle.length) }, context(path));
+    const look = () => helpAt(text, { from: before.length, to: before.length + (after === undefined ? 0 : middle.length) }, context(path));
+    for (let round = 0; round < 2; round++) await library.ask(look().questions);
+    expect(look().isComplete).toBe(true);
+    return look().help;
   }
-  const labels = (marked: string, path?: string) => help(marked, path)?.suggestions.map(({ label }) => label);
+  const labels = async (marked: string, path?: string) => (await help(marked, path))?.suggestions.map(({ label }) => label);
 
-  it('offers whole uses of the tags that this file can use, closest first', () => {
-    expect(labels('a ◊co|')).toEqual(['code[#:start ";; x"]{4.scm}', 'code{3.scm}']);
-    expect(labels('◊lin|', 'a.html.pm')?.[0]).toMatch(/^link\["/);
-    expect(labels('◊mar|', 'a.html.pm')).toEqual(['margin{}']);
-    expect(labels('no command|')).toBeUndefined();
+  it('offers whole uses of the tags that this file can use, those in it first', async () => {
+    expect(await labels('a ◊co|')).toEqual(['code[#:start ";; y"]{2.scm}', 'code{3.scm}']);
+    expect(await labels('◊code[#:start "new"]{4.scm} ◊code["x"]{5.scm} ◊co|')).toEqual(['code[#:start "new"]{4.scm}', 'code{3.scm}', 'code["x"]{5.scm}']);
+    expect(await labels('◊mar|', 'a.html.pm')).toEqual(['margin{}']);
+    expect(await labels('no command|')).toBeUndefined();
   });
 
-  it('offers only the name when the arguments are there', () => {
-    expect(labels('◊co|[#:start "x"]{y}')).toEqual(['code']);
+  it('offers names before anything else is known', () => {
+    const { help: found, isComplete } = helpAt('◊co', { from: 3, to: 3 }, context('sicp/d.html.pm'));
+    expect(found?.suggestions).toMatchObject([{ label: 'code{}', count: 4 }]);
+    expect(isComplete).toBe(false);
   });
 
-  it('offers the values that an argument has had', () => {
-    expect(labels('◊code[#:start "|"]{a}')).toEqual([';; x', ';; y']);
-    expect(labels('◊code[#:start ";; y|"]{a}')).toBeUndefined(); // written already
-    expect(labels('◊code[#:start "|;; y|"]{a}')).toEqual([';; y', ';; x']); // what is there stays first
-    expect(help('◊code[#:start "|"]{a}')?.about).toEqual({ name: '#:start', optional: true, distinct: 2, uses: 3 });
+  it('offers only the name when the arguments are there', async () => {
+    expect(await labels('◊co|[#:start "x"]{y}')).toEqual(['code']);
   });
 
-  it('leaves out blank values, which would be rows without a word', async () => {
-    api.files.set('sicp/e.html.pm', '◊code[#:start ""]{5.scm} ◊code[#:start " "]{6.scm}');
-    await library.load();
-    expect(labels('◊code[#:start "|"]{a}')).toEqual([';; x', ';; y']);
+  it('offers the values that an argument has had, this file first, without blank ones', async () => {
+    expect(await labels('◊code[#:start "|"]{a}')).toEqual([';; x', ';; y']);
+    expect(await labels('◊code[#:start ";; y"]{} ◊code[#:start ";; z"]{} ◊code[#:start "|"]{a}')).toEqual([';; y', ';; z', ';; x']);
+    expect(await labels('◊code[#:start ";; y|"]{a}')).toBeUndefined(); // written already
+    expect(await labels('◊code[#:start "|;; y|"]{a}')).toEqual([';; y', ';; x']); // what is there stays first
+    expect((await help('◊code[#:start "|"]{a}'))?.about).toMatchObject({ name: '#:start', optional: true, uses: 3 });
   });
 
-  it('offers file names, but no prose', () => {
-    expect(labels('◊code{1|}')).toEqual(['1.scm']);
-    expect(labels('◊link["x"]{lon|}', 'a.html.pm')).toBeUndefined();
+  it('offers rare values once the start is typed', async () => {
+    const values = vi.spyOn(api, 'values').mockResolvedValue([{ source: 'rare 7.scm', kind: 'body', uses: 1 }]);
+    expect(await labels('◊code{|}')).toEqual(['1.scm']);
+    expect(await labels('◊code{7|}')).toEqual(['rare 7.scm']);
+    expect(await labels('◊code[#:start "x|"]{}')).toEqual([';; x']); // all are known
+    expect(values.mock.calls).toEqual([['sicp/pollen.rkt#code', 'file', '7']]);
   });
 
-  it('offers keywords that are missing', () => {
-    expect(labels('◊code[#|]{a}')).toEqual(['#:start']);
-    expect(labels('◊code[#:start "x" #:|]{a}')).toBeUndefined();
+  it('offers no prose', async () => {
+    expect(await labels('◊link["x"]{lon|}', 'a.html.pm')).toBeUndefined();
   });
 
-  it('goes from value to value', () => {
+  it('offers keywords that are missing', async () => {
+    expect(await labels('◊code[#|]{a}')).toEqual(['#:start']);
+    expect(await labels('◊code[#:start "x" #:|]{a}')).toBeUndefined();
+  });
+
+  it('goes from value to value', async () => {
     const text = '◊code[#:start ";; x"]{4.scm} b';
+    await library.ask([{ id: 'sicp/pollen.rkt#code' }]);
     expect(firstChoice(text, 5, context('sicp/d.html.pm'))).toEqual({ from: 15, to: 19 });
     expect(nextStop(text, 19, '◊')).toEqual({ from: 22, to: 27 });
     expect(nextStop(text, 27, '◊')).toEqual({ from: 28, to: 28 });
@@ -193,12 +193,12 @@ describe('help while typing', () => {
     expect(nextStop(text, 27, '◊', true)).toEqual({ from: 15, to: 19 });
   });
 
-  it('shows a suggestion where it would go', () => {
+  it('shows a suggestion where it would go', async () => {
     const text = '😀 say ◊co';
-    const found = helpAt(text, { from: text.length, to: text.length }, context('sicp/d.html.pm'));
+    const found = await help(`${text}|`);
     const [first] = found?.suggestions ?? [];
     expect(found && first && draftOf(text, found, first, '◊')).toEqual({
-      text: '😀 say ', example: { source: '◊code[#:start ";; x"]{4.scm}', at: 6, inline: true },
+      text: '😀 say ', example: { source: '◊code[#:start ";; y"]{2.scm}', at: 6, inline: true },
     });
   });
 });

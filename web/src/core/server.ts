@@ -1,10 +1,11 @@
+import type { Rendering } from '../protocol/messages';
 import type { ActivityLog } from './activity';
 import type { Api } from './api';
 import { messageOf } from './errors';
 import { Store } from './store';
+import type { ProjectState } from './sync';
 import { count } from './words';
 
-const POLL_DELAY = 250;
 const RESTART_LIMIT = 30_000;
 
 export interface ServerState {
@@ -12,51 +13,53 @@ export interface ServerState {
   readonly project: string;
   readonly startedAt: number | null;
   readonly rendering: Rendering | null;
-}
-
-export interface Rendering {
-  readonly status: 'running' | 'done' | 'stopped';
-  readonly done: number;
-  readonly total: number;
-  readonly problems: readonly { readonly path: string; readonly message: string }[];
+  /** What went wrong in the pages that were rendered, by their paths. */
+  readonly problems: ReadonlyMap<string, string>;
 }
 
 /** The server itself, as something the user can operate. */
 export class ServerControl {
-  readonly state = new Store<ServerState>({ status: 'connecting', project: '', startedAt: null, rendering: null });
-  #render: AbortController | null = null;
+  readonly state = new Store<ServerState>({ status: 'connecting', project: '', startedAt: null, rendering: null, problems: new Map() });
+  #isConnected = false;
 
   constructor(
-    readonly api: Api,
+    readonly api: Pick<Api, 'clean' | 'render' | 'restart'>,
     readonly activity: ActivityLog,
   ) {}
 
-  /** Asks the server how it is. False if there is no answer. */
-  async check(): Promise<boolean> {
-    try {
-      const { startedAt, project } = await this.api.status();
-      const { startedAt: before } = this.state.get();
-      if (before !== startedAt) this.activity.add(before === null ? 'Connected to the server' : 'Server restarted');
-      this.state.update({ status: 'running', startedAt, project });
-      return true;
-    } catch {
-      this.lost();
-      return false;
+  /** What the server says about itself, and whether it does so now. */
+  follow({ server, problems }: ProjectState, isConnected: boolean | null): void {
+    const { status, startedAt, rendering } = this.state.get();
+    this.#isConnected = isConnected === true;
+    if (server) {
+      const { project, rendering: now } = server;
+      if (startedAt === null) this.activity.add('Connected to the server');
+      else if (startedAt !== server.startedAt) this.activity.add('Server restarted');
+      this.state.update({ project, startedAt: server.startedAt, rendering: now, problems });
+      if (rendering?.status === 'running' && now && now.status !== 'running') this.#tellOfRendering(now);
     }
+    if (status === 'cleaning' || status === 'restarting') return; // whoever waits for that will see
+    this.state.update({ status: this.#statusNow(isConnected) });
+    if (status === 'running' && isConnected === false) this.activity.add('Lost the connection to the server');
   }
 
-  /** The connection broke. */
-  lost(): void {
-    if (this.state.get().status !== 'running') return;
-    this.state.update({ status: 'stopped' });
-    this.activity.add('Lost the connection to the server');
+  #statusNow(isConnected: boolean | null): ServerState['status'] {
+    if (isConnected === null) return 'connecting';
+    return isConnected ? 'running' : 'stopped';
+  }
+
+  #tellOfRendering({ status, done, total }: Rendering): void {
+    const { size } = this.state.get().problems;
+    this.activity.add(status === 'done'
+      ? `Rendered ${count(total, 'page')}, ${size === 0 ? 'all fine' : `${String(size)} with problems`}`
+      : `Stopped rendering after ${String(done)} of ${count(total, 'page')}`);
   }
 
   async clean(): Promise<boolean> {
     if (this.state.get().status !== 'running') return false;
-    this.stopRendering(); // which would fill the cache again
     this.state.update({ status: 'cleaning' });
     try {
+      await this.#stopRenderingIfRunning(); // which would fill the cache again
       await this.api.clean();
       this.activity.add('Cleaned the cache');
       return true;
@@ -64,7 +67,7 @@ export class ServerControl {
       this.activity.add(`Could not clean the cache: ${messageOf(error)}`);
       return false;
     } finally {
-      this.state.update({ status: 'running' });
+      this.state.update({ status: this.#statusNow(this.#isConnected) });
     }
   }
 
@@ -72,72 +75,51 @@ export class ServerControl {
   async restart(): Promise<boolean> {
     const { startedAt, status } = this.state.get();
     if (status !== 'running') return false;
-    this.stopRendering();
     this.state.update({ status: 'restarting' });
     try {
+      await this.#stopRenderingIfRunning();
       await this.api.restart();
     } catch (error) {
-      this.state.update({ status: 'running' });
+      this.state.update({ status: this.#statusNow(this.#isConnected) });
       this.activity.add(`Could not restart: ${messageOf(error)}`);
       return false;
     }
-    const limit = Date.now() + RESTART_LIMIT;
-    while (Date.now() < limit) {
-      await new Promise((resolve) => setTimeout(resolve, POLL_DELAY));
-      // The old server may still answer for a moment
-      const now = await this.api.status().catch(() => null);
-      if (now && now.startedAt !== startedAt) return this.check();
-    }
-    this.state.update({ status: 'stopped' });
-    this.activity.add('The server did not come back. Start pollen-rock again in a terminal.');
-    return false;
+    const isBack = await this.#waitFor(() => this.state.get().startedAt !== startedAt, RESTART_LIMIT);
+    this.state.update({ status: this.#statusNow(isBack) });
+    if (!isBack) this.activity.add('The server did not come back. Start pollen-rock again in a terminal.');
+    return isBack;
   }
 
-  /** Renders every page, collecting those with problems. */
+  #waitFor(isDone: () => boolean, limit: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const finish = (answer: boolean) => {
+        clearTimeout(timer);
+        stop();
+        resolve(answer);
+      };
+      const timer = setTimeout(() => { finish(false); }, limit);
+      const stop = this.state.subscribe(() => { if (isDone()) finish(true); });
+    });
+  }
+
+  /** Renders every page, collecting those with problems. The server goes on by itself, whoever listens. */
   async render(): Promise<void> {
-    if (this.#render) return;
-    const controller = new AbortController();
-    this.#render = controller;
-    let rendering: Rendering = { status: 'running', done: 0, total: 0, problems: [] };
-    const update = (change: Partial<Rendering>) => {
-      rendering = { ...rendering, ...change };
-      this.state.update({ rendering });
-    };
-    update({});
-    try {
-      for await (const event of this.api.render(controller.signal)) {
-        switch (event.type) {
-          case 'total':
-            update({ total: event.pages });
-            break;
-          case 'rendered': {
-            const { path, error } = event;
-            update({
-              done: rendering.done + 1,
-              ...(error !== null && { problems: [...rendering.problems, { path, message: error }] }),
-            });
-            break;
-          }
-          case 'done':
-            update({ status: 'done' });
-            break;
-          default:
-            event satisfies never;
-        }
-      }
-      const { problems, total } = rendering;
-      this.activity.add(`Rendered ${count(total, 'page')}, ${problems.length === 0 ? 'all fine' : `${String(problems.length)} with problems`}`);
-    } catch (error) {
-      update({ status: 'stopped' });
-      this.activity.add(controller.signal.aborted
-        ? `Stopped rendering after ${String(rendering.done)} of ${count(rendering.total, 'page')}`
-        : `Rendering stopped: ${messageOf(error)}`);
-    } finally {
-      this.#render = null;
-    }
+    await this.#ask(true);
   }
 
-  stopRendering(): void {
-    this.#render?.abort();
+  async stopRendering(): Promise<void> {
+    await this.#ask(false);
+  }
+
+  async #stopRenderingIfRunning(): Promise<void> {
+    if (this.state.get().rendering?.status === 'running') await this.api.render(false);
+  }
+
+  async #ask(start: boolean): Promise<void> {
+    try {
+      await this.api.render(start);
+    } catch (error) {
+      this.activity.add(`Could not ${start ? 'render the project' : 'stop rendering'}: ${messageOf(error)}`);
+    }
   }
 }

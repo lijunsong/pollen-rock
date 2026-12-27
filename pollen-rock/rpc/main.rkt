@@ -9,10 +9,13 @@
          racket/set
          web-server/http
          "build.rkt"
+         "compress.rkt"
          "errors.rkt"
          "files.rkt"
+         "index.rkt"
          "preview.rkt"
          "project.rkt"
+         "sync.rkt"
          "watch.rkt"
          "../guard.rkt"
          "../logger.rkt")
@@ -51,25 +54,70 @@
   (-> any/c (or/c target/c #f))
   (if (or (not v) (target/c v)) v (fail 'bad_request "expected a target such as \"html\", or null: ~s" v)))
 
+(define/contract (check-edit v)
+  (-> any/c edit?)
+  (if (edit? v) v (fail 'bad_request "expected an edit: ~s" v)))
+
+(define/contract (check-edit-or-null v)
+  (-> any/c (or/c edit? #f))
+  (and v (check-edit v)))
+
+(define/contract ((check-list check) v)
+  (-> (-> any/c any/c) (-> any/c list?))
+  (if (list? v) (map check v) (fail 'bad_request "expected a list: ~s" v)))
+
+(define/contract (check-kind v)
+  (-> any/c (or/c 'file 'directory))
+  (cond [(assoc v '(("file" . file) ("directory" . directory))) => cdr]
+        [else (fail 'bad_request "expected \"file\" or \"directory\": ~s" v)]))
+
+;; OpenDocument in protocol/schema.json
+(define/contract (check-document v)
+  (-> any/c (list/c project-path/c (or/c target/c #f) boolean?))
+  (unless (and (hash? v) (equal? (list->set (hash-keys v)) (set 'path 'target 'build)))
+    (fail 'bad_request "expected a document: ~s" v))
+  (list (check-path (hash-ref v 'path)) (check-target (hash-ref v 'target)) (check-boolean (hash-ref v 'build))))
+
+;; Methods that take things apart before they call the function behind them
+
+(define/contract (sync client have directories documents)
+  (-> string? (or/c string? #f) list? list? (-> output-port? void?))
+  (project-sync client have (list directories documents)))
+
+;; Tags that are gone meanwhile are left out
+(define/contract (tags-read ids)
+  (-> (listof string?) jsexpr?)
+  (define index (project-index (latest-look)))
+  (hasheq 'tags (for*/hasheq ([id ids] [details (in-value (tag-details index id))] #:when details)
+                  (values (string->symbol id) details))))
+
+(define/contract (values-read id argument typed)
+  (-> string? string? string? jsexpr?)
+  (hasheq 'values (tag-values (project-index (latest-look)) id argument typed)))
+
 ;; Each method's function, and the names and checks of its arguments in order
 (define methods
-  (hash "project.list" `(,project-list (path . ,check-directory))
-        "project.watch" `(,project-watch)
-        "project.sources" `(,project-sources)
+  (hash "project.sync" `(,sync (client . ,check-string)
+                               (have . ,check-string-or-null)
+                               (directories . ,(check-list check-directory))
+                               (documents . ,(check-list check-document)))
+        "project.find" `(,project-find (query . ,check-string) (kind . ,check-kind))
         "project.clean" `(,project-clean)
-        "project.render" `(,project-render)
-        "server.status" `(,server-status)
+        "project.render" `(,project-render (start . ,check-boolean))
         "server.restart" `(,server-restart)
-        "file.read" `(,file-read (path . ,check-path))
+        "tags.read" `(,tags-read (ids . ,(check-list check-string)))
+        "tags.values" `(,values-read (id . ,check-string) (argument . ,check-string) (typed . ,check-string))
+        "file.read" `(,file-read (path . ,check-path) (known . ,check-string-or-null))
         "file.write" `(,file-write (path . ,check-path)
-                                   (content . ,check-string)
-                                   (baseVersion . ,check-string-or-null))
+                                   (baseVersion . ,check-string-or-null)
+                                   (edit . ,check-edit))
         "directory.create" `(,directory-create (path . ,check-path))
         "entry.move" `(,entry-move (from . ,check-path) (to . ,check-path) (deleteOutput . ,check-boolean))
         "entry.delete" `(,entry-delete (path . ,check-path) (deleteOutput . ,check-boolean))
-        "document.build" `(,document-build (path . ,check-path) (target . ,check-target))
+        "document.build" `(,document-build (path . ,check-path))
         "document.preview" `(,document-preview (path . ,check-path)
-                                               (text . ,check-string)
+                                               (baseVersion . ,check-string-or-null)
+                                               (edit . ,check-edit-or-null)
                                                (example . ,check-example))))
 
 ;; -> a JSON object, or a procedure that writes a stream of them
@@ -89,9 +137,22 @@
                                (log-rest-error "~a: ~a" method (exn-message e))
                                (error-response 'internal (exn-message e)))])
     (define result (call method (request-json req)))
-    (if (procedure? result)
-        (response/output #:mime-type #"application/x-ndjson" #:headers no-store result)
-        (response/jsexpr result #:headers no-store))))
+    (if (procedure? result) (stream-response req result) (json-response req result))))
+
+(define/contract (json-response req result)
+  (-> request? jsexpr? response?)
+  (define-values (headers content) (compressed-for req (jsexpr->bytes result)))
+  (response/full 200 #f (current-seconds) #"application/json; charset=utf-8" (append headers no-store) (list content)))
+
+(define/contract (stream-response req write-events)
+  (-> request? (-> output-port? void?) response?)
+  (response/output
+   #:mime-type #"application/x-ndjson"
+   #:headers (if (and (accepts-gzip? req) can-stream?) (cons gzip-encoding no-store) no-store)
+   (λ (out)
+     (define compressed (and (accepts-gzip? req) (gzip-port out)))
+     (write-events (or compressed out))
+     (when compressed (close-output-port compressed)))))
 
 ;; Requiring this content type means a page on another site cannot send the
 ;; request at all without the browser asking us first.
@@ -123,20 +184,27 @@
   (define (failure method params)
     (with-handlers ([rpc-error? rpc-error-code]) (call method params) #f))
 
+  (define (bad? method params) (equal? (failure method params) 'bad_request))
+
   (check-equal? (failure "no.such" (hasheq)) 'not_found)
-  (check-false (failure "project.list" (hasheq 'path "")))
-  (for ([params (list (hasheq) (hasheq 'path "" 'extra 1) (hasheq 'path 1) (hasheq 'path #f) '() "x")])
-    (check-equal? (failure "project.list" params) 'bad_request (format "~s" params)))
+  (check-false (failure "project.find" (hasheq 'query "" 'kind "file")))
+  (for ([params (list (hasheq) (hasheq 'query "") (hasheq 'query "" 'kind "file" 'extra 1) (hasheq 'query 1 'kind "file") (hasheq 'query "" 'kind #f) '() "x")])
+    (check-true (bad? "project.find" params) (format "~s" params)))
   (for ([path '("" "../x" "/etc/hosts" "dir/../../x" "dir//x" "a\\b")])
-    (for ([method '("file.read" "directory.create")])
-      (check-equal? (failure method (hasheq 'path path)) 'bad_request path))
-    (check-equal? (failure "document.build" (hasheq 'path path 'target #f)) 'bad_request path))
+    (check-true (bad? "file.read" (hasheq 'path path 'known #f)) path)
+    (check-true (bad? "directory.create" (hasheq 'path path)) path)
+    (check-true (bad? "document.build" (hasheq 'path path)) path)
+    (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'documents (list (hasheq 'path path 'target #f 'build #t)))))
+    (unless (equal? path "")
+      (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories (list path) 'documents '())))))
   (for ([target '("" 1 "../x" "a b" "x.y")])
-    (check-equal? (failure "document.build" (hasheq 'path "a.poly.pm" 'target target)) 'bad_request))
-  (check-equal? (failure "entry.move" (hasheq 'from "a" 'to "../a" 'deleteOutput #t)) 'bad_request)
-  (check-equal? (failure "entry.move" (hasheq 'from "../a" 'to "a" 'deleteOutput #t)) 'bad_request)
-  (check-equal? (failure "entry.delete" (hasheq 'path "../a" 'deleteOutput #t)) 'bad_request)
-  (check-equal? (failure "entry.delete" (hasheq 'path "a" 'deleteOutput "yes")) 'bad_request)
+    (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'documents (list (hasheq 'path "a" 'target target 'build #t))))))
+  (check-true (bad? "entry.move" (hasheq 'from "a" 'to "../a" 'deleteOutput #t)))
+  (check-true (bad? "entry.move" (hasheq 'from "../a" 'to "a" 'deleteOutput #t)))
+  (check-true (bad? "entry.delete" (hasheq 'path "../a" 'deleteOutput #t)))
+  (check-true (bad? "entry.delete" (hasheq 'path "a" 'deleteOutput "yes")))
+  (define edit (hasheq 'from 0 'to 0 'insert ""))
   (for ([example (list "x" (hasheq 'source "x") (hasheq 'source "x" 'at -1 'inline #t) (hasheq 'source "x" 'at #f 'inline #f 'more 1))])
-    (check-equal? (failure "document.preview" (hasheq 'path "a.html.pm" 'text "" 'example example)) 'bad_request))
-  (check-equal? (failure "file.write" (hasheq 'path "a" 'content #f 'baseVersion #f)) 'bad_request))
+    (check-true (bad? "document.preview" (hasheq 'path "a.html.pm" 'baseVersion #f 'edit #f 'example example))))
+  (for ([edit (list #f "x" (hash-set edit 'from -1) (hash-set edit 'from 1) (hash-remove edit 'insert) (hash-set edit 'more 1))])
+    (check-true (bad? "file.write" (hasheq 'path "a" 'baseVersion #f 'edit edit)) (format "~s" edit))))

@@ -1,4 +1,4 @@
-import type { Range } from '../protocol/messages';
+import type { Edit, Range } from '../protocol/messages';
 
 export interface Span {
   readonly from: number;
@@ -14,14 +14,21 @@ export interface Change extends Span {
   readonly insert: string;
 }
 
+/** Whether a character that takes two units is cut in two at a position. */
+function isInsideCharacter(text: string, position: number): boolean {
+  return position > 0 && (text.codePointAt(position - 1) ?? 0) > 0xffff;
+}
+
 /** The one change that turns `before` into `after`, or null if they are the same. */
 export function difference(before: string, after: string): Change | null {
   if (before === after) return null;
   const shorter = Math.min(before.length, after.length);
   let start = 0;
   while (start < shorter && before[start] === after[start]) start++;
+  if (isInsideCharacter(before, start) || isInsideCharacter(after, start)) start--;
   let end = 0;
   while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  if (isInsideCharacter(before, before.length - end) || isInsideCharacter(after, after.length - end)) end--;
   return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
@@ -31,11 +38,31 @@ export function applyChange(text: string, { from, to, insert }: Change): string 
 
 /** Counts in code points, as the server does. */
 export function toCodePoints(text: string, position: number): number {
-  return Array.from(text.slice(0, position)).length;
+  let count = position;
+  for (let i = 0; i < position; i++) if (isInsideCharacter(text, i)) count--;
+  return count;
 }
 
-export function lineAt(text: string, position: number): number {
-  return text.slice(0, position).split('\n').length;
+/** The change that turns `before` into `after`, for the server. */
+export function editBetween(before: string, after: string): Edit {
+  const change = difference(before, after);
+  if (!change) return { from: 0, to: 0, insert: '' };
+  const from = toCodePoints(before, change.from);
+  return { from, to: from + toCodePoints(before.slice(change.from, change.to), change.to - change.from), insert: change.insert };
+}
+
+/** A place in a text that was not read yet: where some words are, at a line or after it. */
+export interface Place {
+  readonly line: number;
+  readonly words: string;
+}
+
+/** Where a place turns out to be. If the words are gone, the start of the line. */
+export function spanOf(text: string, { line, words }: Place): Span {
+  const start = text.split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+  const from = text.indexOf(words, start);
+  if (from >= 0) return { from, to: from + words.length };
+  return { from: Math.min(start, text.length), to: Math.min(start, text.length) };
 }
 
 /**

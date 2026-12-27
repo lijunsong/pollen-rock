@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { listing, type Listed, type Section } from '../core/listing';
-import { nameParts } from '../core/paths';
-import type { Workspace } from '../core/workspace';
+import { joinPath, nameParts } from '../core/paths';
+import type { Section, Workspace } from '../core/workspace';
+import type { Role } from '../protocol/messages';
 import { CommandButton, Menu } from './controls';
 import { Icon } from './icons';
 import { useGlide } from './motion';
@@ -31,6 +31,25 @@ function useDrop(workspace: Workspace, directory: string) {
   };
 }
 
+interface Listed {
+  readonly name: string;
+  readonly kind: 'file' | 'directory';
+}
+
+/** Numbers in order. Kept, because making one for each comparison takes longer than all the rest. */
+const byName = new Intl.Collator(undefined, { numeric: true });
+
+/** What to list of a directory. Its order and names are those of the files, which people chose for this. */
+function listing(entries: ReadonlyMap<string, Role>): Record<Section, readonly Listed[]> {
+  const those = (kind: Listed['kind'], wanted: Role) => [...entries]
+    .flatMap(([name, role]): Listed[] => (role === wanted ? [{ name, kind }] : []))
+    .sort((a, b) => byName.compare(a.name, b.name));
+  return {
+    sources: [...those('directory', 'sources'), ...those('file', 'source')],
+    others: [...those('directory', 'directory'), ...those('file', 'file')], // outputs are edited through their source
+  };
+}
+
 export function FileTree({ workspace }: { workspace: Workspace }) {
   const tree = useRef<HTMLDivElement>(null);
   // It starts at the top each time it is shown again
@@ -44,25 +63,28 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
 }
 
 function Directory({ workspace, path }: { workspace: Workspace; path: string }) {
-  const { directories, expanded, collapsed, document, selected } = useStore(workspace.state);
-  const { kind, index } = useStore(workspace.library.state);
+  const { expanded, collapsed, document, selected } = useStore(workspace.state);
+  const { directories } = useStore(workspace.project.state);
   const entries = directories.get(path);
-  const listed = useMemo(() => entries && listing(path, entries, index), [path, entries, index]);
-  // What is a source and what an output comes from the library. Without it, everything would move a moment later.
-  if (!listed || kind === 'loading') return <p className="hint loading">Loading…</p>;
-  if (entries?.length === 0) return <p className="hint">Empty</p>;
+  const listed = useMemo(() => entries && listing(entries), [entries]);
+  if (!listed) return <p className="hint loading">Loading…</p>;
+  if (entries?.size === 0) return <p className="hint">Empty</p>;
   const { sources, others } = listed;
   const list = (files: readonly Listed[]) => (
     <ul>
-      {files.map((entry) => (
-        <li key={entry.path}>
-          <Row
-            workspace={workspace} entry={entry} isOpen={expanded.has(entry.path)}
-            isCurrent={document?.path === entry.path} isSelected={selected?.path === entry.path}
-          />
-          {entry.kind === 'directory' && expanded.has(entry.path) && <Directory workspace={workspace} path={entry.path} />}
-        </li>
-      ))}
+      {files.map(({ name, kind }) => {
+        const itsPath = joinPath(path, name);
+        const isOpen = expanded.has(itsPath);
+        return (
+          <li key={name}>
+            <Row
+              workspace={workspace} path={itsPath} name={name} kind={kind} isOpen={isOpen}
+              isCurrent={document?.path === itsPath} isSelected={selected?.path === itsPath}
+            />
+            {kind === 'directory' && isOpen && <Directory workspace={workspace} path={itsPath} />}
+          </li>
+        );
+      })}
     </ul>
   );
   if (path !== '') return <>{list(sources)}{list(others)}</>;
@@ -80,9 +102,11 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
 }
 
 /** Drawn again only when something about it changes: there can be hundreds. */
-const Row = memo(function Row({ workspace, entry: { path, kind, name }, isOpen, isCurrent, isSelected }: {
+const Row = memo(function Row({ workspace, path, name, kind, isOpen, isCurrent, isSelected }: {
   workspace: Workspace;
-  entry: Listed;
+  path: string;
+  name: string;
+  kind: Listed['kind'];
   isOpen: boolean;
   isCurrent: boolean;
   isSelected: boolean;
@@ -105,7 +129,7 @@ const Row = memo(function Row({ workspace, entry: { path, kind, name }, isOpen, 
         aria-label={name}
         aria-expanded={isDirectory ? isOpen : undefined}
         aria-current={!isDirectory && isCurrent ? 'page' : undefined}
-        onClick={() => void (isDirectory ? workspace.toggleDirectory(path) : workspace.open(path))}
+        onClick={() => { if (isDirectory) workspace.toggleDirectory(path); else void workspace.open(path); }}
       >
         {isDirectory && <Icon name="more" />}
         <span className="stem">{stem}<span className="extension">{extension}</span></span>

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentPreviewResult, Value } from '../protocol/messages';
 import { DraftRunner, PreviewQueue } from './draft';
+import { ApiError } from './errors';
 import { FakeApi } from './fakeApi';
 import { find } from './find';
 import { racketTokens, tokensOf } from './highlight';
@@ -9,7 +10,7 @@ import { elementOfSpan, newElements, spanOfElement } from './match';
 import { NEW_KINDS, newEntry } from './newFile';
 import { onlyExample, withBase } from './page';
 import { parse } from './parser';
-import { analyse, TagIndex } from './tags';
+import { TagIndex } from './tags';
 import type { Trace } from './trace';
 import { Workspace } from './workspace';
 
@@ -132,8 +133,7 @@ it('colours names, keywords and strings', () => {
 });
 
 it('names new files by what they are for', () => {
-  const setup = "(module setup racket/base (define command-char #\\@) (define poly-targets '(html pdf)))";
-  const index = new TagIndex(new Map([['at/pollen.rkt', analyse('at/pollen.rkt', setup, '')]]));
+  const index = new TagIndex(new Map(), new Map([['at', { commandChar: '@', polyTargets: ['html', 'pdf'] }]]));
   const all = (name: string) => NEW_KINDS.map((kind) => newEntry(kind, 'd', name, index).path.slice(2));
   expect(all('x')).toEqual(['x.html.pm', 'x.html.pmd', 'x.pp', 'x.ptree', 'x.html.p', 'x.rkt', 'x', 'x']);
   expect(all('x.css')).toEqual(['x.css.pm', 'x.css.pmd', 'x.css.pp', 'x.css.ptree', 'x.css.p', 'x.css.rkt', 'x.css', 'x.css']);
@@ -147,7 +147,8 @@ it('names new files by what they are for', () => {
 });
 
 describe('running drafts', () => {
-  const params = (text: string) => ({ path: 'a.html.pm', text, example: { source: '', at: null, inline: false } });
+  const page = { changesTo: (insert: string) => ({ baseVersion: '1', edit: { from: 0, to: 0, insert } }) };
+  const params = (text: string) => ({ path: 'a.html.pm', text, example: { source: '', at: null, inline: false }, page });
 
   it('makes one request at a time, for the latest text only', async () => {
     vi.useFakeTimers();
@@ -164,20 +165,31 @@ describe('running drafts', () => {
     await wait();
     draft.show(params('abcd'));
     await wait();
-    expect(api.previews.map(({ text }) => text)).toEqual(['ab']);
-    answers[0]?.({ html: 'ab', value: null, error: null });
+    expect(api.previews.map(({ edit }) => edit?.insert)).toEqual(['ab']);
+    answers[0]?.({ path: '', html: 'ab', value: null, error: null });
     await wait();
-    expect(api.previews.map(({ text }) => text)).toEqual(['ab', 'abcd']);
+    expect(api.previews.map(({ edit }) => edit?.insert)).toEqual(['ab', 'abcd']);
     // Another one waits for its turn, and is given up before that comes
     const other = new DraftRunner(queue);
     other.show(params('x'));
     await wait();
     other.reset();
     draft.clear();
-    answers[1]?.({ html: 'abcd', value: null, error: null });
+    answers[1]?.({ path: '', html: 'abcd', value: null, error: null });
     await wait();
     expect(draft.state.get()).toBeNull();
-    expect(api.previews.map(({ text }) => text)).toEqual(['ab', 'abcd']);
+    expect(api.previews.map(({ edit }) => edit?.insert)).toEqual(['ab', 'abcd']);
+    vi.useRealTimers();
+  });
+
+  it('tries again if the page was saved in the meantime', async () => {
+    vi.useFakeTimers();
+    const api = new FakeApi();
+    vi.spyOn(api, 'preview').mockRejectedValueOnce(new ApiError('conflict', 'changed'));
+    const draft = new DraftRunner(new PreviewQueue(api));
+    draft.show(params('a'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(draft.state.get()?.result).toMatchObject({ html: 'a', error: null });
     vi.useRealTimers();
   });
 
@@ -197,14 +209,20 @@ describe('running drafts', () => {
 describe('finding', () => {
   it('looks through commands, files and tags', async () => {
     const api = new FakeApi();
-    api.files.set('red.html.pm', '◊render-me{x}').set('notes.txt', '');
+    api.files.set('notes.txt', '');
+    api.tagsById.set('#render-me', {
+      name: 'render-me', path: null, uses: 1, scopes: [], version: '1', details: { files: 1, definition: null, forms: [], arguments: [] },
+    });
     const workspace = new Workspace(api);
-    await workspace.start();
-    const titles = (query: string) => find(workspace, query).map(({ group, title }) => `${group}: ${title}`);
+    const page = new AbortController();
+    void workspace.run(page.signal);
+    await vi.waitFor(() => { expect(workspace.server.state.get().status).toBe('running'); });
+    const titles = (query: string) => find(workspace, query, ['deep/other notes.txt']).map(({ group, title }) => `${group}: ${title}`);
     expect(titles('ren')).toEqual(['Commands: Render project', 'Commands: Rename or move', 'Tags: render-me'].filter((title) =>
       title !== 'Commands: Rename or move')); // nothing is selected
-    expect(titles('note')).toEqual(['Files: notes.txt']);
+    expect(titles('note')).toEqual(['Files: notes.txt', 'Files: other notes.txt']);
     expect(titles('project render')).toEqual(['Commands: Render project']);
     expect(titles('')).toContain('Commands: Reset cache and restart');
+    page.abort();
   });
 });

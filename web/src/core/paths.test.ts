@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ancestors, distinctNames, isTemplateFor, movedPath, nameOf, nameParts, outputKind, outputOf, outputsOf, parentOf, stem } from './paths';
+import { ancestors, distinctNames, movedPath, nameOf, nameParts, outputKind, outputOf, outputsOf, parentOf, stem } from './paths';
 
 it('ancestors', () => {
   expect(ancestors('a/b/c.pm')).toEqual(['a', 'a/b']);
@@ -26,7 +26,7 @@ it('stem', () => {
 });
 
 it('outputOf', () => {
-  // As in the test of `output-of` in rpc/files.rkt, which decides what is deleted with a source
+  // As in the test of `output-of` in rpc/paths.rkt, which decides what is deleted with a source
   const paths = ['a.html.pm', 'd/s.css.pp', 'a_html.pmd', 'i.ptree', 'x.poly.pm', 'x_poly.pp', 'a.html', 'pollen.rkt', 'a.js.p', 'm.scrbl', 'd/.pm'];
   expect(paths.map(outputOf)).toEqual(['a.html', 'd/s.css', 'a.html', null, null, null, null, null, 'a.js', 'm.html', null]);
 });
@@ -49,12 +49,4 @@ it('nameParts', () => {
 it('distinctNames', () => {
   expect(distinctNames(['index.html.pm', 'a/index.html.pm', 'a/b/index.html.pm', 'c.html.pm']))
     .toEqual(['index.html.pm (project root)', 'index.html.pm (a)', 'index.html.pm (a/b)', 'c.html.pm']);
-});
-
-it('isTemplateFor', () => {
-  const templates = (document: string) =>
-    ['template.html', 'a/template.html.p', 'ab/template.html', 'a/other.html'].filter((path) => isTemplateFor(path, document));
-  expect(templates('a/b/c.html.pm')).toEqual(['template.html', 'a/template.html.p']);
-  expect(templates('c.html.pm')).toEqual(['template.html']);
-  expect(templates('a/s.css.pp')).toEqual([]);
 });

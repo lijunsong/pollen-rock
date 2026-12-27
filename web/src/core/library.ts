@@ -1,84 +1,109 @@
-import type { ChangedEvent } from '../protocol/messages';
+import type { TagDetails, UsedValue } from '../protocol/messages';
 import type { Api } from './api';
-import { isNotFound, messageOf } from './errors';
-import { mayHaveTags } from './paths';
-import { DEFAULT_SETUP, setupIn, setupOf } from './setup';
 import { Store } from './store';
-import { analyse, TagIndex, type SourceFacts } from './tags';
+import type { ProjectState } from './sync';
+import { TagIndex } from './tags';
 
-export type LibraryState =
-  | { readonly kind: 'loading'; readonly index: TagIndex }
-  | { readonly kind: 'ready'; readonly index: TagIndex }
-  | { readonly kind: 'failed'; readonly index: TagIndex; readonly message: string };
+export interface LibraryState {
+  /** Whether the server has read the whole project. */
+  readonly isComplete: boolean;
+  readonly index: TagIndex;
+  /** Of the tags that were asked for, by id. While newer ones are on their way, the last. */
+  readonly details: ReadonlyMap<string, TagDetails>;
+}
 
-/** Reading more changed files than this one by one takes longer than reading all at once. */
-const FEW = 20;
+/** Something that the server knows about a tag. */
+export interface Question {
+  readonly id: string;
+  /** For the values of an argument that contain what was typed. Without it, for the details. */
+  readonly about?: { readonly argument: string; readonly typed: string };
+}
 
-/** Every source of the project, and the index of tags made from them. */
+interface Batch {
+  readonly ids: Set<string>;
+  answer: Promise<void>;
+}
+
+const MOST_ANSWERS = 500;
+
+/** The tags of the project. All are known by name, and the details of those that were asked for. */
 export class TagLibrary {
-  readonly state = new Store<LibraryState>({ kind: 'loading', index: new TagIndex(new Map()) });
-  readonly #contents = new Map<string, string>();
-  /** What was found in each file, to look only at those that change. */
-  #facts = new Map<string, { readonly content: string; readonly facts: SourceFacts }>();
+  readonly state = new Store<LibraryState>({ isComplete: false, index: new TagIndex(), details: new Map() });
+  /** The last question about the details of each tag. */
+  readonly #asked = new Map<string, { readonly version: string; readonly batch: Batch }>();
+  #tags: ProjectState['tags'] | null = null;
+  #setups: ProjectState['setups'] | null = null;
+  /** To ask for all details at once that are needed at the same time. */
+  #batch: Batch | null = null;
+  readonly #values = new Map<string, readonly UsedValue[]>();
 
-  constructor(readonly api: Pick<Api, 'sources' | 'read'>) {}
+  constructor(readonly api: Pick<Api, 'tags' | 'values'>) {}
 
-  async load(): Promise<void> {
+  follow({ server, tags, setups }: ProjectState): void {
+    const isComplete = server?.indexing === false;
+    if (tags === this.#tags && setups === this.#setups) {
+      if (isComplete !== this.state.get().isComplete) this.state.update({ isComplete });
+      return;
+    }
+    this.#tags = tags;
+    this.#setups = setups;
+    this.state.update({ isComplete, index: new TagIndex(tags, setups) });
+  }
+
+  /** Those values that were asked for before. */
+  valuesOf(id: string, argument: string, typed: string): readonly UsedValue[] | undefined {
+    return this.#values.get(this.#keyOf(id, argument, typed));
+  }
+
+  /** Gets what is not known yet, or not anymore. Never fails: what cannot be had now can be asked for again. */
+  async ask(questions: readonly Question[]): Promise<void> {
+    await Promise.all(questions.map(({ id, about }) => (about ? this.#askValues(id, about.argument, about.typed) : this.#askDetails(id))));
+  }
+
+  async #askValues(id: string, argument: string, typed: string): Promise<void> {
+    if (this.valuesOf(id, argument, typed)) return;
+    const key = this.#keyOf(id, argument, typed);
     try {
-      const { files } = await this.api.sources();
-      this.#contents.clear();
-      for (const { path, content } of files) this.#contents.set(path, content);
-      this.#index();
-    } catch (error) {
-      this.state.set({ kind: 'failed', index: this.state.get().index, message: messageOf(error) });
+      const values = await this.api.values(id, argument, typed);
+      if (this.#values.size >= MOST_ANSWERS) this.#values.clear();
+      this.#values.set(key, values);
+    } catch {
+      // There are still the most common ones
     }
   }
 
-  /** The text of a source, as it is on disk. */
-  textOf(path: string): string | undefined {
-    return this.#contents.get(path);
+  #keyOf(id: string, argument: string, typed: string): string {
+    return JSON.stringify([id, this.#versionOf(id), argument, typed]);
   }
 
-  get paths(): string[] {
-    return [...this.#contents.keys()];
+  #versionOf(id: string): string | undefined {
+    return this.state.get().index.byId(id)?.version;
   }
 
-  async follow({ added, removed, modified }: Pick<ChangedEvent, 'added' | 'removed' | 'modified'>): Promise<void> {
-    const changed = [...added, ...modified].filter(mayHaveTags);
-    const gone = removed.filter(mayHaveTags);
-    if (changed.length + gone.length === 0) return;
-    if (changed.length > FEW) return this.load();
-    for (const path of gone) this.#contents.delete(path);
-    await Promise.all(changed.map(async (path) => {
-      try {
-        this.#contents.set(path, (await this.api.read(path)).content);
-      } catch (error) {
-        // Gone again, or not text. Otherwise keep what we have.
-        if (isNotFound(error)) this.#contents.delete(path);
-      }
-    }));
-    this.#index();
-  }
-
-  #index(): void {
-    const before = this.#facts;
-    this.#facts = new Map();
-    const chars = new Map<string | null, string>();
-    let isNew = this.state.get().kind !== 'ready' || before.size !== this.#contents.size;
-    for (const [path, content] of this.#contents) {
-      const setup = setupOf(path, (candidate) => this.#contents.has(candidate));
-      const commandChar = chars.get(setup)
-        ?? (setup === null ? DEFAULT_SETUP : setupIn(this.#contents.get(setup) ?? '')).commandChar;
-      chars.set(setup, commandChar);
-      let known = before.get(path);
-      if (known?.content !== content || known.facts.commandChar !== commandChar) {
-        known = { content, facts: analyse(path, content, commandChar) };
-        isNew = true;
-      }
-      this.#facts.set(path, known);
+  #askDetails(id: string): Promise<void> {
+    const version = this.#versionOf(id);
+    if (version === undefined) return Promise.resolve();
+    const known = this.#asked.get(id);
+    if (known?.version === version) return known.batch.answer;
+    if (!this.#batch) {
+      const batch: Batch = { ids: new Set(), answer: Promise.resolve() };
+      batch.answer = batch.answer.then(() => this.#send(batch));
+      this.#batch = batch;
     }
-    if (!isNew) return; // whoever shows the index would do all their work again
-    const facts = new Map([...this.#facts].map(([path, known]) => [path, known.facts]));
-    this.state.set({ kind: 'ready', index: new TagIndex(facts) });
+    this.#batch.ids.add(id);
+    this.#asked.set(id, { version, batch: this.#batch });
+    return this.#batch.answer;
+  }
+
+  async #send(batch: Batch): Promise<void> {
+    this.#batch = null;
+    // Answers can overtake each other
+    const isLatest = (id: string) => this.#asked.get(id)?.batch === batch;
+    try {
+      const found = Object.entries(await this.api.tags([...batch.ids])).filter(([id]) => isLatest(id));
+      this.state.update({ details: new Map([...this.state.get().details, ...found]) });
+    } catch {
+      for (const id of [...batch.ids].filter(isLatest)) this.#asked.delete(id);
+    }
   }
 }

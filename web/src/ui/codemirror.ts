@@ -11,14 +11,14 @@ import {
 import { tags } from '@lezer/highlight';
 import { argumentsOf } from '../core/args';
 import { currentTrace, type DocumentSession } from '../core/document';
-import { draftOf, firstChoice, helpAt, nextStop, type Help, type Suggestion } from '../core/help';
+import { draftOf, firstChoice, helpAt, nextStop, type Help, type HelpContext, type Suggestion } from '../core/help';
 import { isHeading } from '../core/headings';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
 import { dialectOf, hasCommands, isProse, type Dialect } from '../core/languages';
 import { allCommands, commandFrom, commandsAt, markupOf, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, paragraphAround, read, type Span } from '../core/positions';
 import { isPage } from '../core/paths';
-import { analyse, TagIndex } from '../core/tags';
+import { TagIndex } from '../core/tags';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
 import { languageSupport } from './languages';
@@ -45,7 +45,7 @@ const setContext = StateEffect.define<Context>();
 
 const contextField = StateField.define<Context>({
   create: () => ({
-    path: '', dialect: null, commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()),
+    path: '', dialect: null, commandChar: '', errors: [], selected: null, index: new TagIndex(),
     headings: new Map(), isFocused: false,
   }),
   update(value, transaction) {
@@ -68,17 +68,17 @@ const parseField = StateField.define<ParseResult>({
   },
 });
 
-/** The tag functions that a Racket file defines, not its helpers. */
+/** The names of tag functions where a Racket file defines them, but not of its helpers. */
 const definitionsField = StateField.define<readonly Span[]>({
   create: () => [],
   update(value, transaction) {
     const { path, index } = transaction.state.field(contextField);
     const before = transaction.startState.field(contextField);
     if (!transaction.docChanged && before.path === path && before.index === index) return value;
-    if (!path.endsWith('.rkt')) return [];
-    return analyse(path, transaction.newDoc.toString(), '').definitions
-      .filter(({ name }) => index.lookUp(name, path))
-      .map(({ span }) => span);
+    const names = new Set(index.tags.filter((tag) => tag.path === path).map(({ name }) => name));
+    if (names.size === 0) return [];
+    return [...transaction.newDoc.toString().matchAll(/^\(define\S*\s+\(?([^\s()[\]]+)/gm)].flatMap(({ index: at, 0: found, 1: name = '' }) =>
+      (names.has(name) ? [{ from: at + found.length - name.length, to: at + found.length }] : []));
   },
 });
 
@@ -401,6 +401,16 @@ function openAt(view: EditorView, position: number, session: DocumentSession, wo
 
 // ---------------------------------------------------------------- suggestions
 
+const PATIENCE = 400;
+
+function helpContextOf(state: EditorState, { library }: Workspace): HelpContext {
+  const { path, commandChar, index } = state.field(contextField);
+  return {
+    path, commandChar, index, details: library.state.get().details,
+    valuesOf: (id, argument, typed) => library.valuesOf(id, argument, typed),
+  };
+}
+
 interface Offered {
   readonly suggestion: Suggestion;
   readonly help: Help;
@@ -408,9 +418,18 @@ interface Offered {
 
 function suggestions(session: DocumentSession, workspace: Workspace): Extension {
   const offered = new WeakMap<Completion, Offered>();
-  const source = ({ state }: CompletionContext): CompletionResult | null => {
+  const source = async ({ state }: CompletionContext): Promise<CompletionResult | null> => {
     if (!hasCommands(state.field(contextField).dialect)) return null;
-    const help = helpAt(state.doc.toString(), state.selection.main, state.field(contextField));
+    const look = () => helpAt(state.doc.toString(), state.selection.main, helpContextOf(state, workspace));
+    let answer = look();
+    for (let round = 0; round < 2; round++) { // the first can tell what else to ask
+      const answered = workspace.library.ask(answer.questions);
+      if (answer.isComplete) break;
+      // What is known already should not have to wait long for the rest
+      await (answer.help ? Promise.race([answered, new Promise((resolve) => setTimeout(resolve, PATIENCE))]) : answered);
+      answer = look();
+    }
+    const { help } = answer;
     if (!help) return null;
     const groups = [...new Set(help.suggestions.map(({ group }) => group))];
     const options = help.suggestions.map((suggestion): Completion => {
@@ -419,7 +438,7 @@ function suggestions(session: DocumentSession, workspace: Workspace): Extension 
         section: { name: suggestion.group, rank: groups.indexOf(suggestion.group), header: () => drawHeader(suggestion.group, help) },
         apply: (view, _, from, to) => {
           workspace.draft.keepUntilBuilt();
-          choose(view, suggestion, { from, to });
+          choose(view, workspace, suggestion, { from, to });
         },
       };
       offered.set(completion, { suggestion, help });
@@ -453,7 +472,7 @@ function suggestions(session: DocumentSession, workspace: Workspace): Extension 
       }
       const { path, commandChar } = state.field(contextField);
       const { text, example } = draftOf(state.doc.toString(), found.help, found.suggestion, commandChar);
-      workspace.draft.show({ path, text, example });
+      workspace.draft.show({ path, text, example, page: session });
     }),
   ];
 }
@@ -466,13 +485,13 @@ function tab(view: EditorView, offered: WeakMap<Completion, Offered>): boolean {
   return true;
 }
 
-function choose(view: EditorView, { kind, insert }: Suggestion, { from, to }: Span): void {
+function choose(view: EditorView, workspace: Workspace, { kind, insert }: Suggestion, { from, to }: Span): void {
   const end = from + insert.length;
   let next: Span = { from: end, to: end };
   if (kind === 'keyword') next = { from: end - 1, to: end - 1 }; // between the quotes
   if (kind === 'use') {
     const after = applyChange(view.state.doc.toString(), { from, to, insert });
-    next = firstChoice(after, end, view.state.field(contextField)) ?? next;
+    next = firstChoice(after, end, helpContextOf(view.state, workspace)) ?? next;
   }
   view.dispatch({
     changes: { from, to, insert },

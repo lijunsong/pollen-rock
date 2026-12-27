@@ -13,8 +13,8 @@ export interface Found {
 
 const MOST_PER_GROUP = 8;
 
-/** Everything that matches what was typed in the search box, best matches first. */
-export function find(workspace: Workspace, query: string): Found[] {
+/** Everything that matches what was typed in the search box, best matches first. `paths` are those that the server found. */
+export function find(workspace: Workspace, query: string, paths: readonly string[]): Found[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
   const best = (candidates: readonly Found[], textOf: (found: Found) => string) =>
     candidates
@@ -35,7 +35,7 @@ export function find(workspace: Workspace, query: string): Found[] {
       ({ title, detail }) => `${title} ${detail}`,
     ),
     ...best(
-      filesOf(workspace).map((path) => ({
+      filesOf(workspace, paths).map((path) => ({
         id: `file ${path}`, group: 'Files', title: nameOf(path), detail: path, run: () => workspace.open(path),
       })),
       ({ title }) => title,
@@ -45,7 +45,7 @@ export function find(workspace: Workspace, query: string): Found[] {
         id: `tag ${tag.id}`,
         group: 'Tags',
         title: tag.name,
-        detail: count(tag.uses.length, 'use'),
+        detail: count(tag.uses, 'use'),
         run: () => { workspace.showTag(tag.id); },
       })),
       ({ title }) => title,
@@ -53,7 +53,7 @@ export function find(workspace: Workspace, query: string): Found[] {
   ];
 }
 
-/** 0 if a word is missing. More if words are found at the start of a name. */
+/** `rank-of` in rpc/project.rkt does the same for files. 0 if a word is missing. More if words are found at the start of a name. */
 function rankOf(text: string, words: readonly string[]): number {
   let rank = 1;
   for (const word of words) {
@@ -64,10 +64,10 @@ function rankOf(text: string, words: readonly string[]): number {
   return rank;
 }
 
-/** Sources, and whatever else has been listed so far. Open files come first. */
-function filesOf(workspace: Workspace): string[] {
-  const { tabs, directories } = workspace.state.get();
+/** What is known already is there without waiting for the server. Open files come first. */
+function filesOf(workspace: Workspace, paths: readonly string[]): string[] {
+  const { directories } = workspace.project.state.get();
   const listed = [...directories].flatMap(([directory, entries]) =>
-    entries.filter(({ kind }) => kind === 'file').map(({ name }) => joinPath(directory, name)));
-  return [...new Set([...tabs.map((tab) => tab.path), ...workspace.library.paths, ...listed])];
+    [...entries].filter(([, role]) => role === 'source' || role === 'file').map(([name]) => joinPath(directory, name)));
+  return [...new Set([...workspace.state.get().tabs.map((tab) => tab.path), ...paths, ...listed])];
 }

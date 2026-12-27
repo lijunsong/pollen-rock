@@ -13,18 +13,18 @@ import '@fontsource-variable/schibsted-grotesk/wght.css';
 import './ui/styles.css';
 
 const workspace = new Workspace(new HttpApi(), storedSettings(localStorage));
-// Watch only while the page can be seen: each watching page keeps a connection
-// open, and browsers allow about six of those to one server.
-let watching = new AbortController();
-function watchWhileVisible(): void {
-  watching.abort();
+// Only while the page can be seen: each page keeps a connection open, and browsers allow
+// about six of those to one server. A phone stops them anyway. Coming back costs little.
+let following = new AbortController();
+function followWhileVisible(): void {
+  following.abort();
   if (document.hidden) return;
-  watching = new AbortController();
-  void workspace.watch(watching.signal);
+  following = new AbortController();
+  void workspace.run(following.signal);
 }
-document.addEventListener('visibilitychange', watchWhileVisible);
-if (document.hidden) void workspace.start(); // watching starts with this too
-else watchWhileVisible();
+document.addEventListener('visibilitychange', followWhileVisible);
+followWhileVisible();
+window.addEventListener('online', () => { workspace.project.retry(); });
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');

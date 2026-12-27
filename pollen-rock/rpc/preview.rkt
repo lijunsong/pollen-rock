@@ -4,9 +4,11 @@
 
 (require json
          racket/contract
+         racket/file
          racket/runtime-path
-         (only-in pollen/file markup-source? markdown-source?)
          "errors.rkt"
+         "files.rkt"
+         "index.rkt"
          "process.rkt"
          "watch.rkt"
          "../config.rkt"
@@ -32,16 +34,23 @@
        (or (not (hash-ref v 'at 'missing)) (exact-nonnegative-integer? (hash-ref v 'at)))
        (boolean? (hash-ref v 'inline 'missing))))
 
-(define/contract (document-preview path text example)
-  (-> project-path/c string? example? jsexpr?)
-  (unless (or (markup-source? path) (markdown-source? path))
-    (fail 'not_buildable "not a page: ~a" path))
+;; Shows an example in a page: `path`, or if that is not one, any that uses the same
+;; code. The text is that of `edit`, as in file.write, or as it is on disk if that is #f.
+(define/contract (document-preview path base-version edit example)
+  (-> project-path/c (or/c string? #f) (or/c edit? #f) example? jsexpr?)
+  (define page (page-like (project-index (look)) path))
+  (unless page (fail 'not_buildable "There is no page yet that could use it."))
+  (define text
+    (cond [edit (text-after page base-version edit)]
+          [(file-exists? page) (file->string page)]
+          [else ""]))
   (define reply (make-channel))
-  (thread-send (current-keeper) (cons reply (hasheq 'path path 'text text 'example example)))
+  (thread-send (current-keeper) (cons reply (hasheq 'path page 'text text 'example example)))
   (define result (channel-get reply))
-  (if (symbol? result)
-      (hasheq 'html (json-null) 'value (json-null) 'error (failure-message result (seconds-allowed)))
-      result))
+  (hash-set (if (symbol? result)
+                (hasheq 'html (json-null) 'value (json-null) 'error (failure-message result (seconds-allowed)))
+                result)
+            'path page))
 
 (define/contract (seconds-allowed)
   (-> real?)
@@ -74,8 +83,10 @@
        (when worker (worker-stop worker))
        (loop #f #f)]
       [else
-       (define code (project-code))
+       (define project (look))
+       (define code (code-of project))
        (when (and worker (not (equal? code loaded))) (worker-stop worker))
+       (unless (equal? code loaded) (sleep-past-changes project (hash-keys code)))
        (define current (if (and worker (equal? code loaded)) worker (start-worker previewer-script)))
        (worker-send current (cdr message))
        (define reply (worker-reply current (seconds-allowed)))
@@ -90,9 +101,9 @@
   (void (thread (λ () (sync/timeout 5 (channel-put-evt channel value))))))
 
 ;; The state of every Racket file: when one changes, all must be loaded again
-(define/contract (project-code)
-  (-> hash?)
-  (for/hash ([(path state) (snapshot)] #:when (regexp-match? #rx"[.]rkt$" path))
+(define/contract (code-of project)
+  (-> project? hash?)
+  (for/hash ([(path state) (project-stamps project)] #:when (regexp-match? #rx"[.]rkt$" path))
     (values path state)))
 
 (define/contract (stop-previewer)
@@ -109,7 +120,7 @@
   (define lang "#lang pollen\n")
   (define (preview text [source ""] #:at [at #f] #:inline [inline #f] #:path [path "p.html.pm"])
     (parameterize ([current-directory root])
-      (document-preview path text (hasheq 'source source 'at at 'inline inline))))
+      (document-preview path #f (hasheq 'from 0 'to 0 'insert text) (hasheq 'source source 'at at 'inline inline))))
   (define-check (check-preview result html error)
     (unless (and (if html (regexp-match? html (hash-ref result 'html)) (equal? (hash-ref result 'html) (json-null)))
                  (if error (regexp-match? error (hash-ref result 'error)) (equal? (hash-ref result 'error) (json-null))))
@@ -184,6 +195,7 @@
 (module setup racket/base (provide poly-targets) (define poly-targets '(txt html)))
 (define (which) (symbol->string (current-poly-target)))")
    (put "poly/template.html.p" "<body>◊(->html doc)</body>")
+   (put "poly/post.html.pm" lang)
    (for ([name '("poly/post.poly.pm" "poly/post.html.pm")])
      (check-preview (preview (string-append lang "◊which[]") #:path name) "<body><root>html" #f)))
 
@@ -202,8 +214,27 @@
    (set-code "hello again")
    (check-preview (preview lang "◊hello[]") "hello again" #f))
 
-  (check-equal? (with-handlers ([rpc-error? rpc-error-code])
-                  (document-preview "a.css.pp" lang (hasheq 'source "" 'at #f 'inline #f)))
-                'not_buildable)
+  (test-case
+   "text that is saved, and changes to it"
+   (put "saved.html.pm" (string-append lang "◊b{one}"))
+   (define example (hasheq 'source "" 'at #f 'inline #f))
+   (define (show version edit)
+     (parameterize ([current-directory root]) (document-preview "saved.html.pm" version edit example)))
+   (check-preview (show #f #f) "<b>one</b>" #f)
+   (define version (parameterize ([current-directory root]) (hash-ref (file-read "saved.html.pm") 'version)))
+   (define edit (hasheq 'from (+ (string-length lang) 3) 'to (+ (string-length lang) 6) 'insert "two"))
+   (check-preview (show version edit) "<b>two</b>" #f)
+   (put "saved.html.pm" "other")
+   (check-equal? (with-handlers ([rpc-error? rpc-error-code]) (show version edit)) 'conflict))
+
+  (test-case
+   "a file that is not a page is shown in one"
+   (put "poly/only.css.pp" "")
+   (define shown
+     (parameterize ([current-directory root])
+       (document-preview "poly/only.css.pp" #f #f (hasheq 'source "◊which[]" 'at #f 'inline #f))))
+   (check-equal? (hash-ref shown 'path) "poly/post.html.pm")
+   (check-preview shown "html" #f))
+
   (stop-all-workers)
   (delete-directory/files root))

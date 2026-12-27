@@ -1,8 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import type { Value } from '../protocol/messages';
-import { FakeApi } from './fakeApi';
-import { TagLibrary } from './library';
+import type { TagSummary, Value } from '../protocol/messages';
 import { Headings, isHeading } from './headings';
+import { TagIndex } from './tags';
 import type { Trace } from './trace';
 
 const symbol = (text: string): Value => ({ kind: 'symbol', text });
@@ -20,12 +19,10 @@ function traceOf(text: string, returned: readonly Value[]): Trace {
   };
 }
 
-it('knows a heading by what its tag was seen to make', async () => {
-  const api = new FakeApi();
-  api.files.set('pollen.rkt', '(define (section . xs) xs) (define (h2 . xs) xs)').set('a.html.pm', '◊section{a}').set('b/pollen.rkt', '').set('b/b.html.pm', '');
-  const library = new TagLibrary(api);
-  await library.load();
-  const { index } = library.state.get();
+it('knows a heading by what its tag was seen to make', () => {
+  const tag = (name: string) => [`pollen.rkt#${name}`, { name, path: 'pollen.rkt', uses: 1, scopes: [''], version: '1' }] as [string, TagSummary];
+  const setup = { commandChar: '◊', polyTargets: ['html'] };
+  const index = new TagIndex(new Map([tag('section'), tag('h2')]), new Map([['', setup], ['b', setup]]));
   const headings = new Headings();
   const areHeadings = (names: readonly string[], path = 'a.html.pm') => names.filter((name) => isHeading(name, path, headings.state.get(), index));
 

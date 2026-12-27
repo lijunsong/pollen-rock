@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from 'react';
 import { getCommand, type CommandId } from '../core/commands';
-import type { Definition } from '../core/tags';
+import type { Tag } from '../core/tags';
+import type { Definition } from '../protocol/messages';
 import type { Workspace } from '../core/workspace';
 import { Icon, type IconName } from './icons';
 import { useMarker } from './motion';
@@ -142,8 +143,17 @@ export function Source({ children, commandChar }: { children: string; commandCha
   );
 }
 
-export function DefinitionLink({ definition: { path, line, span }, workspace }: { definition: Definition; workspace: Workspace }) {
+/** Where a tag is defined, if it is. The line comes a moment later than the rest. */
+export function DefinitionLink({ tag: { path, name }, definition, workspace }: {
+  tag: Tag;
+  definition: Definition | null | undefined;
+  workspace: Workspace;
+}) {
+  if (path === null) return null;
+  const { line = 1 } = definition ?? {};
   return (
-    <button type="button" className="link" onClick={() => void workspace.open(path, span)}>{path}, line {line}</button>
+    <button type="button" className="link" onClick={() => void workspace.open(path, { line, words: name })}>
+      {path}{definition && `, line ${String(line)}`}
+    </button>
   );
 }

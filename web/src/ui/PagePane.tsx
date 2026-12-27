@@ -50,7 +50,7 @@ export function PagePane({ session, workspace, layout }: {
   // Other outputs, such as LaTeX, have no elements to select and no width
   const isPage = preview?.kind === 'page';
   const width = isAlone && isPage ? chosen : 'fit';
-  const draft = isPage && drafts?.params.path === path ? drafts : null;
+  const draft = isPage && drafts?.draft.path === path ? drafts : null;
 
   const area = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
@@ -149,7 +149,7 @@ export function PagePane({ session, workspace, layout }: {
       {problem !== null && <pre className="problem" role="alert">{problem}</pre>}
       <div className="page" ref={area}>
         <div className="sheet" data-width={width} style={sheet} onTransitionEnd={placeDetails}>
-          {isPage && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.revision)} onLoad={onLoad} />}
+          {isPage && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.version)} onLoad={onLoad} />}
           {preview && !isPage && <OtherOutput preview={preview} />}
           {draftHtml !== null && <DraftPage html={withBase(draftHtml, path)} style={size} top={scroll} />}
         </div>
@@ -189,8 +189,8 @@ export function PagePane({ session, workspace, layout }: {
 }
 
 /** What is not a web page: shown by the browser if it can, or else as text. */
-function OtherOutput({ preview: { output, kind, text, revision } }: { preview: Preview }) {
-  if (kind === 'browser') return <iframe title="Rendered file" src={previewUrl(output, revision)} />;
+function OtherOutput({ preview: { output, kind, text, version } }: { preview: Preview }) {
+  if (kind === 'browser') return <iframe title="Rendered file" src={previewUrl(output, version)} />;
   if (text !== null) return <pre tabIndex={0} aria-label="Rendered text">{text}</pre>;
   return <p className="empty">{nameOf(output)} was rendered, but cannot be shown here. <a href={fileUrl(output)} download>Download it</a></p>;
 }

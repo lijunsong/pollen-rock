@@ -91,11 +91,7 @@ const list = [
     group: 'Document',
     shortcut: 'Mod+Enter',
     isEnabled: hasPage,
-    run: async (workspace) => {
-      const { page } = workspace.state.get();
-      if (page?.isDirty()) await page.save(); // which builds
-      else await page?.build();
-    },
+    run: (workspace) => workspace.buildAgain(),
   },
   {
     id: 'document.close',
@@ -234,7 +230,7 @@ const list = [
     title: 'Stop rendering',
     group: 'Server',
     isEnabled: isRendering,
-    run: (workspace) => { workspace.server.stopRendering(); },
+    run: (workspace) => workspace.server.stopRendering(),
   },
 ] as const satisfies readonly AppCommand[];
 

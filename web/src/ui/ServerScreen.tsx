@@ -1,7 +1,8 @@
 import { useRef } from 'react';
-import type { Rendering, ServerState } from '../core/server';
+import type { ServerState } from '../core/server';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
+import type { Rendering } from '../protocol/messages';
 import { CommandButton } from './controls';
 import { Icon } from './icons';
 import { useGlide } from './motion';
@@ -16,7 +17,7 @@ const TITLES: Record<ServerState['status'], string> = {
 };
 
 export function ServerScreen({ workspace }: { workspace: Workspace }) {
-  const { status, startedAt, rendering } = useStore(workspace.server.state);
+  const { status, startedAt, rendering, problems } = useStore(workspace.server.state);
   const since = startedAt === null ? null : new Date(startedAt);
   return (
     <main className="server">
@@ -42,15 +43,18 @@ export function ServerScreen({ workspace }: { workspace: Workspace }) {
         {rendering?.status === 'running'
           ? <CommandButton id="project.stopRendering" workspace={workspace} className="outlined" />
           : <CommandButton id="project.render" workspace={workspace} className="outlined" />}
-        {rendering && <Progress rendering={rendering} workspace={workspace} />}
+        {rendering && <Progress rendering={rendering} problems={[...problems]} workspace={workspace} />}
       </article>
       <ActivityList workspace={workspace} />
     </main>
   );
 }
 
-function Progress({ rendering, workspace }: { rendering: Rendering; workspace: Workspace }) {
-  const { status, done, total, problems } = rendering;
+function Progress({ rendering: { status, done, total }, problems, workspace }: {
+  rendering: Rendering;
+  problems: readonly (readonly [path: string, message: string])[];
+  workspace: Workspace;
+}) {
   return (
     <section aria-label="Rendering">
       <progress value={done} max={total || 1} aria-label="Pages rendered" />
@@ -61,7 +65,7 @@ function Progress({ rendering, workspace }: { rendering: Rendering; workspace: W
         {status === 'stopped' && `Stopped after ${done.toLocaleString()} of ${count(total, 'page')}.`}
       </p>
       <ul className="problems">
-        {problems.map(({ path, message }) => (
+        {problems.map(([path, message]) => (
           <li key={path}>
             <button type="button" className="link" onClick={() => void workspace.open(path)}>{path}</button>
             <p className="problem">{message}</p>

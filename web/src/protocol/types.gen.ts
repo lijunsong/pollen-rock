@@ -1,50 +1,25 @@
 // Generated from protocol/schema.json by `npm run generate`. Do not edit.
 
 /**
- * project.watch reports changes to files until the client leaves. It never ends by itself.
- */
-export type WatchEvent = ReadyEvent | ChangedEvent;
-/**
- * 1, 2, 3, ... within one stream.
- */
-export type Seq = number;
-/**
  * Path relative to the project root, separated by "/", without "." or "..".
  */
 export type Path = string;
-/**
- * project.render renders every page that is out of date, one by one. The last event is always "done". To stop, close the connection.
- */
-export type RenderEvent = TotalEvent | RenderedEvent | DoneEvent;
-/**
- * SHA-256 of the file's bytes, in lowercase hex.
- */
-export type Version = string;
-/**
- * Whether to also delete the file rendered from it: a.html for a.html.pm. It is kept if another source has the same output. Means nothing for directories and files that are not Pollen sources.
- */
-export type DeleteOutput = boolean;
 /**
  * What a poly source can be rendered to: the extension of the output file, such as html or ltx.
  */
 export type Target = string;
 /**
- * document.build runs the saved file once while recording its function calls, then renders it. The last event is always exactly one of "done" or "error".
+ * source: Pollen makes other files from it. output: one of those. file: any other. sources: a directory with sources in it, at any depth. directory: any other.
  */
-export type BuildEvent =
-  | StartedEvent
-  | ConfigEvent
-  | CallEvent
-  | ReturnEvent
-  | RaisedEvent
-  | TruncatedEvent
-  | PreviewEvent
-  | DoneEvent
-  | BuildErrorEvent;
+export type Role = "source" | "output" | "file" | "sources" | "directory";
 /**
- * Identifies one call within one build.
+ * SHA-256 of the file's bytes, in lowercase hex.
  */
-export type CallId = number;
+export type Version = string;
+/**
+ * What became of a document: the saved file was run once while recording its function calls, and then rendered.
+ */
+export type Build = RunningBuild | FinishedBuild;
 /**
  * Start (inclusive) and end (exclusive), counted in Unicode code points with every line break as one. JavaScript strings count UTF-16 units, so convert before use.
  *
@@ -56,19 +31,27 @@ export type Range = [number, number];
  * A Racket value, simplified for display.
  */
 export type Value = StringValue | NumberValue | BooleanValue | SymbolValue | VoidValue | ListValue | OpaqueValue;
+export type Outcome = PendingOutcome | ReturnedOutcome | RaisedOutcome;
+/**
+ * Whether to also delete the file rendered from it: a.html for a.html.pm. It is kept if another source has the same output. Means nothing for directories and files that are not Pollen sources.
+ */
+export type DeleteOutput = boolean;
 export type ErrorCode = "bad_request" | "not_found" | "conflict" | "not_text" | "not_buildable" | "internal";
 
 /**
- * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
+ * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Methods answer with <Method>Result, or EmptyResult if there is nothing to say. Only project.sync answers with a stream: a SyncEvent per line, and an empty line now and then as a sign of life. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
  */
 export interface Protocol {
-  ProjectListParams: ProjectListParams;
-  ProjectListResult: ProjectListResult;
-  WatchEvent: WatchEvent;
-  ProjectSourcesResult: ProjectSourcesResult;
-  RenderEvent: RenderEvent;
-  ServerStatusResult: ServerStatusResult;
+  ProjectSyncParams: ProjectSyncParams;
+  SyncEvent: SyncEvent;
+  ProjectFindParams: ProjectFindParams;
+  ProjectFindResult: ProjectFindResult;
+  ProjectRenderParams: ProjectRenderParams;
   NoParams: NoParams;
+  TagsReadParams: TagsReadParams;
+  TagsReadResult: TagsReadResult;
+  TagsValuesParams: TagsValuesParams;
+  TagsValuesResult: TagsValuesResult;
   FileReadParams: FileReadParams;
   FileReadResult: FileReadResult;
   FileWriteParams: FileWriteParams;
@@ -78,75 +61,95 @@ export interface Protocol {
   EntryDeleteParams: EntryDeleteParams;
   EmptyResult: EmptyResult;
   DocumentBuildParams: DocumentBuildParams;
-  BuildEvent: BuildEvent;
   DocumentPreviewParams: DocumentPreviewParams;
   DocumentPreviewResult: DocumentPreviewResult;
   ErrorResult: ErrorResult;
 }
-export interface ProjectListParams {
-  /**
-   * Directory to list; "" is the project root.
-   */
-  path: string;
-}
-export interface ProjectListResult {
-  entries: Entry[];
-}
-export interface Entry {
-  name: string;
-  kind: "file" | "directory";
-}
 /**
- * Changes from now on will be reported. Comes first; the client should catch up with what it missed before.
+ * Follows the project. The answer never ends by itself, except when the same client asks again, such as to look at something else. That may be done at any time, and as often as the connection breaks.
  */
-export interface ReadyEvent {
-  seq: Seq;
-  type: "ready";
-}
-/**
- * Includes changes the client itself asked for. Hidden files, compiled and node_modules are left out.
- */
-export interface ChangedEvent {
-  seq: Seq;
-  type: "changed";
-  added: Path[];
-  removed: Path[];
-  modified: Path[];
-}
-/**
- * Every file written in Pollen or Racket, from which the editor learns the project's tags. Large files and files that are not text are left out.
- */
-export interface ProjectSourcesResult {
-  files: {
-    path: Path;
-    content: string;
-  }[];
-}
-export interface TotalEvent {
-  seq: Seq;
-  type: "total";
+export interface ProjectSyncParams {
   /**
-   * How many "rendered" events will follow.
+   * Any name that no other client has.
    */
-  pages: number;
-}
-export interface RenderedEvent {
-  seq: Seq;
-  type: "rendered";
+  client: string;
   /**
-   * The source.
+   * The token of the state that the client has, or null.
    */
+  have: string | null;
+  /**
+   * Those to list; "" is the project root.
+   */
+  directories: string[];
+  /**
+   * The files to follow.
+   */
+  documents: OpenDocument[];
+}
+export interface OpenDocument {
   path: Path;
   /**
-   * What went wrong, or null.
+   * Which of its targets to render a poly source to. null for the first, and for other documents.
    */
-  error: string | null;
+  target: Target | null;
+  /**
+   * Whether to run it, now and after each change to it or to what it uses. Means nothing for files that are not Pollen documents.
+   */
+  build: boolean;
 }
-export interface DoneEvent {
-  seq: Seq;
-  type: "done";
+/**
+ * What turns the last state into the next: new values, and null for what is gone. Parts without changes are left out. The first event comes at once, even if nothing has changed.
+ */
+export interface SyncEvent {
+  /**
+   * Names the state after this event.
+   */
+  token: string;
+  /**
+   * Whether to forget everything before. Then this has all of the next state.
+   */
+  complete: boolean;
+  server?: ServerState;
+  /**
+   * The entries that changed, by the path of the directory and their name.
+   */
+  directories?: {
+    [k: string]: {
+      [k: string]: Role | null;
+    } | null;
+  };
+  /**
+   * By the directory of the pollen.rkt. It is for all files in it and below, up to the next one.
+   */
+  setups?: {
+    [k: string]: Setup | null;
+  };
+  /**
+   * By their ids, which only the server makes.
+   */
+  tags?: {
+    [k: string]: TagSummary | null;
+  };
+  /**
+   * Those in "documents" that exist.
+   */
+  files?: {
+    [k: string]: FileState | null;
+  };
+  /**
+   * Of the documents to build.
+   */
+  builds?: {
+    [k: string]: Build | null;
+  };
+  /**
+   * What went wrong in the pages that project.render rendered, by their paths.
+   */
+  problems?: {
+    [k: string]: string | null;
+  };
 }
-export interface ServerStatusResult {
+export interface ServerState {
   /**
    * In milliseconds since 1970. Changes when server.restart is done.
    */
@@ -155,64 +158,66 @@ export interface ServerStatusResult {
    * The name of the project's directory.
    */
   project: string;
-}
-export interface NoParams {}
-export interface FileReadParams {
-  path: Path;
-}
-export interface FileReadResult {
-  content: string;
-  version: Version;
   /**
-   * Whether document.build accepts this file.
+   * Whether the server is still reading the project for the first time, so that "tags" lacks some.
    */
-  buildable: boolean;
-}
-export interface FileWriteParams {
-  path: Path;
-  content: string;
+  indexing: boolean;
   /**
-   * The version this edit started from. null creates a new file. If the file on disk differs, nothing is written and the error code is "conflict".
+   * Another one after a change to any Racket file of the project, which can change what tags do.
    */
-  baseVersion: Version | null;
+  code: string;
+  /**
+   * null if project.render was not used.
+   */
+  rendering: Rendering | null;
 }
-export interface FileWriteResult {
-  version: Version;
-}
-export interface DirectoryCreateParams {
-  path: Path;
+export interface Rendering {
+  status: "running" | "done" | "stopped";
+  done: number;
+  total: number;
 }
 /**
- * Renames or moves a file or directory. If something is at "to" already, nothing happens and the error code is "conflict".
+ * Settings of a pollen.rkt, as far as they can be read without running it.
  */
-export interface EntryMoveParams {
-  from: Path;
-  to: Path;
-  deleteOutput: DeleteOutput;
-}
-/**
- * Deletes a file, or a directory and everything in it, for good.
- */
-export interface EntryDeleteParams {
-  path: Path;
-  deleteOutput: DeleteOutput;
-}
-export interface EmptyResult {}
-export interface DocumentBuildParams {
-  path: Path;
+export interface Setup {
+  commandChar: string;
   /**
-   * Which of its targets to render a poly source to. null for the first, and for other documents.
+   * What poly sources are rendered to.
    */
-  target: Target | null;
+  polyTargets: string[];
 }
-export interface StartedEvent {
-  seq: Seq;
-  type: "started";
+export interface TagSummary {
+  name: string;
+  /**
+   * Where its function is defined. null for plain HTML, for which Pollen needs no function.
+   */
+  path: Path | null;
+  uses: number;
+  /**
+   * Whose files can use its function: directories in "setups". Empty for plain HTML, which all can use.
+   */
+  scopes: string[];
+  /**
+   * Of the answer of tags.read about it.
+   */
+  version: string;
+}
+export interface FileState {
+  /**
+   * Another one after every change, even to what it was before.
+   */
+  stamp: string;
   version: Version;
 }
-export interface ConfigEvent {
-  seq: Seq;
-  type: "config";
+export interface RunningBuild {
+  status: "running";
+}
+export interface FinishedBuild {
+  status: "done";
+  /**
+   * Of the file that was run.
+   */
+  version: Version;
   /**
    * The character that starts a command in this document.
    */
@@ -221,18 +226,26 @@ export interface ConfigEvent {
    * The poly-targets of a poly source, such as post.poly.pm. Empty for other documents, which have one output.
    */
   targets: Target[];
+  calls: Call[];
+  /**
+   * Whether the recording limit was reached, so that later calls are missing.
+   */
+  truncated: boolean;
+  /**
+   * The rendered file. null if there was an error before.
+   */
+  output: Output | null;
+  error: BuildError | null;
 }
 /**
- * A function call written in the document is about to run. Calls inside pollen.rkt and uses of macros are not reported.
+ * A function call written in the document. Calls inside pollen.rkt and uses of macros are not reported.
  */
-export interface CallEvent {
-  seq: Seq;
-  type: "call";
-  id: CallId;
+export interface Call {
   name: string;
   range: Range;
   args: Value[];
   kwargs: KeywordArg[];
+  outcome: Outcome;
 }
 export interface StringValue {
   kind: "string";
@@ -276,39 +289,31 @@ export interface KeywordArg {
   name: string;
   value: Value;
 }
-export interface ReturnEvent {
-  seq: Seq;
-  type: "return";
-  id: CallId;
+/**
+ * It was stopped before it returned.
+ */
+export interface PendingOutcome {
+  kind: "pending";
+}
+export interface ReturnedOutcome {
+  kind: "returned";
   /**
    * Usually one; Racket functions may return any number.
    */
   values: Value[];
 }
-export interface RaisedEvent {
-  seq: Seq;
-  type: "raised";
-  id: CallId;
+export interface RaisedOutcome {
+  kind: "raised";
   message: string;
 }
-/**
- * The recording limit was reached. The document keeps running, but later calls are not reported.
- */
-export interface TruncatedEvent {
-  seq: Seq;
-  type: "truncated";
-}
-export interface PreviewEvent {
-  seq: Seq;
-  type: "preview";
+export interface Output {
+  path: Path;
   /**
-   * The rendered file. Fetch it as /<path>?built to avoid rendering it again.
+   * Fetch the file as /<path>?built=<version>. The browser then need not load what it has already.
    */
-  output: Path;
+  version: string;
 }
-export interface BuildErrorEvent {
-  seq: Seq;
-  type: "error";
+export interface BuildError {
   /**
    * document: the document or its pollen.rkt failed. time_limit: it ran too long. crashed: its process died, for example from using too much memory.
    */
@@ -319,15 +324,200 @@ export interface BuildErrorEvent {
    */
   ranges: Range[];
 }
+export interface ProjectFindParams {
+  /**
+   * Words that must all be in the name. "" finds everything.
+   */
+  query: string;
+  kind: "file" | "directory";
+}
 /**
- * Renders text that need not be saved, with an example put in it, and writes nothing.
+ * The best matches first, and not all of many.
+ */
+export interface ProjectFindResult {
+  paths: Path[];
+}
+/**
+ * Renders every page that is out of date, one by one, or stops doing so. SyncEvent tells how far it is.
+ */
+export interface ProjectRenderParams {
+  start: boolean;
+}
+export interface NoParams {}
+export interface TagsReadParams {
+  ids: string[];
+}
+/**
+ * By id. Tags that are gone are left out.
+ */
+export interface TagsReadResult {
+  tags: {
+    [k: string]: TagDetails;
+  };
+}
+export interface TagDetails {
+  /**
+   * How many files use it.
+   */
+  files: number;
+  definition: Definition | null;
+  /**
+   * The most common first, and not all of many.
+   */
+  forms: Form[];
+  /**
+   * All that it can take or has taken.
+   */
+  arguments: GivenArgument[];
+}
+/**
+ * What can be told of a tag function without running it.
+ */
+export interface Definition {
+  line: number;
+  /**
+   * The comment right above it.
+   */
+  note: string | null;
+  source: string;
+  params: Param[];
+}
+export interface Param {
+  kind: "keyword" | "positional" | "rest";
+  /**
+   * Keywords include their "#:".
+   */
+  name: string;
+  optional: boolean;
+}
+/**
+ * Uses that give the same arguments, whatever their values.
+ */
+export interface Form {
+  key: string;
+  uses: number;
+  /**
+   * The file of the example.
+   */
+  path: Path;
+  /**
+   * An example of average length. A very long body is cut out.
+   */
+  source: string;
+}
+export interface GivenArgument {
+  name: string;
+  optional: boolean;
+  /**
+   * How many uses give it.
+   */
+  uses: number;
+  /**
+   * How many different values it was given.
+   */
+  distinct: number;
+  /**
+   * The most common first, and not all of many. Use tags.values to look among all.
+   */
+  values: UsedValue[];
+}
+export interface UsedValue {
+  /**
+   * Without quotes or braces.
+   */
+  source: string;
+  kind: "string" | "code" | "body";
+  uses: number;
+}
+export interface TagsValuesParams {
+  id: string;
+  argument: string;
+  /**
+   * What the values must contain.
+   */
+  typed: string;
+}
+export interface TagsValuesResult {
+  values: UsedValue[];
+}
+export interface FileReadParams {
+  path: Path;
+  /**
+   * The version that the client has, if any.
+   */
+  known: Version | null;
+}
+export interface FileReadResult {
+  /**
+   * null if it is still the version that the client has.
+   */
+  content: string | null;
+  version: Version;
+  /**
+   * Whether this is a Pollen document, which can be built.
+   */
+  buildable: boolean;
+}
+export interface FileWriteParams {
+  path: Path;
+  /**
+   * The version that the edit is to. null creates a new file, from nothing. If the file on disk differs, nothing is written and the error code is "conflict".
+   */
+  baseVersion: Version | null;
+  edit: Edit;
+}
+/**
+ * Some of a text, and what to put in its place. Counted in Unicode code points of the text as it is in the file, where "\r\n" is two.
+ */
+export interface Edit {
+  from: number;
+  to: number;
+  insert: string;
+}
+export interface FileWriteResult {
+  version: Version;
+}
+export interface DirectoryCreateParams {
+  path: Path;
+}
+/**
+ * Renames or moves a file or directory. If something is at "to" already, nothing happens and the error code is "conflict".
+ */
+export interface EntryMoveParams {
+  from: Path;
+  to: Path;
+  deleteOutput: DeleteOutput;
+}
+/**
+ * Deletes a file, or a directory and everything in it, for good.
+ */
+export interface EntryDeleteParams {
+  path: Path;
+  deleteOutput: DeleteOutput;
+}
+export interface EmptyResult {}
+/**
+ * Forgets what became of a document, so that project.sync builds it again.
+ */
+export interface DocumentBuildParams {
+  path: Path;
+}
+/**
+ * Renders a page with an example put in it, whose text need not be saved, and writes nothing.
  */
 export interface DocumentPreviewParams {
   /**
-   * The file that the text is for. It decides which pollen.rkt and template apply.
+   * The page to show it in. If it is not a page, the server takes one that uses the same pollen.rkt.
    */
   path: Path;
-  text: string;
+  /**
+   * The version that the edit is to. If the file on disk differs, the error code is "conflict". null if the edit has the whole text.
+   */
+  baseVersion: Version | null;
+  /**
+   * Gives the text to render. null for the text on disk.
+   */
+  edit: Edit | null;
   example: Example;
 }
 export interface Example {
@@ -345,6 +535,10 @@ export interface Example {
   inline: boolean;
 }
 export interface DocumentPreviewResult {
+  /**
+   * The page that it is shown in.
+   */
+  path: Path;
   /**
    * The page. The example is in an element with the attribute data-pollen-rock-example. null if the example failed.
    */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fieldsOf, setField, strayKeywords, argumentsOf, type Param } from './args';
+import type { Param } from '../protocol/messages';
+import { fieldsOf, setField, strayKeywords, argumentsOf } from './args';
 import { allCommands, parse } from './parser';
 import { applyChange } from './positions';
 
