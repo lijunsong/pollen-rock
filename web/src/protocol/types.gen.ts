@@ -33,6 +33,10 @@ export type Range = [number, number];
 export type Value = StringValue | NumberValue | BooleanValue | SymbolValue | VoidValue | ListValue | OpaqueValue;
 export type Outcome = PendingOutcome | ReturnedOutcome | RaisedOutcome;
 /**
+ * How many it wants at most.
+ */
+export type Take = number;
+/**
  * Whether to also delete the file rendered from it: a.html for a.html.pm. It is kept if another source has the same output. Means nothing for directories and files that are not Pollen sources.
  */
 export type DeleteOutput = boolean;
@@ -421,7 +425,7 @@ export interface GivenArgument {
    */
   uses: number;
   /**
-   * How many different values it was given.
+   * How many different values it was given. One is the same as a string, as code or in braces.
    */
   distinct: number;
   /**
@@ -440,16 +444,39 @@ export interface UsedValue {
 export interface TagsUsesParams {
   id: string;
   /**
-   * The "key" of a Form.
+   * Null for every use.
    */
-  form: string;
+  only: OfForm | OfValue | null;
   /**
    * How many the client has already.
    */
   skip: number;
+  take: Take;
 }
 /**
- * The next few uses of this form, by file and in the order of the text. None if there are no more.
+ * The uses that have a form.
+ */
+export interface OfForm {
+  /**
+   * The "key" of a Form.
+   */
+  form: string;
+}
+/**
+ * The uses that gave a value to an argument.
+ */
+export interface OfValue {
+  /**
+   * The "name" of a GivenArgument.
+   */
+  argument: string;
+  /**
+   * The "source" of a GivenValue.
+   */
+  source: string;
+}
+/**
+ * The next of these uses, by file and in the order of the text. Fewer than wanted if there are no more.
  */
 export interface TagsUsesResult {
   uses: Use[];
@@ -475,27 +502,24 @@ export interface TagsGivenParams {
    * How many the client has already.
    */
   skip: number;
+  take: Take;
 }
 /**
- * The next few of all values that it was given, the most common first. None if there are no more.
+ * The next of all values that it was given, the most common first. Fewer than wanted if there are no more.
  */
 export interface TagsGivenResult {
   values: GivenValue[];
 }
 export interface GivenValue {
   /**
-   * Without quotes or braces.
+   * Without quotes or braces, and only the start of a long one.
    */
   source: string;
-  /**
-   * Whether this is only the start of a long value.
-   */
-  truncated: boolean;
   uses: number;
   /**
-   * The first use that gave it.
+   * The first few uses that gave it. tags.uses has all.
    */
-  example: Use;
+  first: Use[];
 }
 /**
  * For suggestions while someone types: the most common values that can be used again.

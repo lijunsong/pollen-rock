@@ -113,8 +113,8 @@ This server edits files and runs code on the user's machine.
     was saved or the server learned of another change in the project;
   - the user asks, such as with "Render project";
   - a command is being edited, after a short pause in typing: a suggestion, or
-    what is in "Try it", runs in its page without being saved;
-  - a tag is opened on the Tags screen, which runs one use of each form.
+    a change tried on the Tags screen, runs in its page without being saved;
+  - a use of a tag is picked on the Tags screen, or the first one when a tag is opened.
 
   Never because the cursor moved. The old API and pages opened directly still
   render in the server; do not add to that.

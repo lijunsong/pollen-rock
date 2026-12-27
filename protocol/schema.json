@@ -381,7 +381,7 @@
         "name": { "type": "string" },
         "optional": { "type": "boolean" },
         "uses": { "description": "How many uses give it.", "type": "integer", "minimum": 0 },
-        "distinct": { "description": "How many different values it was given.", "type": "integer", "minimum": 0 },
+        "distinct": { "description": "How many different values it was given. One is the same as a string, as code or in braces.", "type": "integer", "minimum": 0 },
         "values": { "description": "The most common first, and neither all of many nor long ones. tags.given has all.", "type": "array", "items": { "$ref": "#/definitions/UsedValue" } }
       }
     },
@@ -398,15 +398,37 @@
     "TagsUsesParams": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "form", "skip"],
+      "required": ["id", "only", "skip", "take"],
       "properties": {
         "id": { "type": "string" },
-        "form": { "description": "The \"key\" of a Form.", "type": "string" },
-        "skip": { "description": "How many the client has already.", "type": "integer", "minimum": 0 }
+        "only": {
+          "description": "Null for every use.",
+          "anyOf": [{ "$ref": "#/definitions/OfForm" }, { "$ref": "#/definitions/OfValue" }, { "type": "null" }]
+        },
+        "skip": { "description": "How many the client has already.", "type": "integer", "minimum": 0 },
+        "take": { "$ref": "#/definitions/Take" }
+      }
+    },
+    "Take": { "description": "How many it wants at most.", "type": "integer", "minimum": 1, "maximum": 100 },
+    "OfForm": {
+      "description": "The uses that have a form.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["form"],
+      "properties": { "form": { "description": "The \"key\" of a Form.", "type": "string" } }
+    },
+    "OfValue": {
+      "description": "The uses that gave a value to an argument.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argument", "source"],
+      "properties": {
+        "argument": { "description": "The \"name\" of a GivenArgument.", "type": "string" },
+        "source": { "description": "The \"source\" of a GivenValue.", "type": "string" }
       }
     },
     "TagsUsesResult": {
-      "description": "The next few uses of this form, by file and in the order of the text. None if there are no more.",
+      "description": "The next of these uses, by file and in the order of the text. Fewer than wanted if there are no more.",
       "type": "object",
       "additionalProperties": false,
       "required": ["uses"],
@@ -425,15 +447,16 @@
     "TagsGivenParams": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "argument", "skip"],
+      "required": ["id", "argument", "skip", "take"],
       "properties": {
         "id": { "type": "string" },
         "argument": { "description": "The \"name\" of a GivenArgument.", "type": "string" },
-        "skip": { "description": "How many the client has already.", "type": "integer", "minimum": 0 }
+        "skip": { "description": "How many the client has already.", "type": "integer", "minimum": 0 },
+        "take": { "$ref": "#/definitions/Take" }
       }
     },
     "TagsGivenResult": {
-      "description": "The next few of all values that it was given, the most common first. None if there are no more.",
+      "description": "The next of all values that it was given, the most common first. Fewer than wanted if there are no more.",
       "type": "object",
       "additionalProperties": false,
       "required": ["values"],
@@ -442,12 +465,11 @@
     "GivenValue": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "truncated", "uses", "example"],
+      "required": ["source", "uses", "first"],
       "properties": {
-        "source": { "description": "Without quotes or braces.", "type": "string" },
-        "truncated": { "description": "Whether this is only the start of a long value.", "type": "boolean" },
+        "source": { "description": "Without quotes or braces, and only the start of a long one.", "type": "string" },
         "uses": { "type": "integer", "minimum": 1 },
-        "example": { "description": "The first use that gave it.", "allOf": [{ "$ref": "#/definitions/Use" }] }
+        "first": { "description": "The first few uses that gave it. tags.uses has all.", "type": "array", "items": { "$ref": "#/definitions/Use" } }
       }
     },
     "TagsValuesParams": {

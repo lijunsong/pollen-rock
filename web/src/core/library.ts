@@ -1,4 +1,4 @@
-import type { GivenValue, TagDetails, Use, UsedValue } from '../protocol/messages';
+import type { GivenValue, TagDetails, TagsUsesParams, Use, UsedValue } from '../protocol/messages';
 import type { Api } from './api';
 import { Listing } from './listing';
 import { Store } from './store';
@@ -51,14 +51,14 @@ export class TagLibrary {
     this.state.update({ isComplete, index: new TagIndex(tags, setups) });
   }
 
-  /** All uses of a tag in one form, by its key. */
-  usesOf(id: string, form: string): Listing<Use> {
-    return new Listing((skip) => this.api.uses(id, form, skip));
+  /** The uses of a tag. `only`: those with a form, or that gave a value to an argument. */
+  usesOf(id: string, only: TagsUsesParams['only']): Listing<Use> {
+    return new Listing((skip, take) => this.api.uses(id, only, skip, take));
   }
 
   /** All values that an argument of a tag was given. */
   givenTo(id: string, argument: string): Listing<GivenValue> {
-    return new Listing((skip) => this.api.given(id, argument, skip));
+    return new Listing((skip, take) => this.api.given(id, argument, skip, take));
   }
 
   /** Those values that were asked for before. */
