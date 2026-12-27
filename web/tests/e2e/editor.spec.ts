@@ -75,6 +75,12 @@ class App {
     await this.page.getByRole('button', { name: 'Settings' }).click();
   }
 
+  /** Goes to a tab of the open settings. */
+  async settings(tab: 'General' | 'Editor' | 'Interface'): Promise<Locator> {
+    await this.page.getByRole('tab', { name: tab }).click();
+    return this.page.getByRole('tabpanel', { name: tab });
+  }
+
   /** Something in the menu of the whole project. */
   async project(action: string) {
     await this.page.getByLabel(/: the whole project$/).click();
@@ -544,6 +550,9 @@ test('remembers settings', async ({ app, server }) => {
   await app.openSettings();
   await expect(setting).toBeChecked();
   await setting.uncheck();
+  await app.page.getByRole('tab', { name: 'General' }).focus();
+  await app.page.keyboard.press('ArrowLeft'); // around to the last one
+  await expect(setting).toBeHidden();
   await app.page.getByLabel('Colours').selectOption('Dark');
   await app.page.reload();
   await expect(app.page.locator('html')).toHaveCSS('color-scheme', 'dark');
@@ -573,7 +582,7 @@ test('sets the fonts and the length of lines', async ({ app, server }) => {
   await app.view('Side by side').click();
 
   await app.openSettings();
-  const editor = app.page.getByRole('group', { name: 'Editor', exact: true });
+  const editor = await app.settings('Editor');
   const font = editor.getByRole('textbox', { name: 'Font', exact: true });
   const lineLength = editor.getByLabel('Characters in a line', { exact: true });
   await lineLength.fill('79');
@@ -582,17 +591,20 @@ test('sets the fonts and the length of lines', async ({ app, server }) => {
   await expect.poll(rows).toBe(2);
   await font.fill('iA Writer Mono');
   await expect(text).toHaveCSS('font-family', /^"?iA Writer Mono"?, "?IBM Plex Mono/);
-  const others = app.page.getByRole('group', { name: 'Interface' });
+  const others = await app.settings('Interface');
   await others.getByRole('textbox', { name: 'Font', exact: true }).fill('No such font, Schibsted Grotesk');
   await expect(app.page.locator('body')).toHaveCSS('font-family', /^"?No such font"?, "?Schibsted Grotesk Variable/);
 
   await app.page.reload();
   await app.openSettings();
+  await app.settings('Editor');
   await expect(font).toHaveValue('iA Writer Mono');
   for (const name of ['font', 'characters in a line']) await editor.getByRole('button', { name: `Reset ${name}`, exact: true }).click();
-  await others.getByRole('button', { name: 'Reset font' }).click();
-  await expect(app.page.getByRole('button', { name: /^Reset/ })).toHaveCount(0);
+  await expect(editor.getByRole('button', { name: /^Reset/ })).toHaveCount(0);
   await expect(font).toHaveValue(/^IBM Plex Mono, iA Writer Mono/);
+  await app.settings('Interface');
+  await others.getByRole('button', { name: 'Reset font' }).click();
+  await expect(others.getByRole('button', { name: /^Reset/ })).toHaveCount(0);
 });
 
 test('follows changes made by other programs', async ({ app, server }) => {
