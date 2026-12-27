@@ -36,14 +36,15 @@ export function Icon({ name }: { name: IconName }): ReactNode {
   );
 }
 
-/** The nib of a pen, as in the old editor. */
+/** The nib of a pen, as in the old editor. It closes the circle it draws, and its hole is Pollen's lozenge. */
 export function Logo() {
-  const half = 'M61 3C57.500 16 29 63.500 29 63.500S35.300 62.900 40.700 88.100 44.900 119 44.900 119H61Z';
   return (
-    <svg className="nib" viewBox="-2 -2 129 129" width="112" height="112" aria-hidden="true">
-      <circle cx="62.500" cy="62.500" r="62.500" />
-      <path d={half} />
-      <path d={half} transform="matrix(-1 0 0 1 125 0)" />
+    <svg className="nib" viewBox="0 0 128 128" width="112" height="112" aria-hidden="true">
+      <path className="ring" d="M74.4 4.9A60 60 0 1 1 53.6 4.9" />
+      <path
+        fillRule="evenodd"
+        d="M64 3C62 23 50 44 40 60C35 68 35.5 74 39 80C44 91 46 96 46 112H82C82 96 84 91 89 80C92.5 74 93 68 88 60C78 44 66 23 64 3ZM63.25 20L62.5 60.8L56 71L64 83.5L72 71L65.5 60.8L64.75 20Z"
+      />
     </svg>
   );
 }

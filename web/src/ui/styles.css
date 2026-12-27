@@ -181,8 +181,8 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 
 /* Nothing is open yet */
 .start { flex: 1; display: grid; place-content: center; justify-items: center; gap: 24px; padding: 24px; color: var(--soft); text-align: center; }
-.nib { fill: color-mix(in srgb, currentColor 22%, transparent); stroke: currentColor; stroke-width: 2.5; animation: breathe 2.5s ease-in-out infinite alternate; }
-.nib circle { fill: none; }
+.nib { fill: currentColor; animation: breathe 2.5s ease-in-out infinite alternate; }
+.nib .ring { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
 
 /* Beside a page, the text gets what its lines need, and the page what is left. A pane has the font of the text only
    to measure in it. */
