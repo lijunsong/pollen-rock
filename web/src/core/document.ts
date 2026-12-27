@@ -222,6 +222,12 @@ export class DocumentSession {
     }
   }
 
+  /** What starts a command, going by the settings of the project. Once this ran, that is known better. */
+  assume(commandChar: string): void {
+    const { trace, commandChar: now } = this.state.get();
+    if (!trace && commandChar !== now) this.state.update({ commandChar });
+  }
+
   // ------------------------------------------------------------ editing
 
   edit(text: string): void {

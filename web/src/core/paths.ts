@@ -6,6 +6,11 @@ export function joinPath(directory: string, name: string): string {
   return directory === '' ? name : `${directory}/${name}`;
 }
 
+/** Whether the server would take this as a path: it must not lead out of the project. As in guard.rkt. */
+export function isProjectPath(text: string): boolean {
+  return text.split('/').every((name) => !['', '.', '..'].includes(name) && !/[\\\0]/.test(name));
+}
+
 /** The directories a path is in, outermost first, without the project itself. */
 export function ancestors(path: string): string[] {
   const names = path.split('/').slice(0, -1);

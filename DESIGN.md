@@ -39,6 +39,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
     web/src/protocol/         generated types, and validation of what arrives
     web/src/core/             all behaviour, without browser or React
       workspace.ts              what is open and shown; everything the user can change
+      route.ts                  what of that is in the address of the page
       sync.ts, api.ts           what the server knows, over broken connections; its methods
       document.ts               an open file: saving it, and what came of running it
       tags.ts, library.ts       the tags, and the details of those that were asked for
@@ -48,6 +49,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       headings.ts               which tags make headings, which are bold while writing
     web/src/ui/               displays the state of core; little logic of its own
       motion.ts                 what glides and slides, besides the style sheet
+      address.ts                keeps the address of the page and the workspace the same
     web/fixtures/site/        the Pollen project that the tests use
     web/tests/integration/    core and server together, against the real server
     web/tests/e2e/            the whole application, in Chromium, Firefox and WebKit
@@ -496,6 +498,16 @@ What we tried, and why it is gone:
 - Output files are not in the side bar while their source is there. Nobody edits them.
   What Pollen renders comes first, under "Source files", with pagetrees. The rest, such
   as `pollen.rkt` and templates, is under "Other files".
+
+**The address says what is in front**, so that reloading leads to the same place, and Back
+and Forward to the others: `?file=notes/a.html.pm&view=both`, `?screen=tags&tag=pollen.rkt%23link`.
+
+- It is a query and not a path, so the server need not know the places there are.
+- A step back leads to another file, tag or screen. How a file is shown, or its new name,
+  changes the address without a step. Nor is a page that is rendered again one, which is why
+  the preview replaces its page: each new `src` of a frame would be a step.
+- Not in it, and gone after a reload: the other open files, undo, and the place in the text.
+- Anyone can write an address. A path that leads out of the project is ignored (`routeAt`).
 
 **Show the data, next to what explains it.**
 

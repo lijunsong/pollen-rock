@@ -149,7 +149,7 @@ export function PagePane({ session, workspace, layout }: {
       {problem !== null && <pre className="problem" role="alert">{problem}</pre>}
       <div className="page" ref={area}>
         <div className="sheet" data-width={width} style={sheet} onTransitionEnd={placeDetails}>
-          {isPage && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.version)} onLoad={onLoad} />}
+          {isPage && <RenderedPage key={preview.output} frame={frame} style={size} url={previewUrl(preview.output, preview.version)} onLoad={onLoad} />}
           {preview && !isPage && <OtherOutput preview={preview} />}
           {draftHtml !== null && <DraftPage html={withBase(draftHtml, path)} style={size} top={scroll} />}
         </div>
@@ -186,9 +186,29 @@ export function PagePane({ session, workspace, layout }: {
   );
 }
 
+/**
+ * The page as it was last rendered. Another `src` would be one more step in the history of the
+ * browser, and Back would lead through every version of the page.
+ */
+function RenderedPage({ frame, url, style, onLoad }: {
+  frame: React.RefObject<HTMLIFrameElement | null>;
+  url: string;
+  style: React.CSSProperties | undefined;
+  onLoad: () => void;
+}) {
+  const [first] = useState(url);
+  const shown = useRef(url);
+  useEffect(() => {
+    if (shown.current === url) return;
+    shown.current = url;
+    frame.current?.contentWindow?.location.replace(url);
+  }, [frame, url]);
+  return <iframe ref={frame} title="Rendered page" style={style} src={first} onLoad={onLoad} />;
+}
+
 /** What is not a web page: shown by the browser if it can, or else as text. */
 function OtherOutput({ preview: { output, kind, text, version } }: { preview: Preview }) {
-  if (kind === 'browser') return <iframe title="Rendered file" src={previewUrl(output, version)} />;
+  if (kind === 'browser') return <iframe key={version} title="Rendered file" src={previewUrl(output, version)} />; // see RenderedPage
   if (text !== null) return <pre tabIndex={0} aria-label="Rendered text">{text}</pre>;
   return <p className="empty">{nameOf(output)} was rendered, but cannot be shown here. <a href={fileUrl(output)} download>Download it</a></p>;
 }
