@@ -5,8 +5,8 @@ import { storedSettings } from './core/settings';
 import { Workspace } from './core/workspace';
 import { App } from './ui/App';
 import '@fontsource-variable/fira-code/wght.css';
-import '@fontsource-variable/literata/wght.css';
-import '@fontsource-variable/literata/wght-italic.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/600.css';
 import '@fontsource-variable/schibsted-grotesk/wght.css';
 import './ui/styles.css';
 

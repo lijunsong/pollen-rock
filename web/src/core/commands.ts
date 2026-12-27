@@ -1,5 +1,5 @@
-import { isProse } from './paths';
-import { shownLayout, type Workspace } from './workspace';
+import { dialectOf, isProse } from './languages';
+import { canMaximize, shownLayout, type Workspace } from './workspace';
 
 /**
  * Something the user can do. Buttons, keyboard shortcuts, the search box and
@@ -26,6 +26,13 @@ const isOnPage = (workspace: Workspace) => hasPage(workspace) && workspace.state
 const isRunning = (workspace: Workspace) => workspace.server.state.get().status === 'running';
 const isRendering = (workspace: Workspace) => workspace.server.state.get().rendering?.status === 'running';
 const always = () => true;
+/** Whether text is being written that is not code. */
+const isWritingProse = (workspace: Workspace) => {
+  const state = workspace.state.get();
+  const document = state.document?.state.get();
+  return state.screen === 'write' && shownLayout(state) !== 'page' && document !== undefined
+    && isProse(document.path, dialectOf(document.path, document.text));
+};
 
 const list = [
   // The search box shows the first ones before anything is typed
@@ -154,15 +161,20 @@ const list = [
     run: (workspace) => { workspace.toggleSideBar(); },
   },
   {
-    id: 'view.source',
-    title: 'Plain text',
+    id: 'view.focus',
+    title: 'Focus on paragraph',
     group: 'View',
-    shortcut: 'Mod+Shift+E',
-    isEnabled: (workspace) => {
-      const state = workspace.state.get();
-      return state.screen === 'write' && shownLayout(state) !== 'page' && state.document !== null && isProse(state.document.path);
-    },
-    run: (workspace) => { workspace.togglePlain(); },
+    shortcut: 'Mod+D',
+    isEnabled: isWritingProse,
+    run: (workspace) => { workspace.toggleFocus(); },
+  },
+  {
+    id: 'view.maximize',
+    title: 'Maximize editing area',
+    group: 'View',
+    shortcut: 'Mod+Shift+F',
+    isEnabled: (workspace) => canMaximize(workspace.state.get()),
+    run: (workspace) => { workspace.toggleMaximize(); },
   },
   {
     id: 'document.editSelected',

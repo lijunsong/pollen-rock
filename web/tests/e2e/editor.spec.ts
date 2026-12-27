@@ -23,6 +23,7 @@ class App {
   readonly editor: Locator;
   /** The details of the selected command. */
   readonly card: Locator;
+  readonly output: Locator;
   readonly rendered: FrameLocator;
   readonly saveStatus: Locator;
   readonly files: Locator;
@@ -35,6 +36,7 @@ class App {
   constructor(readonly page: Page) {
     this.editor = page.getByRole('textbox', { name: 'Document text' });
     this.card = page.getByRole('region', { name: /^◊|^Racket code$/ });
+    this.output = page.getByRole('region', { name: 'Output' });
     this.rendered = page.frameLocator('iframe[title="Rendered page"]');
     this.saveStatus = page.getByRole('region', { name: 'Editor' }).getByRole('status');
     this.files = page.getByRole('navigation', { name: 'Project files' });
@@ -191,7 +193,7 @@ test('writes Markdown with tags', async ({ app, server }) => {
   await app.page.reload();
   await app.openBeside('keys.html.pmd');
   await expect(app.rendered.locator('h2')).toHaveText('Keys');
-  await expect(app.editor.locator('.host-strong', { hasText: 'Keys' })).toBeVisible();
+  await expect(app.editor.locator('.host-heading', { hasText: 'Keys' })).toBeVisible();
 
   // Between the page and the source, as in other pages
   await app.rendered.locator('kbd').click();
@@ -239,7 +241,7 @@ test('steps through the calls of a command that runs more than once', async ({ a
 
 test('explains what went wrong, and where', async ({ app }) => {
   await app.openBeside('unclosed.html.pm');
-  await expect(app.page.getByRole('region', { name: 'Output' }).getByRole('alert')).toContainText('missing closing');
+  await expect(app.output.getByRole('alert')).toContainText('missing closing');
   await expect(app.editor.locator('.pr-error').first()).toBeVisible();
 
   await app.open('fails.html.pm');
@@ -398,7 +400,7 @@ test('asks what to do when the file changed on disk', async ({ app, server }) =>
 
 test('saves at once with the keyboard', async ({ app, server }) => {
   await app.open('notes', 'plain.txt');
-  await expect(app.page.getByRole('region', { name: 'Output' })).toHaveCount(0); // not a Pollen document
+  await expect(app.output).toHaveCount(0); // not a Pollen document
   await app.editor.click();
   await app.page.keyboard.type('Now: ');
   await app.page.keyboard.press('ControlOrMeta+s');
@@ -574,7 +576,7 @@ test('has one thing at a time on a narrow screen', async ({ app }) => {
 
 test('writes first, and looks at the page when asked', async ({ app }) => {
   await app.open('index.html.pm');
-  const page = app.page.getByRole('region', { name: 'Output' });
+  const page = app.output;
   await expect(page).toHaveCount(0);
 
   await app.view('Side by side').click();
@@ -635,7 +637,7 @@ test('shows each output of a poly source, whatever it is', async ({ app, server 
   await app.openBeside('poly', 'post.poly.pm');
   await expect(app.rendered.locator('strong')).toHaveText('word');
 
-  const output = app.page.getByRole('region', { name: 'Output' });
+  const output = app.output;
   const target = output.getByRole('group', { name: 'Target' });
   await expect(target.getByRole('button', { name: 'html' })).toHaveAttribute('aria-pressed', 'true');
   await target.getByRole('button', { name: 'ltx' }).click();
@@ -661,7 +663,7 @@ test('shows a source written in Racket as code, and what it makes as text', asyn
 (define doc "<feed><title>◊em{News}</title></feed>")
 `);
   await app.openBeside('feed.xml.pp');
-  await expect(app.page.getByRole('region', { name: 'Output' })).toContainText('<feed><title>◊em{News}</title></feed>');
+  await expect(app.output).toContainText('<feed><title>◊em{News}</title></feed>');
   await expect(app.editor.locator('.pr-keyword')).toHaveText(['provide', 'define', 'define']);
   await expect(app.editor.locator('.pr-string')).toHaveText('"<feed><title>◊em{News}</title></feed>"');
   await expect(app.editor.locator('.pr-open')).toHaveCount(0);
@@ -675,21 +677,70 @@ test('edits a pagetree, which has no output', async ({ app, server }) => {
   await expect(app.page.getByRole('alert')).toHaveCount(0);
 });
 
-test('draws text as what its tags make, and as it is written when asked', async ({ app, server }) => {
+test('shows every character in one typeface, and headings in bold', async ({ app, server }) => {
   const setup = join(server.root, 'pollen.rkt');
   await writeFile(setup, `${await readFile(setup, 'utf8')}\n(define (chapter . xs) (cons 'h2 xs))\n`);
   await writeFile(join(server.root, 'book.html.pm'), '#lang pollen\n\n◊chapter{One}\n\nSome ◊em{words}.\n');
   await app.page.reload();
   await app.open('book.html.pm');
-  await expect(app.editor.locator('.look-h2')).toHaveText('One');
-  await expect(app.editor.getByText('words', { exact: true })).toHaveCSS('font-style', 'italic');
-  await expect(app.editor).toContainText('◊chapter{One}');
+  const heading = app.editor.getByText('One', { exact: true });
+  await expect(heading).toHaveCSS('font-weight', '600');
+  const line = app.editor.locator('.cm-line', { hasText: 'Some' });
+  await expect(line).toHaveText('Some ◊em{words}.');
+  for (const text of [heading, line, line.getByText('em', { exact: false }).first()]) {
+    await expect(text).toHaveCSS('font-family', /IBM Plex Mono/);
+    await expect(text).toHaveCSS('font-size', '16px');
+    await expect(text).toHaveCSS('font-style', 'normal');
+  }
+});
 
-  const source = app.page.getByRole('button', { name: 'Plain text' });
-  await source.click();
-  await expect(app.editor.locator('.look-h2')).toHaveCount(0);
-  await source.click();
-  await expect(app.editor.locator('.look-h2')).toHaveText('One');
+test('dims all but the paragraph at the cursor', async ({ app }) => {
+  await app.open('features.html.pm');
+  await app.goToEnd();
+  const first = app.editor.locator('.cm-line').first();
+  await expect(first).toHaveCSS('opacity', '1');
+  const focus = app.page.getByRole('button', { name: 'Focus on paragraph' });
+  await focus.click();
+  await expect(first).toHaveCSS('opacity', '0.35');
+  await app.page.reload();
+  await app.open('features.html.pm');
+  await app.editor.focus();
+  await app.page.keyboard.press('ControlOrMeta+Home');
+  await expect(first).toHaveCSS('opacity', '1');
+  await expect(app.editor.locator('.cm-line').last()).toHaveCSS('opacity', '0.35');
+  await app.page.keyboard.press('ControlOrMeta+d');
+  await expect(app.editor.locator('.cm-line').last()).toHaveCSS('opacity', '1');
+});
+
+test('leaves only the text when maximized, and brings the rest at the edges', async ({ app }) => {
+  await app.open('index.html.pm');
+  await app.page.getByRole('button', { name: 'Maximize editing area' }).click();
+  await app.page.mouse.move(640, 400);
+  await expect(app.tabs).toHaveCount(0);
+  await expect(app.files).toHaveCount(0);
+
+  await app.page.getByRole('button', { name: 'Show open documents' }).hover();
+  await app.view('Side by side').click(); // stays open, whatever is around it
+  await app.page.mouse.move(400, 400);
+  await expect(app.tabs).toHaveCount(0);
+  await expect(app.rendered.locator('article')).toContainText('Hello');
+
+  await app.page.getByRole('button', { name: 'Show files' }).hover();
+  await app.file('features.html.pm').click();
+  await app.page.mouse.move(600, 400);
+  await expect(app.files).toHaveCount(0);
+  await expect(app.editor).toBeVisible();
+
+  // The same without a mouse
+  await app.page.keyboard.press('ControlOrMeta+b');
+  await expect(app.files).toBeVisible();
+  await app.editor.focus();
+  await app.page.keyboard.type('Quiet');
+  await expect(app.files).toHaveCount(0);
+  await app.page.keyboard.press('ControlOrMeta+\\');
+  await expect(app.output).toHaveCount(0);
+  await app.page.keyboard.press('ControlOrMeta+Shift+F');
+  await expect(app.tabs).toBeVisible();
 });
 
 test('steps back while someone types', async ({ app }) => {

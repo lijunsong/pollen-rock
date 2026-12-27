@@ -172,11 +172,19 @@ function DeleteDialog({ workspace, dialog }: { workspace: Workspace; dialog: Ext
 
 function SettingsDialog({ workspace }: { workspace: Workspace }) {
   const { settings } = workspace;
-  const { deleteOutput, closeBrackets, typeWithAt, colours } = useStore(settings);
+  const { deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize } = useStore(settings);
   return (
     <Modal workspace={workspace} title="Settings">
       <form method="dialog" onSubmit={() => { workspace.closeDialog(); }}>
         <h2>Settings</h2>
+        <label className="check">
+          <input type="checkbox" checked={focus} onChange={() => { workspace.toggleFocus(); }} />
+          Focus on the paragraph with the cursor, and dim the others
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={maximize} onChange={() => { workspace.toggleMaximize(); }} />
+          Maximize the editing area. Point at the top or left edge for tabs and files
+        </label>
         <label>
           Colours
           <select

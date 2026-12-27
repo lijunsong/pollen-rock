@@ -2,7 +2,7 @@ import { argumentsOf, namesOf, type Argument, type Param } from './args';
 import { dialectOf, hasCommands } from './languages';
 import { allCommands, expressions, parse, type Node } from './parser';
 import { ancestors, isDefaultTemplate, isPage, isSource, isTemplateFor, isWithin, outputOf, outputsOf, parentOf } from './paths';
-import { lineAt, read, type Span } from './positions';
+import { lineStart, lineAt, read, type Span } from './positions';
 import { DEFAULT_SETUP, SETUP_FILE, setupIn, setupOf, type Setup } from './setup';
 
 /** Where a tag function is written, and what can be told from that without running it. */
@@ -174,9 +174,9 @@ function paramsIn(text: string, items: readonly Span[]): Param[] {
 
 function commentAbove(text: string, position: number): string | null {
   const comment: string[] = [];
-  let end = text.lastIndexOf('\n', position - 1);
-  while (position > 0 && end >= 0) {
-    const start = end === 0 ? 0 : text.lastIndexOf('\n', end - 1) + 1;
+  let end = lineStart(text, position) - 1;
+  while (end >= 0) {
+    const start = lineStart(text, end);
     const words = /^\s*;+\s*(.*)$/.exec(text.slice(start, end))?.[1];
     if (words === undefined) break;
     comment.unshift(words);

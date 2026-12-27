@@ -8,6 +8,10 @@ export interface Settings {
   /** Typing "@" gives the command character. */
   readonly typeWithAt: boolean;
   readonly colours: Colours;
+  /** All but the paragraph with the cursor steps back. */
+  readonly focus: boolean;
+  /** The side bar and the tabs are there only when someone reaches for them. */
+  readonly maximize: boolean;
 }
 
 export type Colours = 'system' | 'light' | 'dark';
@@ -21,6 +25,8 @@ export const DEFAULT_SETTINGS: Settings = {
   closeBrackets: true,
   typeWithAt: true,
   colours: 'system',
+  focus: false,
+  maximize: false,
 };
 
 /** The part of localStorage that we use. */
@@ -52,7 +58,7 @@ function read(storage: SettingsStorage): Settings {
     // unreadable: use the defaults
   }
   const given = new Map(Object.entries(typeof stored === 'object' && stored ? stored : {}));
-  const flag = (name: 'deleteOutput' | 'closeBrackets' | 'typeWithAt'): boolean => {
+  const flag = (name: Exclude<keyof Settings, 'colours'>): boolean => {
     const value: unknown = given.get(name);
     return typeof value === 'boolean' ? value : DEFAULT_SETTINGS[name];
   };
@@ -62,5 +68,7 @@ function read(storage: SettingsStorage): Settings {
     closeBrackets: flag('closeBrackets'),
     typeWithAt: flag('typeWithAt'),
     colours: isColours(colours) ? colours : DEFAULT_SETTINGS.colours,
+    focus: flag('focus'),
+    maximize: flag('maximize'),
   };
 }

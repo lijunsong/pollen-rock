@@ -4,9 +4,9 @@ import type { Api } from './api';
 import { currentTrace, DocumentSession, selectedCommand } from './document';
 import { DraftRunner, PreviewQueue } from './draft';
 import { isConflict, isNotFound, messageOf } from './errors';
+import { Headings } from './headings';
 import { TagLibrary } from './library';
 import type { Section } from './listing';
-import { Looks } from './looks';
 import type { NewEntry } from './newFile';
 import { ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
 import type { Span } from './positions';
@@ -46,8 +46,8 @@ export interface WorkspaceState {
   readonly isNarrow: boolean;
   /** Someone is typing, so everything but the text steps back. */
   readonly isCalm: boolean;
-  /** Pages are shown as they are written, like code. */
-  readonly isPlain: boolean;
+  /** Of a maximized editing area, what someone reached for. It is in front of the text until they leave it. */
+  readonly peek: 'tabs' | 'sideBar' | null;
   /** The tag shown on the screen of tags, by its id. */
   readonly tag: string | null;
   readonly dialog: Dialog | null;
@@ -80,8 +80,19 @@ export function shownLayout({ layout, page, document, isNarrow }: WorkspaceState
   return isNarrow ? 'text' : 'both';
 }
 
-export function showsSideBar(state: WorkspaceState): boolean {
-  return state.sideBar[placeOf(state)];
+/** Whether there is an editing area to maximize. */
+export function canMaximize({ screen, document }: WorkspaceState): boolean {
+  return screen === 'write' && document !== null;
+}
+
+/** Whether only the text is shown, and in front of it what is in `peek`. */
+export function isMaximized(state: WorkspaceState, { maximize }: Settings): boolean {
+  return maximize && canMaximize(state);
+}
+
+/** Whether the side bar has a place of its own. */
+export function showsSideBar(state: WorkspaceState, settings: Settings): boolean {
+  return !isMaximized(state, settings) && state.sideBar[placeOf(state)];
 }
 
 function placeOf(state: WorkspaceState): Place {
@@ -105,7 +116,7 @@ export class Workspace {
     sideBar: { text: true, page: false, elsewhere: true, narrow: true },
     isNarrow: false,
     isCalm: false,
-    isPlain: false,
+    peek: null,
     tag: null,
     dialog: null,
     notice: null,
@@ -113,8 +124,7 @@ export class Workspace {
   readonly activity = new ActivityLog();
   readonly server: ServerControl;
   readonly library: TagLibrary;
-  /** How to draw the text of each tag. */
-  readonly looks = new Looks();
+  readonly headings = new Headings();
   readonly previews: PreviewQueue;
   /** Shows a suggestion on the page before it is chosen. */
   readonly draft: DraftRunner;
@@ -217,7 +227,7 @@ export class Workspace {
 
   readonly #onBuilt = (document: DocumentSession, trace: Trace): void => {
     const { path } = document;
-    this.looks.learn(trace, path, this.library.state.get().index);
+    this.headings.learn(trace, path, this.library.state.get().index);
     // A build that started before a suggestion was chosen does not have it
     if (document === this.state.get().page && currentTrace(document.state.get())) this.draft.built();
     if (trace.error) {
@@ -257,16 +267,28 @@ export class Workspace {
 
   toggleSideBar(): void {
     const state = this.state.get();
-    this.#setSideBar(state.isCalm || !showsSideBar(state)); // nobody hides what they do not see
+    const settings = this.settings.get();
+    if (isMaximized(state, settings)) this.peekAt(state.peek === 'sideBar' ? null : 'sideBar');
+    else this.#setSideBar(state.isCalm || !showsSideBar(state, settings)); // nobody hides what they do not see
   }
 
-  togglePlain(): void {
-    this.state.update({ isPlain: !this.state.get().isPlain });
+  /** Shows something in front of a maximized editing area, or nothing. */
+  peekAt(peek: WorkspaceState['peek']): void {
+    if (peek !== this.state.get().peek) this.state.update({ peek, isCalm: false });
+  }
+
+  toggleFocus(): void {
+    this.settings.update({ focus: !this.settings.get().focus });
+  }
+
+  toggleMaximize(): void {
+    this.state.update({ peek: null });
+    this.settings.update({ maximize: !this.settings.get().maximize });
   }
 
   /** Typing makes everything calm. Going for something else, or changing what is shown, ends it. */
   setCalm(isCalm: boolean): void {
-    if (isCalm !== this.state.get().isCalm) this.state.update({ isCalm }); // asked for with every letter
+    if (isCalm !== this.state.get().isCalm) this.state.update({ isCalm, peek: null }); // asked for with every letter
   }
 
   setNarrow(isNarrow: boolean): void {
@@ -280,8 +302,13 @@ export class Workspace {
 
   /** Shows something else. On a narrow screen, the side bar is in front of that. */
   #turnTo(change: Partial<WorkspaceState>): void {
-    const { isNarrow, sideBar } = this.state.get();
-    this.state.update({ ...change, isCalm: false, ...(isNarrow && { sideBar: { ...sideBar, narrow: false } }) });
+    const { isNarrow, sideBar, screen, peek } = this.state.get();
+    this.state.update({
+      ...change,
+      isCalm: false,
+      peek: isNarrow || (change.screen ?? screen) !== 'write' ? null : peek,
+      ...(isNarrow && { sideBar: { ...sideBar, narrow: false } }),
+    });
   }
 
   // ------------------------------------------------------------ files

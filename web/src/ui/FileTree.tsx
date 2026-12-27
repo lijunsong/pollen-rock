@@ -1,6 +1,6 @@
-import { useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { listing, type Listed, type Section } from '../core/listing';
-import { isProse, nameParts } from '../core/paths';
+import { nameParts } from '../core/paths';
 import type { Workspace } from '../core/workspace';
 import { CommandButton, Menu } from './controls';
 import { Icon } from './icons';
@@ -31,8 +31,11 @@ function useDrop(workspace: Workspace, directory: string) {
 }
 
 export function FileTree({ workspace }: { workspace: Workspace }) {
+  const tree = useRef<HTMLDivElement>(null);
+  // It starts at the top each time it is shown again
+  useEffect(() => { tree.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, []);
   return (
-    <div className="tree" {...useDrop(workspace, '')}>
+    <div className="tree" ref={tree} {...useDrop(workspace, '')}>
       <Directory workspace={workspace} path="" />
     </div>
   );
@@ -94,7 +97,7 @@ function Row({ workspace, entry: { path, kind, name } }: { workspace: Workspace;
         aria-current={!isDirectory && document?.path === path ? 'page' : undefined}
         onClick={() => void (isDirectory ? workspace.toggleDirectory(path) : workspace.open(path))}
       >
-        <Icon name={isDirectory ? (isOpen ? 'folderOpen' : 'folder') : isProse(path) ? 'document' : 'code'} />
+        {isDirectory && <Icon name="more" />}
         <span className="stem">{stem}<span className="extension">{extension}</span></span>
       </button>
       {isSelected && (

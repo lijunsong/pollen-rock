@@ -35,7 +35,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       help.ts, draft.ts         what to suggest while typing, and running it
       setup.ts, languages.ts    a project's settings, and what each file is written in
       paths.ts, listing.ts      sources and their output files, and what the side bar lists
-      looks.ts                  how the text of a tag is drawn while writing
+      headings.ts               which tags make headings, which are bold while writing
     web/src/ui/               displays the state of core; little logic of its own
     web/fixtures/site/        the Pollen project that the tests use
     web/tests/integration/    core and server together, against the real server
@@ -292,16 +292,32 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
   the mouse where they are or with a shortcut, and not whenever the mouse moves.
 - Text keeps its lines. Its column is as wide beside a page as it is alone, and only
   slides, so that showing the page does not move the words someone is reading.
+- Two more things can go, each on its own, and both are remembered. "Focus on
+  paragraph" dims the text around the cursor. "Maximize editing area" takes the side
+  bar and the tabs away. They come in front of the text when the mouse goes to the edge
+  of the window, so that nothing moves, and leave with it. Whether the page is shown is
+  a separate question, with the same buttons as always.
 
-**The document is the text of the file, always.** The editor draws it nicer than it
-is: a heading is large, emphasis is slanted, and the names of tags are small and quiet.
-But every character of the file is there, and typing changes that character. We do not
-edit the rendered page, because a tag can be any function, and nobody can tell what
-source would give a changed result. "Plain text" shows the same text plainly.
+**The document is the text of the file, always.** Every character of it is there, and
+typing changes that character. A page is still a program, with several tags in a line,
+so its source is not drawn as a page: it has one size and one typeface. Tags have a
+quieter colour, except the one that the cursor is in, and only headings are bold, to find
+one's way. We do not edit the rendered page, because a tag can be any function, and
+nobody can tell what source would give a changed result.
 
-- A project names its own tags, so a name does not tell how to draw one. `Looks`
-  remembers which HTML element each tag returned when a document ran. A tag that makes
-  something else, such as a list of posts, is drawn as ordinary text.
+- A project names its own tags, so a name does not tell what is a heading. `Headings`
+  remembers which tags returned one when a document ran.
+
+What we tried, and why it is gone:
+
+- Drawing the text as on the page and hiding its tags. It is hard to tell whether the next
+  letter is still in the style, above all where styles are nested.
+- The same, with the tags that the cursor is in. To know how to draw a command, we
+  looked for what it made on the rendered page and read its style there. But a function
+  can put its text anywhere in what it returns, such as `(div (pre (code ...)) (p ...))`, or
+  `root` can change it later. So it was right for most tags and wrong for some, and much
+  code for that.
+- Names of tags in the margin. They do not say which of several in a line they mean.
 
 **Nobody should have to think about how the editor works.**
 
@@ -310,8 +326,12 @@ source would give a changed result. "Plain text" shows the same text plainly.
   back to writing.
 - An icon alone only where it is known, or where a picture says it: the view buttons
   are drawings of what they show. Each has a tooltip with its name and shortcut.
-- Things look like what they are. The open document's tab is of one piece with its text,
-  and the folder that shows the files is open while they are shown.
+- Things look like what they are. The folder that shows the files is open while they are
+  shown, and a folder in the list has an arrow, which files do not have.
+- Open documents are names on the same paper as the text, in the place where one expects
+  tabs. The one in front is marked if there are others, and can be closed at once; the
+  others show their cross when pointed at. They used to be tabs of a folder on a
+  coloured strip. That was easy to understand, but looked like a tool for programmers.
 - What can be clicked looks like it. Commands have a dotted underline, so no text
   has to explain that they open.
 - Name things by the user's problem, not by our parts. The server screen offers help
@@ -336,8 +356,10 @@ source would give a changed result. "Plain text" shows the same text plainly.
   told apart. A blank value is called "empty".
 - Offer an action only where it changes something, and say so when a result has nothing
   to see: many projects move `◊title` or `◊tags` from the text to a heading.
-- Surfaces differ by a little colour, not by borders and boxes. Line numbers are
-  quiet. What frames the content must not compete with it.
+- Surfaces differ by a little grey, not by borders and boxes, and have no hue: green on
+  every surface looked like the theme of a desktop. Green is for links and for what one
+  can do. Line numbers are quiet. What frames the content must not compete with it: icons
+  and labels are lighter than the text, and there are three sizes of corners.
 - Yellow means one thing: the command at hand, its result, and the value being
   edited. It does not mean anything if it is also used elsewhere.
 

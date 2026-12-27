@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { commandForKey } from '../core/commands';
-import { shownLayout, showsSideBar, type Screen, type Workspace } from '../core/workspace';
+import { isMaximized, shownLayout, showsSideBar, type Screen, type Workspace } from '../core/workspace';
 import { isMac } from './controls';
 import { Dialogs } from './Dialogs';
+import { Edges } from './Edges';
 import { ServerScreen } from './ServerScreen';
 import { SideBar } from './SideBar';
 import { TagsScreen } from './TagsScreen';
@@ -17,7 +18,9 @@ export function App({ workspace }: { workspace: Workspace }) {
   const state = useStore(workspace.state);
   const { screen, notice } = state;
   const app = useCalm(workspace);
-  const { colours } = useStore(workspace.settings);
+  const settings = useStore(workspace.settings);
+  const { colours } = settings;
+  const hasEdges = isMaximized(state, settings);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -57,9 +60,10 @@ export function App({ workspace }: { workspace: Workspace }) {
 
   return (
     <div className="app" ref={app} data-calm={state.isCalm || undefined} data-layout={screen === 'write' ? shownLayout(state) : undefined}>
-      {showsSideBar(state) && <SideBar workspace={workspace} />}
+      {showsSideBar(state, settings) && <SideBar workspace={workspace} />}
+      {hasEdges && <Edges workspace={workspace} peek={state.peek} />}
       <div className="desk">
-        <TopBar workspace={workspace} />
+        {!hasEdges && <TopBar workspace={workspace} />}
         {notice !== null && (
           <div className="notice" role="alert">
             <span>{notice}</span>
