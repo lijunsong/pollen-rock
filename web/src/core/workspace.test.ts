@@ -559,6 +559,16 @@ describe('watching', () => {
     expect(tree()).toEqual(['notes/', 'notes/n.html.pm', 'a.html.pm', 'b.txt']);
   });
 
+  it('runs the page again once the cache is reset', async () => {
+    await workspace.server.check();
+    await workspace.open('a.html.pm');
+    await settle();
+    const before = api.builds.length;
+    await run('server.reset');
+    expect(api.cleaned).toBe(1);
+    expect(api.builds.slice(before)).toMatchObject([{ path: 'a.html.pm' }]);
+  });
+
   it('comes back after the server was gone, and stops when told', async () => {
     let connections = 0;
     // eslint-disable-next-line @typescript-eslint/require-await

@@ -59,9 +59,17 @@
 ;; Forgets everything Pollen has saved, as `raco pollen reset` does
 (define/contract (project-clean)
   (-> jsexpr?)
-  (call-with-semaphore project-lock (λ () (reset-cache (current-directory))))
   (stop-previewer)
+  (call-with-semaphore project-lock (λ () (reset-cache/patiently (deadline-after 5))))
   (hasheq))
+
+;; A build can save or remove something in a directory while it is being deleted,
+;; which makes that fail. It is soon done, so then this tries again.
+(define/contract (reset-cache/patiently deadline)
+  (-> real? void?)
+  (with-handlers ([(λ (e) (and (exn:fail:filesystem? e) (< (current-inexact-milliseconds) deadline)))
+                   (λ (_) (sleep 0.05) (reset-cache/patiently deadline))])
+    (reset-cache (current-directory))))
 
 ;; ---------------------------------------------------------------- render all
 
@@ -180,5 +188,24 @@
    (check-true (cached))
    (in-project (project-clean))
    (check-false (cached)))
+
+  (test-case
+   "forgets it also while a build is saving something"
+   (define cache (build-path root "compiled"))
+   (define (toggle n)
+     (define file (build-path cache (format "rkttmp~a" n)))
+     (with-handlers ([exn:fail:filesystem? void]) ; as builds do
+       (make-directory* cache)
+       (if (file-exists? file) (delete-file file) (display-to-file n file))))
+   (define files 2000) ; so that deleting them takes long enough to be interrupted
+   (for-each toggle (range files))
+   (define ends (+ (current-inexact-milliseconds) 400))
+   (define build
+     (thread (λ ()
+               (for ([n (in-naturals)] #:break (> (current-inexact-milliseconds) ends))
+                 (toggle (- files 1 (modulo n files)))))))
+   (sleep 0.01)
+   (check-not-exn (λ () (in-project (project-clean))))
+   (thread-wait build))
 
   (delete-directory/files root))

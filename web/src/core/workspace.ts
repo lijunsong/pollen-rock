@@ -535,6 +535,11 @@ export class Workspace {
   // ------------------------------------------------------------ server
 
   /** Forgets what Pollen saved and loads all Racket code again, for when a page looks wrong. */
+  /** Runs the page again too: a build that was going on may have lost its files. */
+  async resetCache(): Promise<void> {
+    if (await this.server.clean()) await this.state.get().page?.build();
+  }
+
   async resetAndRestart(): Promise<void> {
     if (await this.server.clean()) await this.restartServer();
   }

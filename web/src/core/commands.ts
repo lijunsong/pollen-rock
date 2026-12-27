@@ -220,7 +220,7 @@ const list = [
     title: 'Reset cache',
     group: 'Server',
     isEnabled: isRunning,
-    run: (workspace) => workspace.server.clean(),
+    run: (workspace) => workspace.resetCache(),
   },
   {
     id: 'server.restart',
