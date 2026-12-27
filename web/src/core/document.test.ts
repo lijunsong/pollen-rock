@@ -1,35 +1,60 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { currentTrace, DocumentSession } from './document';
-import { FakeApi } from './fakeApi';
+import { ConnectionError } from './errors';
+import { BUILT, FakeApi } from './fakeApi';
+import { ProjectSync } from './sync';
 
 let api: FakeApi;
+let page: AbortController;
+const built = vi.fn();
+const reloaded = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.clearAllMocks();
+  page = new AbortController();
   api = new FakeApi();
   api.files.set('a.html.pm', 'one\n');
   api.files.set('b.txt', 'bee');
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  page.abort();
+  vi.useRealTimers();
+});
 
 const settle = () => vi.advanceTimersByTimeAsync(2000);
 
+/** Opens a file and follows it, as the workspace does. */
 async function open(path = 'a.html.pm') {
-  const session = new DocumentSession(path, api);
+  const session = new DocumentSession(path, api, { onBuilt: (_, trace) => { built(trace); }, onReloaded: reloaded });
+  const project = new ProjectSync(api);
+  const look = () => {
+    project.look({ directories: [], documents: [{ path: session.path, target: session.state.get().target, build: true }] });
+  };
+  look();
+  session.state.subscribe(look);
+  project.state.subscribe(() => {
+    const { files, builds } = project.state.get();
+    session.follow(files.get(session.path) ?? null, builds.get(session.path));
+  });
+  void project.run(page.signal);
   await session.load();
   await settle();
   return session;
+}
+
+/** Another program writes a file, or deletes it. */
+async function theirs(path: string, text: string | null) {
+  if (text === null) api.files.delete(path);
+  else api.files.set(path, text);
+  api.changed(path);
+  await settle();
 }
 
 describe('targets', () => {
   const targets = ['html', 'ltx', 'epub'];
   beforeEach(() => {
     api.files.set('p.poly.pm', 'x').set('p.ltx', '\\section{x}');
-    api.events = async function* () {
-      await Promise.resolve();
-      yield { seq: 1, type: 'config', commandChar: '◊', targets };
-      yield { seq: 2, type: 'preview', output: `p.${api.builds.at(-1)?.target ?? 'html'}` };
-      yield { seq: 3, type: 'done' };
-    };
+    api.buildOf = (_, version, target) => ({ ...BUILT, version, targets, output: { path: `p.${target ?? 'html'}`, version: `${version} ${target ?? ''}` } });
   });
 
   it('renders a poly source to the target that was chosen, also after the next change', async () => {
@@ -41,7 +66,7 @@ describe('targets', () => {
     expect(session.state.get().preview).toMatchObject({ output: 'p.ltx', kind: 'text', text: '\\section{x}' });
     session.edit('y');
     await settle();
-    expect(api.builds.map(({ target }) => target)).toEqual([null, 'ltx', 'ltx']);
+    expect(session.state.get()).toMatchObject({ trace: { text: 'y' }, preview: { output: 'p.ltx', version: 'y ltx' } });
   });
 
   it('says so when an output is no text', async () => {
@@ -53,9 +78,9 @@ describe('targets', () => {
 });
 
 describe('saving', () => {
-  it('waits for a pause in typing, then saves once and builds', async () => {
+  it('waits for a pause in typing, then saves once and hears what came of it', async () => {
     const session = await open();
-    expect(api.builds).toHaveLength(1);
+    expect(built).toHaveBeenCalledTimes(1);
     session.edit('two');
     await vi.advanceTimersByTimeAsync(500);
     session.edit('three');
@@ -65,8 +90,19 @@ describe('saving', () => {
     await settle();
     expect(api.writes).toEqual(['three']);
     expect(session.state.get().save.kind).toBe('saved');
-    expect(api.builds).toHaveLength(2);
-    expect(session.state.get().preview).toEqual({ output: 'a.html', kind: 'page', text: null, revision: 2 });
+    expect(built).toHaveBeenCalledTimes(2);
+    expect(session.state.get().preview).toEqual({ output: 'a.html', kind: 'page', text: null, version: 'three' });
+    expect(api.reads).toEqual(['a.html.pm']); // our own change is no news
+  });
+
+  it('sends only what differs, counted as the server does', async () => {
+    api.files.set('a.html.pm', '😀 one\r\n😀 two\r\n');
+    const session = await open();
+    const write = vi.spyOn(api, 'write');
+    session.edit('😀 one\n😁 two\n'); // which differ in their second half
+    await settle();
+    expect(write).toHaveBeenCalledWith('a.html.pm', '😀 one\r\n😀 two\r\n', { from: 7, to: 8, insert: '😁' });
+    expect(api.files.get('a.html.pm')).toBe('😀 one\r\n😁 two\r\n');
   });
 
   it('also saves what is typed while a save is under way', async () => {
@@ -82,15 +118,41 @@ describe('saving', () => {
     expect(session.isDirty()).toBe(false);
   });
 
-  it('stays unsaved, and says so, when the server is gone', async () => {
+  it('stays unsaved, and says so, until the server can be reached again', async () => {
     const session = await open();
-    vi.spyOn(api, 'write').mockRejectedValueOnce(new TypeError('fetch failed'));
+    api.failure = { at: 'request', error: new ConnectionError() };
     session.edit('two');
     await settle();
     expect(session.isDirty()).toBe(true);
-    expect(session.state.get().save).toMatchObject({ kind: 'failed' });
-    expect(await session.save()).toBe(true);
+    expect(session.state.get().save).toMatchObject({ kind: 'failed', isOffline: true });
+    api.failure = null;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(session.state.get().save.kind).toBe('saved');
     expect(api.files.get('a.html.pm')).toBe('two');
+  });
+
+  it('is no conflict with a save that arrived, but whose answer was lost', async () => {
+    const session = await open();
+    api.failure = { at: 'answer', error: new ConnectionError() };
+    session.edit('two');
+    await session.save();
+    expect(api.files.get('a.html.pm')).toBe('two');
+    expect(session.isDirty()).toBe(true);
+    session.edit('two and three');
+    api.failure = null;
+    await settle();
+    expect(session.state.get().save.kind).toBe('saved');
+    expect(api.files.get('a.html.pm')).toBe('two and three');
+
+    // Unless someone else was there in the meantime
+    api.failure = { at: 'answer', error: new ConnectionError() };
+    session.edit('four');
+    await session.save();
+    api.failure = null;
+    api.files.set('a.html.pm', 'theirs');
+    await session.save();
+    expect(session.state.get().save.kind).toBe('conflict');
+    expect(api.files.get('a.html.pm')).toBe('theirs');
   });
 
   it('keeps Windows line breaks', async () => {
@@ -140,104 +202,65 @@ describe('when another program changes the file', () => {
     await session.load();
     expect(session.state.get()).toMatchObject({ text: 'theirs', save: { kind: 'saved' } });
   });
-});
 
-describe('sync', () => {
-  it('shows what another program wrote, and builds it', async () => {
+  it('shows what it wrote, and what came of it', async () => {
     const session = await open();
-    api.files.set('a.html.pm', 'theirs');
-    expect(await session.sync()).toBe(true);
-    await settle();
+    await theirs('a.html.pm', 'theirs');
     expect(session.state.get()).toMatchObject({ text: 'theirs', save: { kind: 'saved' }, trace: { text: 'theirs' } });
+    expect(reloaded).toHaveBeenCalledTimes(1);
     session.edit('and mine');
     await settle();
     expect(api.files.get('a.html.pm')).toBe('and mine');
-  });
-
-  it('does nothing after our own save', async () => {
-    const session = await open();
-    session.edit('two');
-    await settle();
-    expect(await session.sync()).toBe(false);
-    await settle();
-    expect(api.builds).toHaveLength(2);
   });
 
   it('never drops an edit', async () => {
     const session = await open();
     session.edit('mine');
     api.files.set('a.html.pm', 'theirs');
-    expect(await session.sync()).toBe(false);
+    api.changed('a.html.pm');
+    await vi.advanceTimersByTimeAsync(100);
     expect(session.state.get().text).toBe('mine');
     await settle();
     expect(session.state.get().save.kind).toBe('conflict');
+  });
 
-    // typed while the file is being read
-    const other = await open('b.txt');
-    api.files.set('b.txt', 'theirs');
-    const synced = other.sync();
-    other.edit('mine');
-    expect(await synced).toBe(false);
-    expect(other.state.get().text).toBe('mine');
+  it('never drops what is typed while the file is being read', async () => {
+    const session = await open('b.txt');
+    let release = () => {};
+    const read = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(api, 'read').mockImplementationOnce(async () => {
+      await read;
+      return { content: 'theirs', version: 'theirs', buildable: false };
+    });
+    await theirs('b.txt', 'theirs');
+    session.edit('mine');
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.get().text).toBe('mine');
   });
 
   it('says when the file is gone, lets you leave or keep it, and notices when it is back', async () => {
     const session = await open();
-    api.files.delete('a.html.pm');
-    await session.sync();
+    await theirs('a.html.pm', null);
     expect(session.state.get()).toMatchObject({ text: 'one\n', save: { kind: 'conflict' } });
     expect(await session.save()).toBe(true); // nothing to lose, so other files can be opened
     expect(api.files.has('a.html.pm')).toBe(false);
-
-    api.files.set('a.html.pm', 'one\n');
-    await session.sync();
+    await theirs('a.html.pm', 'one\n');
     expect(session.state.get().save.kind).toBe('saved');
-
-    api.files.delete('a.html.pm');
-    await session.sync();
+    await theirs('a.html.pm', null);
     expect(await session.keepMine()).toBe(true);
     expect(api.files.get('a.html.pm')).toBe('one\n');
   });
 
   it('loads a file that could not be read before', async () => {
-    const session = new DocumentSession('later.txt', api);
-    await session.load();
+    const session = await open('later.txt');
     expect(session.state.get().phase).toBe('failed');
-    api.files.set('later.txt', 'here');
-    expect(await session.sync()).toBe(true);
+    await theirs('later.txt', 'here');
     expect(session.state.get()).toMatchObject({ phase: 'ready', text: 'here' });
   });
 });
 
 describe('building', () => {
-  it('stops the previous build and ignores its events', async () => {
-    let calls = 0;
-    api.events = async function* (version) {
-      const output = `${String(++calls)}.html`;
-      yield { seq: 1, type: 'started', version };
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      yield { seq: 2, type: 'preview', output };
-      yield { seq: 3, type: 'done' };
-    };
-    const session = new DocumentSession('a.html.pm', api);
-    await session.load();
-    await vi.advanceTimersByTimeAsync(50);
-    void session.build();
-    await settle();
-    expect(api.builds.map(({ signal }) => signal.aborted)).toEqual([true, false]);
-    expect(session.state.get().preview).toMatchObject({ output: '2.html', revision: 1 });
-  });
-
-  it('shows calls while the document is still running', async () => {
-    api.events = async function* (version) {
-      yield { seq: 1, type: 'started', version };
-      yield { seq: 2, type: 'call', id: 0, name: 'f', range: [0, 3], args: [], kwargs: [] };
-      await new Promise(() => {});
-    };
-    const session = await open();
-    expect(session.state.get().trace).toMatchObject({ status: 'running', calls: [{ name: 'f' }] });
-  });
-
   it('knows whether results are for the text in the editor', async () => {
     const session = await open();
     expect(currentTrace(session.state.get())?.status).toBe('done');
@@ -246,17 +269,35 @@ describe('building', () => {
   });
 
   it('does not match results to text they do not belong to', async () => {
-    api.events = async function* () {
-      await Promise.resolve();
-      yield { seq: 1, type: 'started', version: 'something else' };
-      yield { seq: 2, type: 'done' };
-    };
+    api.buildOf = () => ({ ...BUILT, version: 'something else' });
     const session = await open();
-    expect(session.state.get().trace?.status).toBe('failed');
+    expect(session.state.get().trace).toBeNull();
+    expect(built).not.toHaveBeenCalled();
+  });
+
+  it('keeps the page while it runs, and when it fails', async () => {
+    const session = await open();
+    api.buildOf = () => ({ status: 'running' });
+    session.edit('two');
+    await settle();
+    expect(session.state.get()).toMatchObject({ trace: { status: 'running', text: 'two' }, preview: { version: 'one\n' } });
+    api.buildOf = (_, version) => ({ ...BUILT, version, error: { reason: 'document', message: 'boom', ranges: [[0, 3]] } });
+    api.changed();
+    await settle();
+    expect(session.state.get()).toMatchObject({
+      trace: { status: 'failed', error: { message: 'boom', spans: [{ from: 0, to: 3 }] } }, preview: { version: 'one\n' },
+    });
+  });
+
+  it('tells of each result once, also when it is sent again', async () => {
+    await open();
+    api.changed();
+    await settle();
+    expect(built).toHaveBeenCalledTimes(1);
   });
 
   it('leaves files that are not Pollen documents alone', async () => {
-    await open('b.txt');
-    expect(api.builds).toEqual([]);
+    const session = await open('b.txt');
+    expect(session.state.get()).toMatchObject({ buildable: false, trace: null });
   });
 });

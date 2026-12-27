@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { getCommand } from '../core/commands';
 import { find, type Found } from '../core/find';
 import { NEW_KINDS, newEntry } from '../core/newFile';
-import { joinPath, parentOf, stem } from '../core/paths';
+import { stem } from '../core/paths';
 import { DEFAULT_SETTINGS, isColours, isLineLength, LINE_LENGTH } from '../core/settings';
 import type { Dialog, Workspace } from '../core/workspace';
 import { useMarker } from './motion';
@@ -72,17 +72,14 @@ function Problem({ children }: { children: string | null }) {
 }
 
 function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extract<Dialog, { kind: 'new' }> }) {
-  const { directories } = useStore(workspace.state);
+  const { directories } = useStore(workspace.project.state);
   const { index } = useStore(workspace.library.state);
+  const others = useFound(workspace, '', 'directory');
   const [kind, setKind] = useState(NEW_KINDS[0]);
   const [directory, setDirectory] = useState(dialog.directory);
   const [name, setName] = useState('');
   if (!kind) return null;
-  // Every directory known so far
-  const known = new Set(['', dialog.directory, ...directories.keys(), ...workspace.library.paths.map(parentOf)]);
-  for (const [parent, entries] of directories) {
-    for (const entry of entries) if (entry.kind === 'directory') known.add(joinPath(parent, entry.name));
-  }
+  const known = new Set(['', dialog.directory, ...directories.keys(), ...others]);
   const project = workspace.server.state.get().project || 'Project';
   const entry = newEntry(kind, directory, name.trim() || 'name', index);
   const word = kind.id === 'folder' ? 'folder' : 'file';
@@ -342,12 +339,24 @@ function LineLengthSetting({ value, onChange }: { value: number; onChange: (valu
   );
 }
 
+/** What the server finds. While it looks, what it found for the last query. */
+function useFound(workspace: Workspace, query: string, kind: 'file' | 'directory'): readonly string[] {
+  const [paths, setPaths] = useState<readonly string[]>([]);
+  useEffect(() => {
+    let isWanted = true;
+    void workspace.api.find(query, kind).then((found) => { if (isWanted) setPaths(found); }, () => undefined);
+    return () => { isWanted = false; };
+  }, [workspace, query, kind]);
+  return paths;
+}
+
 function FindDialog({ workspace }: { workspace: Workspace }) {
   useStore(workspace.library.state); // tags may still be loading
+  useStore(workspace.project.state);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(0);
   const { title } = getCommand('find');
-  const found = find(workspace, query);
+  const found = find(workspace, query, useFound(workspace, query, 'file'));
   const current = found[Math.min(chosen, found.length - 1)];
   const run = (one: Found) => {
     workspace.closeDialog();

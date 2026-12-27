@@ -35,11 +35,6 @@ export function isSource(path: string): boolean {
   return /[^/]\.(?:pmd?|pp|p|ptree|scrbl)$/.test(path);
 }
 
-/** Whether a file is written in Pollen or Racket, and so can use or define tags. The server sends these. */
-export function mayHaveTags(path: string): boolean {
-  return /\.(?:rkt|pmd?|pp|p)$/.test(path);
-}
-
 /** Whether a file is markup or Markdown, which Pollen puts in a template. */
 export function isPage(path: string): boolean {
   return /\.pmd?$/.test(path);
@@ -48,12 +43,6 @@ export function isPage(path: string): boolean {
 /** Whether Pollen finds this template without being told its name. */
 export function isDefaultTemplate(path: string): boolean {
   return nameOf(path).startsWith('template.');
-}
-
-/** Whether Pollen could use `path`, a template with the usual name, for `document`. */
-export function isTemplateFor(path: string, document: string): boolean {
-  const directory = parentOf(path);
-  return isPage(document) && isDefaultTemplate(path) && (directory === '' || isWithin(document, directory));
 }
 
 /**
@@ -73,12 +62,6 @@ export function outputsOf(path: string, polyTargets: readonly string[]): string[
 /** The one output file of a source. Null if it has none or, as a poly source, may have several. */
 export function outputOf(path: string): string | null {
   return outputsOf(path, [])[0] ?? null;
-}
-
-/** Entries without those that Pollen makes from others: they are edited through their source. */
-export function withoutOutputs<E extends { readonly name: string }>(entries: readonly E[], polyTargets: readonly string[]): E[] {
-  const outputs = new Set(entries.flatMap(({ name }) => outputsOf(name, polyTargets)));
-  return entries.filter(({ name }) => !outputs.has(name));
 }
 
 /** How the editor can show an output file: as a page it can look into, as the browser does, or as text. */

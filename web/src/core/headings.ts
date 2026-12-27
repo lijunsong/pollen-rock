@@ -31,7 +31,8 @@ export class Headings {
 
 /** Whether a tag makes a heading in a file: as it was seen, or else, without a function of its own, by its name. */
 export function isHeading(name: string, path: string, seen: ReadonlyMap<string, boolean>, index: TagIndex): boolean {
-  return seen.get(index.idFor(name, path)) ?? (!index.isDefined(name, path) && ELEMENTS.has(name));
+  const id = index.idFor(name, path);
+  return seen.get(id) ?? (id === `#${name}` && ELEMENTS.has(name));
 }
 
 /** As text in Markdown pages, else as an X-expression. */

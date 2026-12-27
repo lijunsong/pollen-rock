@@ -1,8 +1,10 @@
-import type { DocumentPreviewParams } from '../protocol/messages';
-import { argumentsOf, namesOf, type Argument } from './args';
-import { commandsAt, parse, type Command } from './parser';
-import { applyChange, lineEnd, lineStart, toCodePoints, type Span } from './positions';
-import { argumentNames, valuesOf, type Tag, type TagIndex } from './tags';
+import type { TagDetails, UsedValue } from '../protocol/messages';
+import { argumentsOf, formKeyOf, namesOf, type Argument } from './args';
+import type { Draft } from './draft';
+import type { Question } from './library';
+import { allCommands, commandsAt, parse, type Command } from './parser';
+import { applyChange, lineEnd, lineStart, read, toCodePoints, type Span } from './positions';
+import type { Tag, TagIndex } from './tags';
 
 /** What to offer at the cursor, all of it taken from what the project already does. */
 export interface Help extends Span {
@@ -34,19 +36,55 @@ export interface ArgumentFacts {
 
 export interface HelpContext {
   readonly commandChar: string;
-  readonly index: TagIndex;
   readonly path: string;
+  readonly index: TagIndex;
+  readonly details: ReadonlyMap<string, TagDetails>;
+  /** Those values with `typed` in them that the server was asked for. */
+  valuesOf(id: string, argument: string, typed: string): readonly UsedValue[] | undefined;
+}
+
+export interface Answer {
+  readonly help: Help | null;
+  /** What this is based on, to ask for again, since it may have changed. */
+  readonly questions: readonly Question[];
+  /** Whether nothing was missing that could make the help better. */
+  readonly isComplete: boolean;
 }
 
 const MOST_ROWS = 12;
 const MOST_USES_PER_TAG = 5;
 
-/** `selected` is the text that typing would replace. */
-export function helpAt(text: string, selected: Span, context: HelpContext): Help | null {
-  return tagHelp(text, selected, context) ?? argumentHelp(text, selected, context);
+/** Looks things up, and remembers what it looked for. */
+class Lookup {
+  readonly questions: Question[] = [];
+  isComplete = true;
+
+  constructor(readonly context: HelpContext) {}
+
+  details(id: string): TagDetails | undefined {
+    const found = this.context.details.get(id);
+    this.questions.push({ id });
+    this.isComplete &&= found !== undefined;
+    return found;
+  }
+
+  values(id: string, argument: string, typed: string): readonly UsedValue[] {
+    const found = this.context.valuesOf(id, argument, typed);
+    this.questions.push({ id, about: { argument, typed } });
+    this.isComplete &&= found !== undefined;
+    return found ?? [];
+  }
 }
 
-function tagHelp(text: string, { from, to }: Span, { commandChar, index, path }: HelpContext): Help | null {
+/** `selected` is the text that typing would replace. */
+export function helpAt(text: string, selected: Span, context: HelpContext): Answer {
+  const lookup = new Lookup(context);
+  const help = tagHelp(text, selected, lookup) ?? argumentHelp(text, selected, lookup);
+  return { help, questions: lookup.questions, isComplete: lookup.isComplete };
+}
+
+function tagHelp(text: string, { from, to }: Span, lookup: Lookup): Help | null {
+  const { commandChar, index, path } = lookup.context;
   if (from !== to) return null;
   const line = text.slice(lineStart(text, from), from);
   const at = line.lastIndexOf(commandChar);
@@ -55,37 +93,62 @@ function tagHelp(text: string, { from, to }: Span, { commandChar, index, path }:
   const start = from - typed.length;
   const matches = index.tagsFor(path).filter(({ name }) => name.includes(typed));
   // Names that start with it first; tags are sorted by use already
-  const tags = [...matches.filter(({ name }) => name.startsWith(typed)), ...matches.filter(({ name }) => !name.startsWith(typed))];
+  const tags = [...matches.filter(({ name }) => name.startsWith(typed)), ...matches.filter(({ name }) => !name.startsWith(typed))].slice(0, MOST_ROWS);
+  if (tags.length === 0) return null;
   // The arguments are there already
   const nameOnly = /^[[{]/.test(text.slice(from));
   const each = nameOnly ? 1 : Math.max(1, Math.min(MOST_USES_PER_TAG, Math.floor(MOST_ROWS / tags.length)));
-  const suggestions = tags.slice(0, MOST_ROWS).flatMap((tag) => usesOf(tag, path, nameOnly).slice(0, each));
-  if (suggestions.length === 0) return null;
+  const suggestions = tags.flatMap((tag): Suggestion[] => {
+    const forms = nameOnly ? [] : formsOf(tag, lookup.details(tag.id), usesIn(text, commandChar, tag.name, from));
+    const insert = nameOnly ? tag.name : `${tag.name}{}`;
+    const all = forms.length > 0 ? forms : [{ insert, count: tag.uses }];
+    return all.slice(0, each).map((form) => ({ group: tag.name, kind: 'use', label: form.insert, here: false, ...form }));
+  });
   return { from: start, to: from, suggestions, about: null, command: null };
 }
 
-function usesOf(tag: Tag, path: string, nameOnly: boolean): Suggestion[] {
-  const group = tag.name;
-  if (nameOnly || tag.forms.length === 0) {
-    const insert = nameOnly ? group : `${group}{}`;
-    return [{ group, kind: 'use', label: insert, insert, count: tag.uses.length, here: false }];
-  }
-  return tag.forms.map(({ example, uses }) => {
-    // One from this file is closest to what is needed
-    const { source } = uses.findLast((use) => use.path === path) ?? example;
-    const insert = source.slice(source.indexOf(tag.name));
-    return { group, kind: 'use', label: insert, insert, count: uses.length, here: false };
-  });
+/** A use of a tag in the file at hand. The server knows it only as it was saved. */
+interface Use {
+  readonly source: string;
+  readonly args: readonly (Pick<Argument, 'keyword' | 'kind'> & { readonly source: string })[];
 }
 
-function argumentHelp(text: string, selected: Span, { commandChar, index, path }: HelpContext): Help | null {
+/** All but those that are being written, at `position`. */
+function usesIn(text: string, commandChar: string, name: string, position: number | null): Use[] {
+  return allCommands(parse(text, commandChar).nodes)
+    .filter(({ from, to, head, datums, body }) => head && read(text, head) === name && (datums ?? body)
+      && !(position !== null && from < position && position <= to))
+    .map((command) => ({
+      source: read(text, command),
+      args: argumentsOf(text, command).map(({ keyword, kind, span }) => ({ keyword, kind, source: read(text, span) })),
+    }));
+}
+
+/** The ways to use a tag, the most common first. Examples from this file are closest to what is needed. */
+function formsOf({ name }: Tag, details: TagDetails | undefined, here: readonly Use[]): Pick<Suggestion, 'insert' | 'count'>[] {
+  const own = new Map<string, { source: string; count: number }>();
+  for (const { source, args } of here) {
+    const key = formKeyOf(args);
+    own.set(key, { source, count: (own.get(key)?.count ?? 0) + 1 });
+  }
+  const forms = (details?.forms ?? []).map(({ key, source, uses }) => {
+    const mine = own.get(key);
+    own.delete(key);
+    return { source: mine?.source ?? source, count: uses };
+  });
+  return [...forms, ...own.values()].map(({ source, count }) => ({ insert: source.slice(source.indexOf(name)), count }));
+}
+
+function argumentHelp(text: string, selected: Span, lookup: Lookup): Help | null {
+  const { commandChar, index, path } = lookup.context;
   const command = innermost(text, selected.from, commandChar);
   if (!command?.head) return null;
-  const tag = index.lookUp(text.slice(command.head.from, command.head.to), path);
-  if (!tag) return null;
+  const tag = index.lookUp(read(text, command.head), path);
+  const details = tag && lookup.details(tag.id);
+  if (!details) return null;
   const args = argumentsOf(text, command);
-  const names = namesOf(args, tag.definition?.params ?? []);
-  const facts = argumentNames(tag);
+  const params = details.definition?.params ?? [];
+  const names = namesOf(args, params);
 
   const i = args.findIndex(({ kind, span }) => kind !== 'code' && span.from <= selected.from && selected.to <= span.to);
   const argument = args[i];
@@ -93,30 +156,41 @@ function argumentHelp(text: string, selected: Span, { commandChar, index, path }
   if (argument && name !== undefined) {
     // Prose is not worth repeating, but a file name is
     if (argument.kind === 'body' && name === 'text') return null;
-    const isSelected = selected.from === argument.span.from && selected.to === argument.span.to;
-    const current = text.slice(argument.span.from, argument.span.to);
-    // What is written comes first while all of it is selected, so that Tab keeps it
-    const values = valuesOf(tag, name, path)
-      .filter(({ kind }) => kind === argument.kind)
-      .sort((a, b) => Number(isSelected && b.source === current) - Number(isSelected && a.source === current));
-    const suggestions = values
-      .filter(({ source }) => source.trim() !== '') // a row without a word in it
-      .filter(({ source }) => isSelected || (source !== current && source.includes(text.slice(argument.span.from, selected.from))))
+    const { kind, span } = argument;
+    const { optional = false, uses = 0, distinct = 0, values = [] } = details.arguments.find((given) => given.name === name) ?? {};
+    const isSelected = selected.from === span.from && selected.to === span.to;
+    const current = read(text, span);
+    const typed = isSelected ? '' : text.slice(span.from, selected.from);
+    const isAll = typed === '' || distinct <= values.length;
+    const here = usesIn(text, commandChar, tag.name, isSelected ? null : selected.from).flatMap((use) => {
+      const itsNames = namesOf(use.args, params);
+      return use.args.filter((other, n) => itsNames[n] === name && other.kind === kind).map(({ source }) => source);
+    });
+    const counts = new Map<string, number>();
+    for (const source of here) counts.set(source, (counts.get(source) ?? 0) + 1);
+    for (const value of [...values, ...(isAll ? [] : lookup.values(tag.id, name, typed))]) {
+      if (value.kind === kind) counts.set(value.source, Math.max(value.uses, counts.get(value.source) ?? 0));
+    }
+    // What is written comes first while all of it is selected, so that Tab keeps it. Then this file's values.
+    const rank = (source: string) => (isSelected && source === current ? 2 : here.includes(source) ? 1 : 0);
+    const suggestions = [...counts]
+      .filter(([source]) => source.trim() !== '') // a row without a word in it
+      .filter(([source]) => isSelected || (source !== current && source.includes(typed)))
+      .sort(([a, x], [b, y]) => rank(b) - rank(a) || y - x)
       .slice(0, MOST_ROWS)
-      .map(({ source, count, here }): Suggestion =>
-        ({ group: name, kind: 'value', label: source, insert: source, count, here }));
-    const { optional = false, uses = 0 } = facts.find((fact) => fact.name === name) ?? {};
+      .map(([source, count]): Suggestion =>
+        ({ group: name, kind: 'value', label: source, insert: source, count, here: here.includes(source) }));
     if (suggestions.length === 0) return null;
-    return { ...argument.span, suggestions, about: { name, optional, distinct: values.length, uses }, command };
+    return { ...span, suggestions, about: { name, optional, distinct: Math.max(distinct, counts.size), uses }, command };
   }
 
   if (!command.datums || selected.from !== selected.to || (command.body && selected.from >= command.body.from)) return null;
   const typed = /(?:^|[\s[])(#:?[^\s"[\](){}]*)$/.exec(text.slice(command.from, selected.from))?.[1];
   if (typed === undefined) return null;
-  const suggestions = facts
-    .filter((fact) => fact.name.startsWith(typed) && !names.includes(fact.name))
-    .map((fact): Suggestion =>
-      ({ group: 'Arguments', kind: 'keyword', label: fact.name, insert: `${fact.name} ""`, count: fact.uses, here: false }));
+  const suggestions = details.arguments
+    .filter((given) => given.name.startsWith(typed) && !names.includes(given.name))
+    .map((given): Suggestion =>
+      ({ group: 'Arguments', kind: 'keyword', label: given.name, insert: `${given.name} ""`, count: given.uses, here: false }));
   if (suggestions.length === 0) return null;
   return { from: selected.from - typed.length, to: selected.from, suggestions, about: null, command };
 }
@@ -129,13 +203,13 @@ function innermost(text: string, position: number, commandChar: string): Command
  * What to select after a use was inserted at `position`: the first value that
  * differs from use to use, since the others are probably right.
  */
-export function firstChoice(text: string, position: number, { commandChar, index, path }: HelpContext): Span | null {
+export function firstChoice(text: string, position: number, { commandChar, index, details, path }: HelpContext): Span | null {
   const command = innermost(text, position, commandChar);
   if (!command?.head) return null;
-  const tag = index.lookUp(text.slice(command.head.from, command.head.to), path);
+  const known = details.get(index.idFor(read(text, command.head), path));
   const args = argumentsOf(text, command);
-  const names = namesOf(args, tag?.definition?.params ?? []);
-  const choice = args.find((_, i) => tag && valuesOf(tag, names[i] ?? '').length > 1) ?? args[0];
+  const names = namesOf(args, known?.definition?.params ?? []);
+  const choice = args.find((_, i) => known?.arguments.some(({ name, distinct }) => name === names[i] && distinct > 1)) ?? args[0];
   return choice?.span ?? null;
 }
 
@@ -149,10 +223,8 @@ export function nextStop(text: string, position: number, commandChar: string, ba
   return spans.find((span) => span.from > position) ?? { from: command.to, to: command.to };
 }
 
-export type Draft = Pick<DocumentPreviewParams, 'text' | 'example'>;
-
 /** The document without the command being written, and that command with the suggestion in it. */
-export function draftOf(text: string, help: Help, { insert }: Suggestion, commandChar: string): Draft {
+export function draftOf(text: string, help: Help, { insert }: Suggestion, commandChar: string): Pick<Draft, 'text' | 'example'> {
   const { from, to } = help.command ?? { from: help.from - commandChar.length, to: help.to };
   const source = applyChange(text.slice(from, to), { from: help.from - from, to: help.to - from, insert });
   const before = text.slice(lineStart(text, from), from);

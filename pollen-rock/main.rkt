@@ -21,22 +21,28 @@
 
 (require (prefix-in restful: "restful.rkt"))
 (require "rpc/main.rkt")
+(require "rpc/version.rkt")
+(require "rpc/watch.rkt")
+(require "static.rkt")
 
 (provide start-servlet)
 
 (define/contract (static-file-handler req url-parts)
-  (-> request? (listof string?) none/c) ; always passes the request on
+  (-> request? (listof string?) response?)
   (log-web-request-debug "accessing ~s" url-parts)
   (let ((nonempty-urls (filter non-empty-string? url-parts)))
     (define filepath
       (apply build-path (cons (current-directory) nonempty-urls)))
-    ;; "?built" asks for the output as it is on disk. The new editor uses it
-    ;; right after document.build, which already rendered the file in a process
-    ;; that can be stopped; rendering here again could hang the server.
-    (unless (and (assq 'built (url-query (request-uri req)))
-                 (file-exists? filepath))
+    ;; "?built=<version>" asks for the output as it is on disk. The new editor uses
+    ;; it after a build, which already rendered the file in a process that can be
+    ;; stopped; rendering here again could hang the server.
+    (define built (assq 'built (url-query (request-uri req))))
+    (unless (and built (file-exists? filepath))
       (render-alone filepath))
-    (next-dispatcher)))
+    (or (file-response req filepath
+                       ;; Only if it is still that version. See `output-at` in rpc/build.rkt
+                       (λ (content) (and built (string-prefix? (or (cdr built) "") (substring (version-of content) 0 16)))))
+        (next-dispatcher))))
 
 ;; A page asks for all its files at once. Rendering them at the same time fails
 ;; while the project's code is not loaded yet, such as right after a restart.
@@ -75,16 +81,8 @@
   (define file (apply build-path next-editor-root
                       (if (empty? parts) '("index.html") parts)))
   (cond
-    [(file-exists? file)
-     (response/output
-      #:mime-type (match (path-get-extension file)
-                    [#".html" #"text/html; charset=utf-8"]
-                    [#".js" #"text/javascript; charset=utf-8"]
-                    [#".css" #"text/css; charset=utf-8"]
-                    [#".svg" #"image/svg+xml"]
-                    [#".woff2" #"font/woff2"]
-                    [_ #"application/octet-stream"])
-      (lambda (out) (write-bytes (file->bytes file) out)))]
+    ;; The names of assets have a hash of what is in them
+    [(file-response req file #:keep? #t (λ (_) (and (pair? parts) (string=? (first parts) "assets")))) => values]
     [else
      (response/plain
       404 "Not found. If the new editor has not been built yet, run `npm run build` in web/.\n")]))
@@ -184,6 +182,7 @@
   (displayln "Ctrl-C at any time to terminate Pollen Rock.")
 
   (start-logging-threads)
+  (void (look-soon)) ; so that the first client need not wait
   (start-servlet (listen-ip) (server-port)))
 
 (module+ main

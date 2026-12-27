@@ -1,21 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Entry } from '../protocol/messages';
 import { getCommand, type CommandId } from './commands';
+import { ConnectionError } from './errors';
 import { FakeApi } from './fakeApi';
 import { NEW_KINDS, newEntry, type NewKind } from './newFile';
 import { isMaximized, showsSideBar as sideBarIn, shownLayout, Workspace } from './workspace';
 
 let api: FakeApi;
 let workspace: Workspace;
+let page: AbortController;
 beforeEach(async () => {
   vi.useFakeTimers();
   api = new FakeApi();
   api.directories.add('notes').add('notes/old');
   api.files.set('a.html.pm', 'one').set('b.txt', 'bee').set('notes/n.html.pm', 'note').set('notes/old/o.txt', 'old');
   workspace = new Workspace(api);
-  await workspace.refresh();
+  page = new AbortController();
+  void workspace.run(page.signal);
+  await vi.advanceTimersByTimeAsync(0);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  page.abort();
+  vi.useRealTimers();
+});
 
 const settle = () => vi.advanceTimersByTimeAsync(2000);
 const state = () => workspace.state.get();
@@ -33,11 +39,25 @@ const openText = () => state().document?.state.get().text;
 
 /** What the tree shows, with directories ending in "/". */
 function tree(directory = ''): string[] {
-  return (state().directories.get(directory) ?? []).flatMap(({ name, kind }: Entry) => {
-    const path = directory === '' ? name : `${directory}/${name}`;
-    if (kind === 'file') return [path];
-    return [`${path}/`, ...(state().expanded.has(path) ? tree(path) : [])];
-  });
+  return [...workspace.project.state.get().directories.get(directory) ?? []]
+    .filter(([, role]) => role !== 'output')
+    .sort(([a, x], [b, y]) => Number(y === 'directory') - Number(x === 'directory') || (a < b ? -1 : 1))
+    .flatMap(([name, role]) => {
+      const path = directory === '' ? name : `${directory}/${name}`;
+      return role === 'directory' ? [`${path}/`, ...(state().expanded.has(path) ? tree(path) : [])] : [path];
+    });
+}
+
+/** The same, once the server has told of the last change. */
+async function shown() {
+  await vi.advanceTimersByTimeAsync(0);
+  return tree();
+}
+
+/** Another program did something. */
+async function changed(path?: string) {
+  api.changed(path);
+  await settle();
 }
 
 describe('opening', () => {
@@ -59,12 +79,12 @@ describe('opening', () => {
   });
 
   it('forgets directories that are gone, without a fuss', async () => {
-    await workspace.toggleDirectory('notes');
-    await workspace.toggleDirectory('notes/old');
+    workspace.toggleDirectory('notes');
+    workspace.toggleDirectory('notes/old');
     api.directories.delete('notes/old');
     api.files.delete('notes/old/o.txt');
-    await workspace.refresh();
-    expect(tree()).toEqual(['notes/', 'notes/n.html.pm', 'a.html.pm', 'b.txt']);
+    await changed();
+    expect(await shown()).toEqual(['notes/', 'notes/n.html.pm', 'a.html.pm', 'b.txt']);
     expect(state().notice).toBeNull();
   });
 });
@@ -273,7 +293,7 @@ describe('creating', () => {
     await workspace.open('notes/n.html.pm');
     void run('entry.create');
     expect(state().dialog).toMatchObject({ directory: 'notes' });
-    await workspace.toggleDirectory('notes/old');
+    workspace.toggleDirectory('notes/old');
     void run('entry.create');
     expect(state().dialog).toMatchObject({ directory: 'notes/old' });
   });
@@ -285,7 +305,7 @@ describe('creating', () => {
     expect([...state().collapsed]).toEqual(['sources']);
     await create('markup', 'notes/old', 'new');
     expect(state().dialog).toBeNull();
-    expect(tree()).toContain('notes/old/new.html.pm');
+    expect(await shown()).toContain('notes/old/new.html.pm');
     expect(state().collapsed.size).toBe(0);
     expect(openText()).toBe('#lang pollen\n\n');
     await create('static', '', 'plain.txt');
@@ -294,7 +314,7 @@ describe('creating', () => {
 
   it('makes a directory and selects it', async () => {
     await create('folder', 'notes', 'more');
-    expect(tree()).toContain('notes/more/');
+    expect(await shown()).toContain('notes/more/');
     expect(state().selected).toEqual({ path: 'notes/more', kind: 'directory' });
   });
 
@@ -340,8 +360,8 @@ describe('moving', () => {
     expect(document?.path).toBe('notes/z.html.pm');
     expect(api.files.get('notes/z.html.pm')).toBe('two');
     expect(api.files.has('a.html.pm')).toBe(false);
-    expect(api.builds.at(-1)?.path).toBe('notes/z.html.pm');
-    expect(tree()).toContain('notes/z.html.pm');
+    expect(document?.state.get().preview?.output).toBe('notes/z.html');
+    expect(await shown()).toContain('notes/z.html.pm');
   });
 
   it('holds back saves until the server has moved the file', async () => {
@@ -363,11 +383,11 @@ describe('moving', () => {
 
   it('follows a directory above the open file, and leaves it expanded', async () => {
     await workspace.open('notes/old/o.txt');
-    await workspace.toggleDirectory('notes/old');
-    await workspace.toggleDirectory('notes');
+    workspace.toggleDirectory('notes/old');
+    workspace.toggleDirectory('notes');
     await move('texts');
     expect(state().document?.path).toBe('texts/old/o.txt');
-    expect(tree()).toEqual(['texts/', 'texts/old/', 'texts/old/o.txt', 'texts/n.html.pm', 'a.html.pm', 'b.txt']);
+    expect(await shown()).toEqual(['texts/', 'texts/old/', 'texts/old/o.txt', 'texts/n.html.pm', 'a.html.pm', 'b.txt']);
     expect(state().selected?.path).toBe('texts');
   });
 
@@ -385,7 +405,7 @@ describe('moving', () => {
     await workspace.moveInto('a.html.pm', 'notes');
     expect(state().document?.path).toBe('notes/a.html.pm');
     await workspace.moveInto('notes', 'notes/old'); // makes no sense
-    expect(tree()).toContain('notes/a.html.pm');
+    expect(await shown()).toContain('notes/a.html.pm');
     api.files.set('a.html.pm', 'another');
     await workspace.moveInto('a.html.pm', 'notes');
     expect(state().notice).toBe('notes/a.html.pm already exists');
@@ -407,20 +427,21 @@ describe('rendered files', () => {
   beforeEach(async () => {
     api.files.set('a.html', '<p>one</p>');
     await workspace.open('a.html.pm');
-    await workspace.refresh();
+    await settle();
   });
 
   it('go when their source is deleted or renamed, after saying so', async () => {
     void run('entry.move');
     expect(state().dialog).toMatchObject({ output: 'a.html' });
     await workspace.moveTo('z.html.pm');
-    expect(tree()).toEqual(['notes/', 'b.txt', 'z.html.pm']);
+    await settle();
+    expect(await shown()).toEqual(['notes/', 'b.txt', 'z.html.pm']);
     api.files.set('z.html', '<p>one</p>');
-    await workspace.refresh();
+    await changed();
     void run('entry.delete');
     expect(state().dialog).toMatchObject({ output: 'z.html' });
     await workspace.confirmDelete();
-    expect(tree()).toEqual(['notes/', 'b.txt']);
+    expect(await shown()).toEqual(['notes/', 'b.txt']);
   });
 
   it('stay if the setting is off', async () => {
@@ -428,7 +449,7 @@ describe('rendered files', () => {
     void run('entry.delete');
     expect(state().dialog).toMatchObject({ output: null });
     await workspace.confirmDelete();
-    expect(tree()).toEqual(['notes/', 'a.html', 'b.txt']);
+    expect(await shown()).toEqual(['notes/', 'a.html', 'b.txt']);
   });
 });
 
@@ -451,23 +472,23 @@ describe('deleting', () => {
     await settle();
     expect(api.files.has('a.html.pm')).toBe(false);
     expect(state()).toMatchObject({ document: null, selected: null, dialog: null, notice: null });
-    expect(tree()).toEqual(['notes/', 'b.txt']);
+    expect(await shown()).toEqual(['notes/', 'b.txt']);
   });
 
   it('deletes a directory with the open file in it', async () => {
     await workspace.open('notes/old/o.txt');
-    await workspace.toggleDirectory('notes');
+    workspace.toggleDirectory('notes');
     void run('entry.delete');
     expect(state().dialog).toMatchObject({ kind: 'delete', entry: 'directory' });
     await workspace.confirmDelete();
     expect(state().document).toBeNull();
     expect([...api.files.keys()]).toEqual(['a.html.pm', 'b.txt']);
-    expect(tree()).toEqual(['a.html.pm', 'b.txt']);
+    expect(await shown()).toEqual(['a.html.pm', 'b.txt']);
   });
 
   it('leaves other open files alone', async () => {
     await workspace.open('a.html.pm');
-    await workspace.toggleDirectory('notes');
+    workspace.toggleDirectory('notes');
     void run('entry.delete');
     await workspace.confirmDelete();
     expect(state().document?.path).toBe('a.html.pm');
@@ -476,114 +497,85 @@ describe('deleting', () => {
   it('keeps the file open when that fails', async () => {
     await workspace.open('a.html.pm');
     void run('entry.delete');
-    vi.spyOn(api, 'delete').mockRejectedValueOnce(new TypeError('fetch failed'));
+    vi.spyOn(api, 'delete').mockRejectedValueOnce(new ConnectionError());
     await workspace.confirmDelete();
     expect(state().dialog).toMatchObject({ error: expect.stringContaining('Cannot reach the server') as string });
     expect(state().document?.path).toBe('a.html.pm');
   });
 });
 
-describe('watching', () => {
-  /** Reports one change, then stays silent. */
-  function report(change: { added?: string[]; removed?: string[]; modified?: string[] }) {
-    api.changes = async function* () {
-      yield { seq: 1, type: 'ready' };
-      yield { seq: 2, type: 'changed', added: [], removed: [], modified: [], ...change };
-      await new Promise(() => {});
-    };
-    void workspace.watch(new AbortController().signal);
-    return settle();
-  }
-
+describe('following', () => {
   it('shows files as they come and go', async () => {
     api.files.set('new.txt', '');
-    await report({ added: ['new.txt'] });
-    expect(tree()).toContain('new.txt');
+    await changed('new.txt');
+    expect(await shown()).toContain('new.txt');
   });
 
-  it('catches up with what happened before it started', async () => {
+  it('asks only for what is shown', async () => {
+    await workspace.open('a.html.pm');
+    await workspace.open('notes/n.html.pm');
     await workspace.open('b.txt');
+    workspace.toggleDirectory('notes');
+    await settle();
+    expect(api.syncs.at(-1)).toMatchObject({
+      directories: ['', 'notes'],
+      documents: [{ path: 'a.html.pm', build: false }, { path: 'notes/n.html.pm', build: true }, { path: 'b.txt', build: true }],
+    });
+    workspace.toggleDirectory('notes');
+    await run('document.close');
+    await settle();
+    expect(api.syncs.at(-1)).toMatchObject({ directories: [''], documents: [{ path: 'a.html.pm' }, { path: 'notes/n.html.pm' }] });
+  });
+
+  it('opens a file with one question about it, and does not ask again while someone types', async () => {
+    const before = api.syncs.length;
+    await workspace.open('a.html.pm');
+    await settle();
+    state().document?.edit('two');
+    await settle();
+    expect(api.syncs.length - before).toBe(1);
+    expect(state().document?.state.get().trace?.text).toBe('two');
+  });
+
+  it('catches up with what happened while nobody looked', async () => {
+    await workspace.open('b.txt');
+    await settle();
+    page.abort();
     api.files.set('b.txt', 'theirs').set('new.txt', '');
-    void workspace.watch(new AbortController().signal);
+    api.changed('b.txt');
+    page = new AbortController();
+    void workspace.run(page.signal);
     await settle();
     expect(openText()).toBe('theirs');
-    expect(tree()).toContain('new.txt');
+    expect(await shown()).toContain('new.txt');
+    expect(workspace.activity.state.get()[0]?.text).toBe('Loaded b.txt, which another program changed');
   });
 
-  it('builds again when what the document depends on changes, once', async () => {
-    await workspace.open('notes/n.html.pm');
-    await settle();
-    expect(api.builds).toHaveLength(1);
-    await report({ modified: ['b.txt', 'pollen.rkt', 'template.html.p'] });
-    expect(api.builds).toHaveLength(2);
-  });
-
-  it('builds when a file that pollen.rkt requires changes, hidden tabs once they are shown', async () => {
-    api.files.set('pollen.rkt', '(require "conf/tags.rkt")').set('conf/tags.rkt', '(define (x) 1)');
-    await workspace.library.load();
+  it('runs a suggestion again when code changes', async () => {
     await workspace.open('a.html.pm');
-    await workspace.open('notes/n.html.pm');
+    workspace.draft.show({ path: 'a.html.pm', text: null, example: { source: '◊x{}', at: null, inline: false } });
     await settle();
-    expect(api.builds).toHaveLength(2);
-    await report({ modified: ['conf/tags.rkt'] });
-    expect(api.builds.slice(2).map(({ path }) => path)).toEqual(['notes/n.html.pm']);
+    expect(api.previews).toHaveLength(1);
+    await changed();
+    expect(api.previews).toHaveLength(1);
+    api.code = 'new';
+    await changed();
+    expect(api.previews).toHaveLength(2);
+  });
+
+  it('runs the page again when asked, after saving it', async () => {
     await workspace.open('a.html.pm');
-    expect(api.builds.slice(3).map(({ path }) => path)).toEqual(['a.html.pm']);
+    await run('document.build');
+    expect(api.builds).toBe(1);
+    state().document?.edit('two');
+    await run('document.build');
+    expect(api.builds).toBe(1); // saving is enough
+    expect(api.files.get('a.html.pm')).toBe('two');
   });
 
-  it('does not build for anything else', async () => {
-    await workspace.open('a.html.pm');
-    await settle();
-    await report({ modified: ['a.html', 'notes/pollen.rkt', 'a.html.pm'] });
-    expect(api.builds).toHaveLength(1);
-  });
-
-  it('does not build a template again because building wrote it', async () => {
-    api.files.set('template.html.pm', '');
-    await workspace.open('template.html.pm');
-    await settle();
-    await report({ modified: ['template.html', 'template.html.pm'] });
-    expect(api.builds).toHaveLength(1);
-  });
-
-  it('lists only the directories that changed', async () => {
-    await workspace.toggleDirectory('notes');
-    await workspace.toggleDirectory('notes/old');
-    api.directories.delete('notes/old');
-    api.files.delete('notes/old/o.txt');
-    const watching = report({ removed: ['notes/old', 'notes/old/o.txt'], added: ['closed/new.txt'] });
-    const list = vi.spyOn(api, 'list');
-    await watching;
-    // All three because watching starts with that, then what changed
-    expect(list.mock.calls.flat()).toEqual(['', 'notes', 'notes/old', 'notes']);
-    expect(tree()).toEqual(['notes/', 'notes/n.html.pm', 'a.html.pm', 'b.txt']);
-  });
-
-  it('runs the page again once the cache is reset', async () => {
-    await workspace.server.check();
-    await workspace.open('a.html.pm');
-    await settle();
-    const before = api.builds.length;
+  it('resets the cache', async () => {
     await run('server.reset');
     expect(api.cleaned).toBe(1);
-    expect(api.builds.slice(before)).toMatchObject([{ path: 'a.html.pm' }]);
-  });
-
-  it('comes back after the server was gone, and stops when told', async () => {
-    let connections = 0;
-    // eslint-disable-next-line @typescript-eslint/require-await
-    api.changes = async function* () {
-      connections++;
-      throw new TypeError('fetch failed');
-    };
-    const controller = new AbortController();
-    const watching = workspace.watch(controller.signal);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(connections).toBe(3);
-    expect(state().notice).toBeNull();
-    controller.abort();
-    await vi.advanceTimersByTimeAsync(5000);
-    await watching;
-    expect(connections).toBe(3);
+    expect(workspace.server.state.get().status).toBe('running');
   });
 });

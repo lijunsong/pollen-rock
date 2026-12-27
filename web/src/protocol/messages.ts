@@ -9,19 +9,19 @@ export type MessageName = keyof Protocol;
 
 /** What each method takes, and what it answers with (one, or a stream of them). */
 export interface Methods {
-  'project.list': { params: Protocol['ProjectListParams']; result: 'ProjectListResult' };
-  'project.watch': { params: Protocol['NoParams']; result: 'WatchEvent' };
-  'project.sources': { params: Protocol['NoParams']; result: 'ProjectSourcesResult' };
+  'project.sync': { params: Protocol['ProjectSyncParams']; result: 'SyncEvent' };
+  'project.find': { params: Protocol['ProjectFindParams']; result: 'ProjectFindResult' };
   'project.clean': { params: Protocol['NoParams']; result: 'EmptyResult' };
-  'project.render': { params: Protocol['NoParams']; result: 'RenderEvent' };
-  'server.status': { params: Protocol['NoParams']; result: 'ServerStatusResult' };
+  'project.render': { params: Protocol['ProjectRenderParams']; result: 'EmptyResult' };
   'server.restart': { params: Protocol['NoParams']; result: 'EmptyResult' };
+  'tags.read': { params: Protocol['TagsReadParams']; result: 'TagsReadResult' };
+  'tags.values': { params: Protocol['TagsValuesParams']; result: 'TagsValuesResult' };
   'file.read': { params: Protocol['FileReadParams']; result: 'FileReadResult' };
   'file.write': { params: Protocol['FileWriteParams']; result: 'FileWriteResult' };
   'directory.create': { params: Protocol['DirectoryCreateParams']; result: 'EmptyResult' };
   'entry.move': { params: Protocol['EntryMoveParams']; result: 'EmptyResult' };
   'entry.delete': { params: Protocol['EntryDeleteParams']; result: 'EmptyResult' };
-  'document.build': { params: Protocol['DocumentBuildParams']; result: 'BuildEvent' };
+  'document.build': { params: Protocol['DocumentBuildParams']; result: 'EmptyResult' };
   'document.preview': { params: Protocol['DocumentPreviewParams']; result: 'DocumentPreviewResult' };
 }
 

@@ -3,14 +3,16 @@ import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:f
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HttpApi } from '../../src/core/api';
+import { HttpApi, previewUrl } from '../../src/core/api';
 import { ApiError } from '../../src/core/errors';
 import { ServerControl } from '../../src/core/server';
 import { ActivityLog } from '../../src/core/activity';
 import { allCommands, parse } from '../../src/core/parser';
-import { callsOf, TraceBuilder, type Trace } from '../../src/core/trace';
+import { editBetween } from '../../src/core/positions';
+import { ProjectSync, type ProjectState, type View } from '../../src/core/sync';
+import { callsOf, traceOf, type Trace } from '../../src/core/trace';
 import { formatValue } from '../../src/core/values';
-import type { BuildEvent } from '../../src/protocol/messages';
+import type { FinishedBuild, ProjectSyncParams } from '../../src/protocol/messages';
 import { startServer, type TestServer } from '../server';
 
 // Everything here goes through HttpApi, which checks each message from the
@@ -24,20 +26,47 @@ beforeAll(async () => {
 });
 afterAll(() => server.stop());
 
-async function build(path: string, target: string | null = null): Promise<{ trace: Trace; events: BuildEvent[] }> {
-  const { content } = await api.read(path);
-  const builder = new TraceBuilder(content.replaceAll('\r\n', '\n'));
-  const events: BuildEvent[] = [];
-  for await (const event of api.build(path, target, new AbortController().signal)) {
-    events.push(event);
-    builder.add(event);
+/** Follows the project until something is so. */
+async function until<T>(view: Partial<View>, found: (state: ProjectState) => T | undefined | false, client = api): Promise<T> {
+  const sync = new ProjectSync(client);
+  const controller = new AbortController();
+  sync.look({ directories: [], documents: [], ...view });
+  try {
+    return await new Promise<T>((resolve) => {
+      sync.state.subscribe(() => {
+        const answer = found(sync.state.get());
+        if (answer !== undefined && answer !== false) resolve(answer);
+      });
+      void sync.run(controller.signal);
+    });
+  } finally {
+    controller.abort();
   }
-  return { trace: builder.snapshot(), events };
 }
 
-function find<T extends BuildEvent['type']>(events: BuildEvent[], type: T) {
-  return events.find((event): event is Extract<BuildEvent, { type: T }> => event.type === type);
+/** What becomes of a file as it is now. */
+async function build(path: string, target: string | null = null): Promise<{ trace: Trace; result: FinishedBuild }> {
+  const { content, version } = await api.read(path);
+  const result = await until({ documents: [{ path, target, build: true }] }, ({ builds }) => {
+    const found = builds.get(path);
+    return found?.status === 'done' && found.version === version && found;
+  });
+  return { trace: traceOf((content ?? '').replaceAll('\r\n', '\n'), result), result };
 }
+
+interface Saved {
+  readonly content: string;
+  readonly version: string;
+}
+
+/** Changes a file from what it was, or makes a new one. */
+async function write(path: string, content: string, before: Saved | null = null): Promise<Saved> {
+  const { version } = await api.write(path, before?.version ?? null, editBetween(before?.content ?? '', content));
+  return { content, version };
+}
+
+const listed = (directory: string) => until({ directories: [directory] }, ({ view, directories }) =>
+  view.directories.includes(directory) && { entries: directories.get(directory) });
 
 /** What each recorded call was, as "source => result". */
 function summary({ text, calls }: Trace): string[] {
@@ -53,34 +82,35 @@ function summary({ text, calls }: Trace): string[] {
 const failure = (code: string) => expect.objectContaining({ name: 'ApiError', code }) as unknown;
 
 describe('files', () => {
-  it('lists directories', async () => {
-    const { entries } = await api.list('');
-    expect(entries).toContainEqual({ name: 'notes', kind: 'directory' });
-    expect(entries).toContainEqual({ name: 'index.html.pm', kind: 'file' });
-    expect((await api.list('notes')).entries).toEqual([{ name: 'plain.txt', kind: 'file' }]);
-    await expect(api.list('missing')).rejects.toEqual(failure('not_found'));
+  it('lists directories, and what each file is', async () => {
+    const { entries } = await listed('');
+    expect(Object.fromEntries(entries ?? [])).toMatchObject({ notes: 'directory', at: 'sources', 'index.html.pm': 'source', 'pollen.rkt': 'file' });
+    expect([...(await listed('notes')).entries ?? []]).toEqual([['plain.txt', 'file']]);
+    expect((await listed('missing')).entries).toBeUndefined();
   });
 
   it('creates, reads and changes files', async () => {
-    const first = await api.write('notes/new.txt', 'é ◊\n', null);
-    expect(await api.read('notes/new.txt')).toEqual({ content: 'é ◊\n', version: first.version, buildable: false });
-    await api.write('notes/new.txt', 'two', first.version);
-    expect(await readFile(join(server.root, 'notes/new.txt'), 'utf8')).toBe('two');
+    const first = await write('notes/new.txt', 'é ◊\n😀 two\r\n');
+    expect(await api.read('notes/new.txt')).toEqual({ ...first, buildable: false });
+    expect(await api.read('notes/new.txt', first.version)).toEqual({ content: null, version: first.version, buildable: false });
+    const second = await write('notes/new.txt', 'é ◊\n😁 two\r\nthree', first);
+    expect(await readFile(join(server.root, 'notes/new.txt'), 'utf8')).toBe(second.content);
+    expect((await api.read('notes/new.txt')).version).toBe(second.version);
   });
 
   it('refuses to overwrite what it has not seen', async () => {
-    const { version } = await api.write('notes/contested.txt', 'one', null);
-    await expect(api.write('notes/contested.txt', 'x', null)).rejects.toEqual(failure('conflict'));
+    const first = await write('notes/contested.txt', 'one');
+    await expect(write('notes/contested.txt', 'x')).rejects.toEqual(failure('conflict'));
     await writeFile(join(server.root, 'notes/contested.txt'), 'two'); // within the same second
-    await expect(api.write('notes/contested.txt', 'x', version)).rejects.toEqual(failure('conflict'));
-    await expect(api.write('notes/gone.txt', 'x', version)).rejects.toEqual(failure('conflict'));
+    await expect(write('notes/contested.txt', 'x', first)).rejects.toEqual(failure('conflict'));
+    await expect(write('notes/gone.txt', 'x', first)).rejects.toEqual(failure('conflict'));
     expect(await readFile(join(server.root, 'notes/contested.txt'), 'utf8')).toBe('two');
   });
 
   it('lets only one of several simultaneous writers win', async () => {
-    const { version } = await api.write('notes/race.txt', 'start', null);
+    const start = await write('notes/race.txt', 'start');
     const results = await Promise.allSettled(
-      Array.from({ length: 8 }, (_, i) => api.write('notes/race.txt', `writer ${String(i)}`, version)),
+      Array.from({ length: 8 }, (_, i) => write('notes/race.txt', `writer ${String(i)}`, start)),
     );
     expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
   });
@@ -90,13 +120,13 @@ describe('files', () => {
     await writeFile(path, 'one');
     await chmod(path, 0o750);
     const { version } = await api.read('notes/script.sh');
-    await api.write('notes/script.sh', 'two', version);
+    await write('notes/script.sh', 'two', { content: 'one', version });
     expect((await stat(path)).mode & 0o777).toBe(0o750);
   });
 
   it('accepts large files', async () => {
     const content = '◊'.repeat(1_000_000);
-    await api.write('notes/large.txt', content, null);
+    await write('notes/large.txt', content);
     expect((await api.read('notes/large.txt')).content).toBe(content);
   });
 
@@ -107,12 +137,12 @@ describe('files', () => {
 
   it('creates directories, moves and deletes', async () => {
     await api.createDirectory('notes/drafts');
-    await api.write('notes/drafts/a.txt', 'a', null);
+    await write('notes/drafts/a.txt', 'a');
     await api.move('notes/drafts', 'drafts', true);
     await expect(api.move('drafts/a.txt', 'index.html.pm', true)).rejects.toEqual(failure('conflict'));
     expect((await api.read('drafts/a.txt')).content).toBe('a');
     await api.delete('drafts', true);
-    await expect(api.list('drafts')).rejects.toEqual(failure('not_found'));
+    expect((await listed('')).entries?.has('drafts')).toBe(false);
     await expect(api.delete('drafts', true)).rejects.toEqual(failure('not_found'));
   });
 
@@ -120,8 +150,12 @@ describe('files', () => {
     'rejects the path %j',
     async (path) => {
       await expect(api.read(path)).rejects.toEqual(failure('bad_request'));
-      await expect(api.write(path, 'x', null)).rejects.toEqual(failure('bad_request'));
-      await expect(build(path)).rejects.toEqual(failure('bad_request'));
+      await expect(write(path, 'x')).rejects.toEqual(failure('bad_request'));
+      await expect(api.build(path)).rejects.toEqual(failure('bad_request'));
+      const follow = (params: Partial<ProjectSyncParams>) =>
+        api.sync({ client: 'x', have: null, directories: [], documents: [], ...params }, new AbortController().signal)[Symbol.asyncIterator]().next();
+      await expect(follow({ documents: [{ path, target: null, build: true }] })).rejects.toEqual(failure('bad_request'));
+      if (path !== '') await expect(follow({ directories: [path] })).rejects.toEqual(failure('bad_request'));
       await expect(api.createDirectory(path)).rejects.toEqual(failure('bad_request'));
       await expect(api.delete(path, true)).rejects.toEqual(failure('bad_request'));
       await expect(api.move(path, 'inside', true)).rejects.toEqual(failure('bad_request'));
@@ -132,7 +166,7 @@ describe('files', () => {
 
 describe('requests from elsewhere', () => {
   // fetch does not allow setting these headers
-  const send = (path: string, headers: Record<string, string>, body = '{"path":""}') =>
+  const send = (path: string, headers: Record<string, string>, body = '{"path":"index.html.pm","known":null}') =>
     new Promise<number | undefined>((resolve, reject) => {
       const message = request(
         { host: '127.0.0.1', port: server.port, path, method: 'POST', headers: { 'Content-Type': 'application/json', ...headers } },
@@ -147,15 +181,15 @@ describe('requests from elsewhere', () => {
   const host = () => `localhost:${String(server.port)}`;
 
   it('accepts tools and its own pages', async () => {
-    expect(await send('/rpc/project.list', {})).toBe(200);
-    expect(await send('/rpc/project.list', { Host: host(), Origin: `http://${host()}`, 'Sec-Fetch-Site': 'same-origin' })).toBe(200);
+    expect(await send('/rpc/file.read', {})).toBe(200);
+    expect(await send('/rpc/file.read', { Host: host(), Origin: `http://${host()}`, 'Sec-Fetch-Site': 'same-origin' })).toBe(200);
   });
 
   it('rejects other sites, for the old API too', async () => {
     const form = { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'http://evil.example' };
-    expect(await send('/rpc/project.list', { Origin: 'http://evil.example' })).toBe(403);
-    expect(await send('/rpc/project.list', { Host: 'evil.example' })).toBe(403);
-    expect(await send('/rpc/project.list', { 'Sec-Fetch-Site': 'same-site' })).toBe(403);
+    expect(await send('/rpc/file.read', { Origin: 'http://evil.example' })).toBe(403);
+    expect(await send('/rpc/file.read', { Host: 'evil.example' })).toBe(403);
+    expect(await send('/rpc/file.read', { 'Sec-Fetch-Site': 'same-site' })).toBe(403);
     expect(await send('/rest/fs/evil.txt', form, 'op=write&data=x&mtime=0')).toBe(403);
     expect(await readdir(server.root)).not.toContain('evil.txt');
   });
@@ -173,20 +207,18 @@ describe('requests from elsewhere', () => {
   });
 
   it('requires JSON', async () => {
-    expect(await send('/rpc/project.list', { 'Content-Type': 'text/plain' })).toBe(400);
-    expect(await send('/rpc/project.list', {}, 'not json')).toBe(400);
-    expect(await send('/rpc/project.list', {}, '{"path":"","extra":1}')).toBe(400);
+    expect(await send('/rpc/file.read', { 'Content-Type': 'text/plain' })).toBe(400);
+    expect(await send('/rpc/file.read', {}, 'not json')).toBe(400);
+    expect(await send('/rpc/file.read', {}, '{"path":"index.html.pm","known":null,"extra":1}')).toBe(400);
     expect(await send('/rpc/no.such.method', {})).toBe(404);
   });
 });
 
 describe('document.build', () => {
-  it('reports arguments and results, then the preview', async () => {
-    const { trace, events } = await build('index.html.pm');
+  it('reports arguments, results and the output', async () => {
+    const { trace, result } = await build('index.html.pm');
     expect(trace).toMatchObject({ status: 'done', truncated: false });
-    expect(find(events, 'config')?.commandChar).toBe('◊');
-    expect(find(events, 'preview')?.output).toBe('index.html');
-    expect(events[0]).toMatchObject({ type: 'started', version: (await api.read('index.html.pm')).version });
+    expect(result).toMatchObject({ commandChar: '◊', targets: [], output: { path: 'index.html' } });
     expect(summary(trace)).toEqual([
       '◊em{world} => (em "world")',
       '◊em{big} => (em "big")',
@@ -195,8 +227,10 @@ describe('document.build', () => {
     ]);
     const link = trace.calls.find(({ name }) => name === 'link');
     expect(link?.kwargs).toEqual([{ name: 'class', value: { kind: 'string', text: 'fancy', truncated: false } }]);
-    const page = await (await fetch(`${server.url}/index.html?built=1`)).text();
-    expect(page).toContain('<article>Hello <em>world</em>, see <a href="https://example.org" class="fancy">');
+    // The browser may keep this for good, as another build has another address
+    const answer = await fetch(server.url + previewUrl('index.html', result.output?.version ?? ''));
+    expect(answer.headers.get('Cache-Control')).toContain('immutable');
+    expect(await answer.text()).toContain('<article>Hello <em>world</em>, see <a href="https://example.org" class="fancy">');
   });
 
   it('copes with what Racket allows', async () => {
@@ -248,9 +282,9 @@ describe('document.build', () => {
   });
 
   it('keeps the calls that came before a failure', async () => {
-    const { trace, events } = await build('fails.html.pm');
-    expect(trace).toMatchObject({ status: 'failed', error: { reason: 'document' } });
-    expect(find(events, 'preview')).toBeUndefined();
+    const { trace, result } = await build('fails.html.pm');
+    expect(trace.status).toBe('failed');
+    expect(result).toMatchObject({ output: null, error: { reason: 'document' } });
     expect(summary(trace)).toEqual(['◊em{ok} => (em "ok")', '◊boom{x} => raised boom: went wrong']);
   });
 
@@ -271,31 +305,31 @@ describe('document.build', () => {
   });
 
   it("uses the project's own command character", async () => {
-    const { trace, events } = await build('at/custom.html.pm');
-    expect(find(events, 'config')?.commandChar).toBe('@');
+    const { trace, result } = await build('at/custom.html.pm');
+    expect(result.commandChar).toBe('@');
     expect(summary(trace)).toEqual(['@em{another character} => (em "another character")']);
     expect(allCommands(parse(trace.text, '@').nodes)).toHaveLength(1);
   });
 
   it('handles preprocessor files', async () => {
-    const { trace, events } = await build('style.css.pp');
+    const { trace, result } = await build('style.css.pp');
     expect(trace.status).toBe('done');
-    expect(find(events, 'preview')?.output).toBe('style.css');
+    expect(result.output?.path).toBe('style.css');
     expect(summary(trace)).toEqual(['(string-append "dark" "red") => "darkred"']);
   });
 
   it('never previews an earlier save, however quick', async () => {
-    let version: string | null = null;
+    let saved: Saved | null = null;
     for (const word of ['one', 'two', 'three', 'four', 'five']) {
-      ({ version } = await api.write('quick.html.pm', `#lang pollen\n\n${word}`, version));
+      saved = await write('quick.html.pm', `#lang pollen\n\n${word}`, saved);
       await build('quick.html.pm');
       expect(await readFile(join(server.root, 'quick.html'), 'utf8')).toContain(`<article>${word}</article>`);
     }
   });
 
   it('does not preview the page of the file that had the name before', async () => {
-    await api.write('first.html.pm', '#lang pollen\n\nfirst', null);
-    await api.write('second.html.pm', '#lang pollen\n\nsecond', null);
+    await write('first.html.pm', '#lang pollen\n\nfirst');
+    await write('second.html.pm', '#lang pollen\n\nsecond');
     await utimes(join(server.root, 'first.html.pm'), 1e9, 1e9); // as after a git checkout
     await utimes(join(server.root, 'second.html.pm'), 1e9, 1e9);
     await build('first.html.pm');
@@ -306,7 +340,7 @@ describe('document.build', () => {
   });
 
   it('can delete the rendered file with its source', async () => {
-    await api.write('page.html.pm', '#lang pollen\n\npage', null);
+    await write('page.html.pm', '#lang pollen\n\npage');
     await build('page.html.pm');
     await api.move('page.html.pm', 'renamed.html.pm', false);
     expect(await readdir(server.root)).toContain('page.html');
@@ -315,47 +349,84 @@ describe('document.build', () => {
     expect(await readdir(server.root)).not.toContain('renamed.html');
   });
 
-  it('refuses other files', async () => {
-    await expect(build('notes/plain.txt')).rejects.toEqual(failure('not_buildable'));
+  it('leaves other files alone', async () => {
     await expect(build('missing.html.pm')).rejects.toBeInstanceOf(ApiError);
+    const documents = ['notes/plain.txt', 'missing.html.pm'].map((path) => ({ path, target: null, build: true }));
+    const { files, builds } = await until({ documents }, (state) => state.view.documents.length > 0 && state);
+    expect([...files.keys()]).toEqual(['notes/plain.txt']);
+    expect(builds.size).toBe(0);
   });
 
   it('notices a changed pollen.rkt', async () => {
     await mkdir(join(server.root, 'sub'));
-    let version: string | null = null;
-    const write = async (tag: string) => {
-      const code = `#lang racket/base\n(provide t)\n(define (t . xs) \`(${tag} ,@xs))\n`;
-      ({ version } = await api.write('sub/pollen.rkt', code, version));
-    };
+    const code = (tag: string) => `#lang racket/base\n(provide t)\n(define (t . xs) \`(${tag} ,@xs))\n`;
     await writeFile(join(server.root, 'sub/x.html.pm'), '#lang pollen\n\n◊t{x}');
-    await write('one');
-    expect(summary((await build('sub/x.html.pm')).trace)).toEqual(['◊t{x} => (one "x")']);
-    await write('two');
-    expect(summary((await build('sub/x.html.pm')).trace)).toEqual(['◊t{x} => (two "x")']);
+    const saved = await write('sub/pollen.rkt', code('one'));
+    // Someone who has the page open hears of both
+    const seen: string[][] = [];
+    await until({ documents: [{ path: 'sub/x.html.pm', target: null, build: true }] }, ({ builds }) => {
+      const found = builds.get('sub/x.html.pm');
+      if (found?.status !== 'done' || !found.output) return false;
+      seen.push(summary(traceOf('#lang pollen\n\n◊t{x}', found)));
+      if (seen.length === 1) void write('sub/pollen.rkt', code('two'), saved);
+      return seen.length === 2;
+    });
+    expect(seen).toEqual([['◊t{x} => (one "x")'], ['◊t{x} => (two "x")']]);
     expect(await (await fetch(`${server.url}/sub/x.html?built=2`)).text()).toContain('<two>x</two>');
   });
 });
 
-describe('project.watch', () => {
-  it('reports changes, whoever makes them, until the client leaves', async () => {
-    const controller = new AbortController();
-    const seen: string[] = [];
-    const watching = (async () => {
-      for await (const event of api.watch(controller.signal)) {
-        if (event.type === 'ready') seen.push('ready');
-        else seen.push(...event.added.map((p) => `+${p}`), ...event.modified.map((p) => `~${p}`), ...event.removed.map((p) => `-${p}`));
+describe('project.sync', () => {
+  it('tells of changes, whoever makes them', async () => {
+    const seen: (string | undefined)[] = [];
+    let last: string | undefined;
+    await until({ directories: ['notes'], documents: [{ path: 'notes/watched.txt', target: null, build: false }] }, ({ files, directories }) => {
+      const now = files.get('notes/watched.txt')?.version;
+      expect(directories.get('notes')?.has('watched.txt')).toBe(now !== undefined);
+      if (seen.length > 0 && now === last) return false;
+      last = now;
+      seen.push(now);
+      const path = join(server.root, 'notes/watched.txt');
+      if (seen.length === 1) void writeFile(path, 'one');
+      if (seen.length === 2) void writeFile(path, 'two'); // of the same length, and within the same second
+      if (seen.length === 3) void api.delete('notes/watched.txt', false);
+      return seen.length === 4;
+    });
+    expect(new Set(seen).size).toBe(3);
+    expect(seen.at(-1)).toBeUndefined();
+  });
+
+  it('sends a client that comes back only what it missed', async () => {
+    const ask = async (have: string | null) => {
+      const controller = new AbortController();
+      for await (const event of api.sync({ client: 'back', have, directories: [''], documents: [] }, controller.signal)) {
+        if (event) return event; // which breaks the connection off
       }
-    })();
-    const reported = (change: string) => expect.poll(() => seen, { timeout: 5000 }).toContain(change);
-    await reported('ready');
-    await writeFile(join(server.root, 'watched.txt'), 'one');
-    await reported('+watched.txt');
-    await writeFile(join(server.root, 'watched.txt'), 'two');
-    await reported('~watched.txt');
-    await api.delete('watched.txt', false);
-    await reported('-watched.txt');
-    controller.abort();
-    await expect(watching).rejects.toMatchObject({ name: 'AbortError' });
+      throw new Error('no answer');
+    };
+    const first = await ask(null);
+    expect(first).toMatchObject({ complete: true, server: { project: expect.any(String) as string } });
+    expect(await ask(first.token)).toEqual({ token: first.token, complete: false });
+    await writeFile(join(server.root, 'missed.txt'), '');
+    expect(await ask(first.token)).toEqual({ token: expect.any(String) as string, complete: false, directories: { '': { 'missed.txt': 'file' } } });
+    expect((await ask('of another server')).complete).toBe(true);
+  });
+});
+
+describe('tags', () => {
+  it('are found by the server, with how they are used', async () => {
+    const link = await until({}, ({ tags, server: state }) => state?.indexing === false && tags.get('pollen.rkt#link'));
+    expect(link).toMatchObject({ name: 'link', path: 'pollen.rkt', scopes: [''] });
+    const details = (await api.tags(['pollen.rkt#link', '#nothing']))['pollen.rkt#link'];
+    expect(details?.definition?.params.map(({ name }) => name)).toEqual(expect.arrayContaining(['#:class']));
+    expect(details?.forms[0]).toMatchObject({ path: 'index.html.pm' });
+    const [argument] = details?.arguments ?? [];
+    expect(await api.values('pollen.rkt#link', argument?.name ?? '', 'example.')).toEqual([{ source: 'https://example.org', kind: 'string', uses: 1 }]);
+  });
+
+  it('and files are found by name', async () => {
+    expect(await api.find('index', 'file')).toEqual(['index.html.pm']); // but not index.html, which is made from it
+    expect(await api.find('', 'directory')).toEqual(expect.arrayContaining(['at', 'notes']));
   });
 });
 
@@ -366,36 +437,30 @@ describe('limits', () => {
   };
   const noWorkersLeft = () => expect.poll(workers, { timeout: 8000 }).toBe(0);
 
-  it('sends events as they happen', async () => {
-    const times: number[] = [];
-    for await (const event of api.build('slow.html.pm', null, new AbortController().signal)) {
-      if (event.type === 'return') times.push(performance.now());
-    }
-    expect((times[1] ?? 0) - (times[0] ?? 0)).toBeGreaterThan(900);
-  });
-
   it('stops a document that never ends', async () => {
-    const { trace } = await build('endless.html.pm');
-    expect(trace).toMatchObject({ status: 'failed', truncated: true, error: { reason: 'time_limit' } });
+    const { trace, result } = await build('endless.html.pm');
+    expect(trace).toMatchObject({ status: 'failed', truncated: true });
+    expect(result.error?.reason).toBe('time_limit');
     expect(trace.calls.length).toBe(2000);
     await noWorkersLeft();
   });
 
   it('stops a document that takes too much memory', async () => {
-    const { trace } = await build('hungry.html.pm');
-    expect(trace.error?.reason).toBe('crashed');
+    const { result } = await build('hungry.html.pm');
+    expect(result.error?.reason).toBe('crashed');
   });
 
-  it('stops working when the client leaves', async () => {
-    const controller = new AbortController();
-    const reading = (async () => {
-      for await (const event of api.build('endless.html.pm', null, controller.signal)) {
-        if (event.type === 'call') controller.abort();
-      }
-    })();
-    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+  it('finishes what a client asked for, also when that is gone', async () => {
+    const saved = await write('slowly.html.pm', '#lang pollen\n\n◊(begin (sleep 1) "done")');
+    const documents = [{ path: 'slowly.html.pm', target: null, build: true }];
+    await until({ documents }, ({ builds }) => builds.get('slowly.html.pm')?.status === 'running');
     await noWorkersLeft();
-    expect((await api.list('')).entries.length).toBeGreaterThan(0); // the server is fine
+    const start = performance.now();
+    await until({ documents }, ({ builds }) => {
+      const found = builds.get('slowly.html.pm');
+      return found?.status === 'done' && found.version === saved.version;
+    });
+    expect(performance.now() - start).toBeLessThan(900); // so it did not run again
   });
 });
 
@@ -403,24 +468,22 @@ describe('previewing', () => {
   it('renders text that is not saved, with an example in it', async () => {
     const before = await readdir(server.root);
     const text = '#lang pollen\n\n😀 Hi .';
+    const { content, version } = await api.read('index.html.pm');
     const preview = (source: string) =>
-      api.preview({ path: 'index.html.pm', text, example: { source, at: Array.from(text).length - 1, inline: true } });
+      api.preview({ path: 'index.html.pm', baseVersion: version, edit: editBetween(content ?? '', text), example: { source, at: Array.from(text).length - 1, inline: true } });
     const { html, value, error } = await preview('◊em{there}');
     expect(error).toBeNull();
     expect(html).toContain('😀 Hi <span data-pollen-rock-example=""><em>there</em></span>.');
     expect(value && formatValue(value)).toBe('(em "there")');
-    expect(await preview('◊boom{}')).toEqual({ html: null, value: null, error: 'boom: went wrong' });
+    expect(await preview('◊boom{}')).toEqual({ path: 'index.html.pm', html: null, value: null, error: 'boom: went wrong' });
+    // Tags of code are shown in a page that can use it
+    const { path } = await api.preview({ path: 'at/pollen.rkt', baseVersion: null, edit: null, example: { source: '@em{x}', at: null, inline: false } });
+    expect(path).toBe('at/custom.html.pm');
     expect((await readdir(server.root)).filter((name) => name !== 'compiled')).toEqual(before.filter((name) => name !== 'compiled'));
   });
 });
 
 describe('the server itself', () => {
-  it('hands over all sources', async () => {
-    const { files } = await api.sources();
-    expect(files.map(({ path }) => path)).toEqual(expect.arrayContaining(['pollen.rkt', 'at/pollen.rkt', 'template.html.p']));
-    expect(files.map(({ path }) => path)).not.toContain('notes/plain.txt');
-  });
-
   // Rendering at the same time fails now and then while the project's code is not loaded yet
   it('renders the files that a page asks for one after another', async () => {
     const own = await startServer();
@@ -443,13 +506,24 @@ describe('the server itself', () => {
   it('cleans, restarts and goes on as before', async () => {
     const own = await startServer();
     try {
-      const control = new ServerControl(new HttpApi(own.url), new ActivityLog());
-      expect(await control.check()).toBe(true);
+      const client = new HttpApi(own.url);
+      const control = new ServerControl(client, new ActivityLog());
+      const project = new ProjectSync(client);
+      const follow = () => { control.follow(project.state.get(), project.isConnected.get()); };
+      project.state.subscribe(follow);
+      project.isConnected.subscribe(follow);
+      const page = new AbortController();
+      void project.run(page.signal);
+      await expect.poll(() => control.state.get().status).toBe('running');
       const { startedAt } = control.state.get();
       expect(await control.clean()).toBe(true);
       expect(await control.restart()).toBe(true);
       expect(control.state.get().startedAt).toBeGreaterThan(startedAt ?? Infinity);
-      expect((await new HttpApi(own.url).read('index.html.pm')).content).toContain('Hello');
+      expect((await client.read('index.html.pm')).content).toContain('Hello');
+      await control.render();
+      await expect.poll(() => control.state.get().rendering?.status, { timeout: 60_000 }).toBe('done');
+      expect(control.state.get().problems.get('fails.html.pm')).toContain('went wrong');
+      page.abort();
     } finally {
       await own.stop();
     }

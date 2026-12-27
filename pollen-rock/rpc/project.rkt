@@ -6,61 +6,39 @@
          json
          (rename-in ffi/unsafe [-> returns]) ; contracts have a -> too
          racket/contract
-         racket/file
          racket/list
          racket/runtime-path
+         racket/string
          (only-in pollen/cache reset-cache)
+         "build.rkt"
          "errors.rkt"
-         "files.rkt"
+         "index.rkt"
+         "lock.rkt"
+         "paths.rkt"
          "preview.rkt"
          "process.rkt"
-         "stream.rkt"
          "watch.rkt"
          "../config.rkt"
          "../guard.rkt"
          "../logger.rkt"
          (for-label "trace/renderer.rkt"))
 
-(provide project-sources
-         project-clean
+(provide project-clean
          project-render
-         server-status
+         project-find
+         render-problems
+         server-state
          server-restart)
 
 (define-runtime-path renderer-script "trace/renderer.rkt")
 (define-runtime-path server-main "../main.rkt")
 
-(define max-source-bytes (* 1024 1024))
-
-;; Everything written in Pollen or Racket, for the editor's index of tags. The
-;; editor analyses it, with the parser it has anyway for what is being typed.
-(define/contract (project-sources)
-  (-> jsexpr?)
-  (hasheq 'files
-          (for*/list ([path (paths-matching #px"[.](?:rkt|pmd?|pp|p)$")]
-                      [content (in-value (source-text path))]
-                      #:when content)
-            (hasheq 'path path 'content content))))
-
-(define/contract (paths-matching pattern)
-  (-> regexp? (listof project-path/c))
-  (sort (for/list ([(path state) (snapshot)]
-                   #:when (and (not (eq? state 'directory)) (regexp-match? pattern path) (safe-relative-path? path)))
-          path)
-        string<?))
-
-;; #f if it is gone, large or not text: then it has no tags to show
-(define/contract (source-text path)
-  (-> project-path/c (or/c string? #f))
-  (with-handlers ([exn:fail? (λ (e) #f)])
-    (and (<= (file-size path) max-source-bytes)
-         (bytes->string/utf-8 (file->bytes path)))))
-
 ;; Forgets everything Pollen has saved, as `raco pollen reset` does
 (define/contract (project-clean)
   (-> jsexpr?)
   (stop-previewer)
-  (call-with-semaphore project-lock (λ () (reset-cache/patiently (deadline-after 5))))
+  (exclusively (λ () (reset-cache/patiently (+ (current-inexact-milliseconds) 5000))))
+  (forget-builds)
   (hasheq))
 
 ;; A build can save or remove something in a directory while it is being deleted,
@@ -73,38 +51,125 @@
 
 ;; ---------------------------------------------------------------- render all
 
-;; Returns a procedure that writes the event stream. Pages are rendered one by
-;; one; one that hangs or crashes costs its process, and the next gets a new one.
-(define/contract (project-render)
-  (-> (-> output-port? void?))
-  (λ (out)
-    (define send (event-sender out))
-    ;; Templates have sources too, but are not pages
-    (define pages (filter-not (λ (path) (regexp-match? #rx"(^|/)template[.]" path)) (paths-matching #px"[.](?:pmd?|pp)$")))
-    (send (hasheq 'type "total" 'pages (length pages)))
-    (define last-worker
-      (for/fold ([worker #f]) ([path pages])
-        (define current (or worker (start-worker/request renderer-script)))
-        (worker-send current path)
-        (define reply (worker-reply/heartbeat current out (deadline-after (build-seconds))))
-        (define failed? (and (memq reply '(time_limit crashed)) #t))
-        (send (hasheq 'type "rendered" 'path path
-                      'error (if failed? (failure-message reply (build-seconds)) reply)))
-        (cond
-          [failed? (worker-stop current) #f]
-          [else current])))
-    (when last-worker (worker-stop last-worker))
-    (send (hasheq 'type "done"))))
+;; `problems`: path -> what went wrong. `state`: Rendering in protocol/schema.json, or #f
+;; before the first time.
+(struct/contract rendering ([state (or/c jsexpr? #f)] [problems hash?]))
+(define latest-rendering (rendering #f (hash)))
+(define renderer #f) ; the thread that renders
+
+;; Renders every page, or stops doing so. It goes on when the client is gone.
+(define/contract (project-render start?)
+  (-> boolean? jsexpr?)
+  (define project (and start? (look)))
+  (exclusively
+   (λ ()
+     (define running? (and renderer (not (thread-dead? renderer))))
+     (cond
+       [(and start? (not running?))
+        (define pages (pages-of project))
+        (set! render-worker #f)
+        (publish-rendering! (rendering-of "running" 0 (length pages)) (hash))
+        (set! renderer (thread (λ () (render-all pages))))]
+       [(and (not start?) running?)
+        (kill-thread renderer)
+        (when render-worker (worker-stop render-worker))
+        (publish-rendering! (hash-set (rendering-state latest-rendering) 'status "stopped") (rendering-problems latest-rendering))])))
+  (hasheq))
+
+;; Templates have sources too, but are not pages
+(define/contract (pages-of project)
+  (-> project? (listof project-path/c))
+  (sort (for/list ([(path state) (project-stamps project)]
+                   #:when (and (string? state) (regexp-match? #px"[.](?:pmd?|pp)$" path)
+                               (not (default-template? path)) (safe-relative-path? path)))
+          path)
+        string<?))
+
+(define/contract (rendering-of status done total)
+  (-> string? exact-nonnegative-integer? exact-nonnegative-integer? jsexpr?)
+  (hasheq 'status status 'done done 'total total))
+
+(define/contract (publish-rendering! state problems)
+  (-> jsexpr? hash? void?)
+  (set! latest-rendering (rendering state problems))
+  (announce))
+
+(define render-worker #f)
+
+;; One by one. A page that hangs or crashes costs its process, and the next gets a new one.
+(define/contract (render-all pages)
+  (-> (listof project-path/c) void?)
+  (define-values (problems _)
+    (for/fold ([problems (hash)] [told (current-inexact-milliseconds)]) ([path pages] [done (in-naturals 1)])
+      (unless render-worker (set! render-worker (start-worker renderer-script)))
+      (worker-send render-worker path)
+      (define reply (worker-reply render-worker (build-seconds)))
+      (define failed? (and (memq reply '(time_limit crashed)) #t))
+      (when failed?
+        (worker-stop render-worker)
+        (set! render-worker #f))
+      (define problem (if failed? (failure-message reply (build-seconds)) reply))
+      (define now-known (if (string? problem) (hash-set problems path problem) problems))
+      ;; Clients need not hear of each of ten thousand pages
+      (define now (current-inexact-milliseconds))
+      (define tell? (> (- now told) 500))
+      (when tell? (publish-rendering! (rendering-of "running" done (length pages)) now-known))
+      (values now-known (if tell? now told))))
+  (when render-worker (worker-stop render-worker))
+  (publish-rendering! (rendering-of "done" (length pages) (length pages)) problems))
+
+;; ---------------------------------------------------------------- finding
+
+(define most-found (hasheq 'file 8 'directory 2000))
+
+;; The paths of files or directories that have all the words of `query` in their name, the
+;; best matches first. Outputs are left out: they are edited through their source.
+(define/contract (project-find query kind)
+  (-> string? (or/c 'file 'directory) jsexpr?)
+  (define words (string-split (string-downcase query)))
+  (define stamps (project-stamps (latest-look)))
+  (define (output? path)
+    (for/or ([extension '(".pm" ".pmd" ".pp" ".p")]) (hash-has-key? stamps (string-append path extension))))
+  (define found
+    (sort (for*/list ([(path state) (in-hash stamps)]
+                      #:when (eq? (eq? state 'directory) (eq? kind 'directory))
+                      [rank (in-value (rank-of (string-downcase (name-of path)) words))]
+                      #:when (and rank (safe-relative-path? path) (not (output? path))))
+            (cons rank path))
+          (λ (a b) (or (> (car a) (car b)) (and (= (car a) (car b)) (string<? (cdr a) (cdr b)))))))
+  (hasheq 'paths (map cdr (take found (min (length found) (hash-ref most-found kind))))))
+
+;; #f if a word is missing. More if words are found at the start of a name, or of a part of it.
+;; `rankOf` in core/find.ts does the same for what the browser knows.
+(define/contract (rank-of name words)
+  (-> string? (listof string?) (or/c exact-integer? #f))
+  (for/fold ([rank 1]) ([word words])
+    #:break (not rank)
+    (define at (caar (or (regexp-match-positions (regexp-quote word) name) '((#f . #f)))))
+    (and at (+ rank (cond [(zero? at) 3]
+                          [(let ([before (string-ref name (sub1 at))]) (or (char-alphabetic? before) (char-numeric? before))) 1]
+                          [else 2])))))
 
 ;; ---------------------------------------------------------------- the server
 
 (define started-at (inexact->exact (floor (current-inexact-milliseconds))))
-
-(define/contract (server-status)
-  (-> jsexpr?)
+(define/contract (project-name)
+  (-> string?)
   (define-values (_base name _dir?) (split-path (simplify-path (current-directory))))
+  (if (path? name) (path->string name) "/"))
+
+;; ServerState in protocol/schema.json
+(define/contract (server-state project)
+  (-> project? jsexpr?)
   (hasheq 'startedAt started-at
-          'project (if (path? name) (path->string name) "/")))
+          'project (project-name)
+          'indexing (project-indexing? project)
+          'code (code-version (project-index project))
+          'rendering (or (rendering-state latest-rendering) (json-null))))
+
+(define/contract (render-problems)
+  (-> hash?)
+  (rendering-problems latest-rendering))
 
 ;; Replaces this process by a new one with the same number, terminal and
 ;; arguments, shortly after answering.
@@ -136,10 +201,9 @@
 
 (module+ test
   (require rackunit
-           racket/list
-           racket/port)
+           racket/file)
 
-  (define root (make-temporary-directory))
+  (define root (simplify-path (make-temporary-directory)))
   (define-syntax-rule (in-project body ...)
     (parameterize ([current-directory root]) body ...))
   (define (write-file path content)
@@ -150,37 +214,47 @@
   (write-file "good.html.pm" "#lang pollen\n◊em{hi}")
   (write-file "bad.html.pm" "#lang pollen\n◊(error \"boom\")")
   (write-file "notes.txt" "not a source")
-  (in-project (call-with-output-file "latin.pm" (λ (out) (void (write-bytes #"\351" out)))))
 
-  (test-case
-   "all sources that are text"
-   (define files (hash-ref (in-project (project-sources)) 'files))
-   (check-equal? (map (λ (file) (hash-ref file 'path)) files)
-                 '("bad.html.pm" "good.html.pm" "pollen.rkt" "template.html.p"))
-   (check-equal? (hash-ref (second files) 'content) "#lang pollen\n◊em{hi}"))
-
+  ;; Renders all, and returns how it ended
   (define (render)
-    (define out (open-output-string))
-    (in-project ((project-render) out))
-    (for/list ([line (port->lines (open-input-string (get-output-string out)))] #:unless (equal? line ""))
-      (hash-remove (string->jsexpr line) 'seq)))
+    (in-project
+     (project-render #t)
+     (let loop ()
+       (define next (news))
+       (define state (hash-ref (server-state (latest-look)) 'rendering))
+       (if (and (hash? state) (not (equal? (hash-ref state 'status) "running"))) state (begin (sync next) (loop))))))
 
   (test-case
    "renders every page, and goes on after a failure"
-   (delete-file (build-path root "latin.pm"))
-   (check-equal? (render)
-                 (list (hasheq 'type "total" 'pages 2)
-                       (hasheq 'type "rendered" 'path "bad.html.pm" 'error "boom")
-                       (hasheq 'type "rendered" 'path "good.html.pm" 'error (json-null))
-                       (hasheq 'type "done")))
+   (check-equal? (render) (hasheq 'status "done" 'done 2 'total 2))
+   (check-equal? (render-problems) (hash "bad.html.pm" "boom"))
    (check-equal? (file->string (build-path root "good.html")) "<p><root><em>hi</em></root></p>"))
 
   (test-case
    "a page that never ends does not stop the others"
    (write-file "bad.html.pm" "#lang pollen\n◊(let loop () (loop))")
-   (define events (parameterize ([build-seconds 2]) (render)))
-   (check-regexp-match "Stopped" (hash-ref (second events) 'error))
-   (check-equal? (hash-ref (third events) 'error) (json-null)))
+   (parameterize ([build-seconds 2])
+     (check-equal? (hash-ref (render) 'done) 2))
+   (check-regexp-match "Stopped" (hash-ref (render-problems) "bad.html.pm")))
+
+  (test-case
+   "stops when told to"
+   (define (status) (in-project (hash-ref (hash-ref (server-state (latest-look)) 'rendering) 'status)))
+   (in-project (project-render #t) (project-render #f))
+   (check-equal? (status) "stopped")
+   (in-project (project-render #f))
+   (delete-file (build-path root "bad.html.pm"))
+   (check-equal? (render) (hasheq 'status "done" 'done 1 'total 1)))
+
+  (test-case
+   "finds files and directories"
+   (define (find query [kind 'file]) (in-project (look) (hash-ref (project-find query kind) 'paths)))
+   (in-project (make-directory* "deep/goodies"))
+   (write-file "deep/a-good.txt" "")
+   (check-equal? (find "good") '("good.html.pm" "deep/a-good.txt") "no output, and the start of a name first")
+   (check-equal? (find "GOOD txt") '("deep/a-good.txt"))
+   (check-equal? (find "nothing") '())
+   (check-equal? (find "" 'directory) '("deep" "deep/goodies")))
 
   (test-case
    "forgets what Pollen saved"

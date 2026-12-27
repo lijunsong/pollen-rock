@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fieldsOf, setField, strayKeywords, argumentsOf, type Field } from '../core/args';
 import { getCommand } from '../core/commands';
 import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
 import { dialectOf, isTextDialect, type TextDialect } from '../core/languages';
 import { parse, type Command } from '../core/parser';
 import type { Tag } from '../core/tags';
+import type { Definition } from '../protocol/messages';
 import { callsOf, type Call, type Trace } from '../core/trace';
 import { formatValue, toHtml } from '../core/values';
 import { count } from '../core/words';
@@ -18,7 +19,7 @@ export function CommandCard({ session, workspace }: {
   workspace: Workspace;
 }) {
   const state = useStore(session.state);
-  const { index } = useStore(workspace.library.state);
+  const { index, details } = useStore(workspace.library.state);
   const { text, commandChar, selected, path } = state;
   const command = useMemo(
     () => selectedCommand({ text, commandChar, selected }),
@@ -32,12 +33,15 @@ export function CommandCard({ session, workspace }: {
     },
     [path, text, commandChar, selected],
   );
-  if (!command?.head) return null;
-  const { head } = command;
-  const name = text.slice(head.from, head.to);
+  const head = command?.head;
+  const name = head ? text.slice(head.from, head.to) : '';
   const isCode = name.startsWith('(');
   const tag = isCode ? undefined : index.lookUp(name, path);
-  const params = tag?.definition?.params;
+  const id = tag?.id;
+  useEffect(() => { if (id !== undefined) void workspace.library.ask([{ id }]); }, [workspace, id]);
+  if (!command || !head) return null;
+  const definition = tag && details.get(tag.id)?.definition;
+  const params = definition?.params;
   const fields = isCode ? [] : fieldsOf(text, command, params);
   const stray = strayKeywords(argumentsOf(text, command), params ?? []);
   const trace = currentTrace(state);
@@ -62,19 +66,18 @@ export function CommandCard({ session, workspace }: {
       ))}
       <footer>
         {getCommand('document.editSelected').isEnabled(workspace) && <CommandButton id="document.editSelected" workspace={workspace} className="primary" />}
-        {tag && <TagLinks tag={tag} workspace={workspace} />}
+        {tag && <TagLinks tag={tag} definition={definition} workspace={workspace} />}
         <button type="button" className="quiet" onClick={() => { session.select(null); }}>Close</button>
       </footer>
     </section>
   );
 }
 
-function TagLinks({ tag, workspace }: { tag: Tag; workspace: Workspace }) {
-  const { definition } = tag;
+function TagLinks({ tag, definition, workspace }: { tag: Tag; definition: Definition | null | undefined; workspace: Workspace }) {
   return (
     <>
-      <button type="button" className="link" onClick={() => { workspace.showTag(tag.id); }}>{count(tag.uses.length, 'use')}</button>
-      {definition && <DefinitionLink definition={definition} workspace={workspace} />}
+      <button type="button" className="link" onClick={() => { workspace.showTag(tag.id); }}>{count(tag.uses, 'use')}</button>
+      <DefinitionLink tag={tag} definition={definition} workspace={workspace} />
     </>
   );
 }

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseMessage, ProtocolError } from '../protocol/messages';
-import { previewUrl, readLines } from './api';
+import { HttpApi, previewUrl, readLines } from './api';
+import { ConnectionError } from './errors';
 
 function streamOf(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -39,13 +40,35 @@ describe('readLines', () => {
 });
 
 it('previewUrl escapes names', () => {
-  expect(previewUrl('a b/100%?.html', 2)).toBe('/a%20b/100%25%3F.html?built=2');
+  expect(previewUrl('a b/100%?.html', '2f.1')).toBe('/a%20b/100%25%3F.html?built=2f.1');
 });
 
 describe('parseMessage', () => {
   it('rejects data that does not match the schema', () => {
-    expect(() => parseMessage('BuildEvent', { type: 'done', seq: 0 })).toThrow(ProtocolError);
-    expect(() => parseMessage('BuildEvent', { type: 'done', seq: 1, extra: true })).toThrow(ProtocolError);
-    expect(parseMessage('BuildEvent', { type: 'done', seq: 1 })).toEqual({ type: 'done', seq: 1 });
+    const event = { token: '1', complete: false, tags: { a: null }, directories: { '': { x: 'file', y: null } } };
+    expect(parseMessage('SyncEvent', event)).toEqual(event);
+    expect(() => parseMessage('SyncEvent', { ...event, token: '' })).toThrow(ProtocolError);
+    expect(() => parseMessage('SyncEvent', { ...event, extra: true })).toThrow(ProtocolError);
+    expect(() => parseMessage('SyncEvent', { ...event, directories: { '': { x: 'thing' } } })).toThrow(ProtocolError);
+    expect(() => parseMessage('SyncEvent', { ...event, builds: { a: { status: 'done' } } })).toThrow(ProtocolError);
+  });
+});
+
+describe('a lossy connection', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+
+  it('is asked again for what changes nothing', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce(answer({ paths: ['a'] }));
+    vi.stubGlobal('fetch', fetch);
+    expect(await new HttpApi().find('a', 'file')).toEqual(['a']);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not asked again for what may have been done', async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+    vi.stubGlobal('fetch', fetch);
+    await expect(new HttpApi().delete('a', true)).rejects.toThrow(ConnectionError);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

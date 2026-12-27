@@ -2,27 +2,29 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/lijunsong/pollen-rock/protocol",
   "title": "Protocol",
-  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Plain methods answer with <Method>Result, or EmptyResult if there is nothing to say. Streaming methods answer with one JSON object per line; blank lines are heartbeats. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
+  "description": "Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Methods answer with <Method>Result, or EmptyResult if there is nothing to say. Only project.sync answers with a stream: a SyncEvent per line, and an empty line now and then as a sign of life. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "ProjectListParams", "ProjectListResult",
-    "WatchEvent", "ProjectSourcesResult", "RenderEvent",
-    "ServerStatusResult", "NoParams",
+    "ProjectSyncParams", "SyncEvent", "ProjectFindParams", "ProjectFindResult", "ProjectRenderParams", "NoParams",
+    "TagsReadParams", "TagsReadResult", "TagsValuesParams", "TagsValuesResult",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
     "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
-    "DocumentBuildParams", "BuildEvent",
+    "DocumentBuildParams",
     "DocumentPreviewParams", "DocumentPreviewResult", "ErrorResult"
   ],
   "properties": {
-    "ProjectListParams": { "$ref": "#/definitions/ProjectListParams" },
-    "ProjectListResult": { "$ref": "#/definitions/ProjectListResult" },
-    "WatchEvent": { "$ref": "#/definitions/WatchEvent" },
-    "ProjectSourcesResult": { "$ref": "#/definitions/ProjectSourcesResult" },
-    "RenderEvent": { "$ref": "#/definitions/RenderEvent" },
-    "ServerStatusResult": { "$ref": "#/definitions/ServerStatusResult" },
+    "ProjectSyncParams": { "$ref": "#/definitions/ProjectSyncParams" },
+    "SyncEvent": { "$ref": "#/definitions/SyncEvent" },
+    "ProjectFindParams": { "$ref": "#/definitions/ProjectFindParams" },
+    "ProjectFindResult": { "$ref": "#/definitions/ProjectFindResult" },
+    "ProjectRenderParams": { "$ref": "#/definitions/ProjectRenderParams" },
     "NoParams": { "$ref": "#/definitions/NoParams" },
+    "TagsReadParams": { "$ref": "#/definitions/TagsReadParams" },
+    "TagsReadResult": { "$ref": "#/definitions/TagsReadResult" },
+    "TagsValuesParams": { "$ref": "#/definitions/TagsValuesParams" },
+    "TagsValuesResult": { "$ref": "#/definitions/TagsValuesResult" },
     "FileReadParams": { "$ref": "#/definitions/FileReadParams" },
     "FileReadResult": { "$ref": "#/definitions/FileReadResult" },
     "FileWriteParams": { "$ref": "#/definitions/FileWriteParams" },
@@ -32,7 +34,6 @@
     "EntryDeleteParams": { "$ref": "#/definitions/EntryDeleteParams" },
     "EmptyResult": { "$ref": "#/definitions/EmptyResult" },
     "DocumentBuildParams": { "$ref": "#/definitions/DocumentBuildParams" },
-    "BuildEvent": { "$ref": "#/definitions/BuildEvent" },
     "DocumentPreviewParams": { "$ref": "#/definitions/DocumentPreviewParams" },
     "DocumentPreviewResult": { "$ref": "#/definitions/DocumentPreviewResult" },
     "ErrorResult": { "$ref": "#/definitions/ErrorResult" }
@@ -56,144 +57,398 @@
       "maxItems": 2
     },
 
-    "ProjectListParams": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path"],
-      "properties": {
-        "path": { "description": "Directory to list; \"\" is the project root.", "type": "string" }
-      }
-    },
-    "ProjectListResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["entries"],
-      "properties": {
-        "entries": { "type": "array", "items": { "$ref": "#/definitions/Entry" } }
-      }
-    },
-    "Entry": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["name", "kind"],
-      "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "kind": { "enum": ["file", "directory"] }
-      }
-    },
-
     "NoParams": { "type": "object", "additionalProperties": false },
-    "WatchEvent": {
-      "description": "project.watch reports changes to files until the client leaves. It never ends by itself.",
-      "oneOf": [{ "$ref": "#/definitions/ReadyEvent" }, { "$ref": "#/definitions/ChangedEvent" }]
-    },
-    "ReadyEvent": {
-      "description": "Changes from now on will be reported. Comes first; the client should catch up with what it missed before.",
+    "ProjectSyncParams": {
+      "description": "Follows the project. The answer never ends by itself, except when the same client asks again, such as to look at something else. That may be done at any time, and as often as the connection breaks.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["seq", "type"],
-      "properties": { "seq": { "$ref": "#/definitions/Seq" }, "type": { "const": "ready" } }
-    },
-    "ChangedEvent": {
-      "description": "Includes changes the client itself asked for. Hidden files, compiled and node_modules are left out.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "added", "removed", "modified"],
+      "required": ["client", "have", "directories", "documents"],
       "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "changed" },
-        "added": { "type": "array", "items": { "$ref": "#/definitions/Path" } },
-        "removed": { "type": "array", "items": { "$ref": "#/definitions/Path" } },
-        "modified": { "type": "array", "items": { "$ref": "#/definitions/Path" } }
+        "client": { "description": "Any name that no other client has.", "type": "string", "minLength": 1 },
+        "have": { "description": "The token of the state that the client has, or null.", "type": ["string", "null"] },
+        "directories": { "description": "Those to list; \"\" is the project root.", "type": "array", "items": { "type": "string" } },
+        "documents": { "description": "The files to follow.", "type": "array", "items": { "$ref": "#/definitions/OpenDocument" } }
       }
     },
-
-    "ProjectSourcesResult": {
-      "description": "Every file written in Pollen or Racket, from which the editor learns the project's tags. Large files and files that are not text are left out.",
+    "OpenDocument": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["files"],
+      "required": ["path", "target", "build"],
       "properties": {
-        "files": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["path", "content"],
-            "properties": { "path": { "$ref": "#/definitions/Path" }, "content": { "type": "string" } }
+        "path": { "$ref": "#/definitions/Path" },
+        "target": {
+          "description": "Which of its targets to render a poly source to. null for the first, and for other documents.",
+          "anyOf": [{ "$ref": "#/definitions/Target" }, { "type": "null" }]
+        },
+        "build": { "description": "Whether to run it, now and after each change to it or to what it uses. Means nothing for files that are not Pollen documents.", "type": "boolean" }
+      }
+    },
+    "SyncEvent": {
+      "description": "What turns the last state into the next: new values, and null for what is gone. Parts without changes are left out. The first event comes at once, even if nothing has changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "complete"],
+      "properties": {
+        "token": { "description": "Names the state after this event.", "type": "string", "minLength": 1 },
+        "complete": { "description": "Whether to forget everything before. Then this has all of the next state.", "type": "boolean" },
+        "server": { "$ref": "#/definitions/ServerState" },
+        "directories": {
+          "description": "The entries that changed, by the path of the directory and their name.",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              { "type": "object", "additionalProperties": { "anyOf": [{ "$ref": "#/definitions/Role" }, { "type": "null" }] } },
+              { "type": "null" }
+            ]
           }
+        },
+        "setups": {
+          "description": "By the directory of the pollen.rkt. It is for all files in it and below, up to the next one.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "$ref": "#/definitions/Setup" }, { "type": "null" }] }
+        },
+        "tags": {
+          "description": "By their ids, which only the server makes.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "$ref": "#/definitions/TagSummary" }, { "type": "null" }] }
+        },
+        "files": {
+          "description": "Those in \"documents\" that exist.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "$ref": "#/definitions/FileState" }, { "type": "null" }] }
+        },
+        "builds": {
+          "description": "Of the documents to build.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "$ref": "#/definitions/Build" }, { "type": "null" }] }
+        },
+        "problems": {
+          "description": "What went wrong in the pages that project.render rendered, by their paths.",
+          "type": "object",
+          "additionalProperties": { "type": ["string", "null"] }
         }
       }
     },
-
-    "RenderEvent": {
-      "description": "project.render renders every page that is out of date, one by one. The last event is always \"done\". To stop, close the connection.",
-      "oneOf": [
-        { "$ref": "#/definitions/TotalEvent" },
-        { "$ref": "#/definitions/RenderedEvent" },
-        { "$ref": "#/definitions/DoneEvent" }
-      ]
-    },
-    "TotalEvent": {
+    "ServerState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["seq", "type", "pages"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "total" },
-        "pages": { "description": "How many \"rendered\" events will follow.", "type": "integer", "minimum": 0 }
-      }
-    },
-    "RenderedEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "path", "error"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "rendered" },
-        "path": { "description": "The source.", "allOf": [{ "$ref": "#/definitions/Path" }] },
-        "error": { "description": "What went wrong, or null.", "type": ["string", "null"] }
-      }
-    },
-
-    "ServerStatusResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["startedAt", "project"],
+      "required": ["startedAt", "project", "indexing", "code", "rendering"],
       "properties": {
         "startedAt": { "description": "In milliseconds since 1970. Changes when server.restart is done.", "type": "integer" },
-        "project": { "description": "The name of the project's directory.", "type": "string", "minLength": 1 }
+        "project": { "description": "The name of the project's directory.", "type": "string", "minLength": 1 },
+        "indexing": { "description": "Whether the server is still reading the project for the first time, so that \"tags\" lacks some.", "type": "boolean" },
+        "code": { "description": "Another one after a change to any Racket file of the project, which can change what tags do.", "type": "string" },
+        "rendering": { "description": "null if project.render was not used.", "anyOf": [{ "$ref": "#/definitions/Rendering" }, { "type": "null" }] }
       }
+    },
+    "Rendering": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "done", "total"],
+      "properties": {
+        "status": { "enum": ["running", "done", "stopped"] },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Role": {
+      "description": "source: Pollen makes other files from it. output: one of those. file: any other. sources: a directory with sources in it, at any depth. directory: any other.",
+      "enum": ["source", "output", "file", "sources", "directory"]
+    },
+    "Setup": {
+      "description": "Settings of a pollen.rkt, as far as they can be read without running it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commandChar", "polyTargets"],
+      "properties": {
+        "commandChar": { "type": "string", "minLength": 1 },
+        "polyTargets": { "description": "What poly sources are rendered to.", "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "TagSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "uses", "scopes", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "description": "Where its function is defined. null for plain HTML, for which Pollen needs no function.", "anyOf": [{ "$ref": "#/definitions/Path" }, { "type": "null" }] },
+        "uses": { "type": "integer", "minimum": 0 },
+        "scopes": { "description": "Whose files can use its function: directories in \"setups\". Empty for plain HTML, which all can use.", "type": "array", "items": { "type": "string" } },
+        "version": { "description": "Of the answer of tags.read about it.", "type": "string" }
+      }
+    },
+    "FileState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stamp", "version"],
+      "properties": {
+        "stamp": { "description": "Another one after every change, even to what it was before.", "type": "string" },
+        "version": { "$ref": "#/definitions/Version" }
+      }
+    },
+
+    "Build": {
+      "description": "What became of a document: the saved file was run once while recording its function calls, and then rendered.",
+      "oneOf": [{ "$ref": "#/definitions/RunningBuild" }, { "$ref": "#/definitions/FinishedBuild" }]
+    },
+    "RunningBuild": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": { "status": { "const": "running" } }
+    },
+    "FinishedBuild": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "version", "commandChar", "targets", "calls", "truncated", "output", "error"],
+      "properties": {
+        "status": { "const": "done" },
+        "version": { "description": "Of the file that was run.", "allOf": [{ "$ref": "#/definitions/Version" }] },
+        "commandChar": { "description": "The character that starts a command in this document.", "type": "string", "minLength": 1 },
+        "targets": {
+          "description": "The poly-targets of a poly source, such as post.poly.pm. Empty for other documents, which have one output.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/Target" }
+        },
+        "calls": { "type": "array", "items": { "$ref": "#/definitions/Call" } },
+        "truncated": { "description": "Whether the recording limit was reached, so that later calls are missing.", "type": "boolean" },
+        "output": { "description": "The rendered file. null if there was an error before.", "anyOf": [{ "$ref": "#/definitions/Output" }, { "type": "null" }] },
+        "error": { "anyOf": [{ "$ref": "#/definitions/BuildError" }, { "type": "null" }] }
+      }
+    },
+    "Output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "version"],
+      "properties": {
+        "path": { "$ref": "#/definitions/Path" },
+        "version": { "description": "Fetch the file as /<path>?built=<version>. The browser then need not load what it has already.", "type": "string" }
+      }
+    },
+    "Call": {
+      "description": "A function call written in the document. Calls inside pollen.rkt and uses of macros are not reported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "range", "args", "kwargs", "outcome"],
+      "properties": {
+        "name": { "type": "string" },
+        "range": { "$ref": "#/definitions/Range" },
+        "args": { "type": "array", "items": { "$ref": "#/definitions/Value" } },
+        "kwargs": { "type": "array", "items": { "$ref": "#/definitions/KeywordArg" } },
+        "outcome": { "$ref": "#/definitions/Outcome" }
+      }
+    },
+    "KeywordArg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": { "description": "Without the leading \"#:\".", "type": "string" },
+        "value": { "$ref": "#/definitions/Value" }
+      }
+    },
+    "Outcome": {
+      "oneOf": [{ "$ref": "#/definitions/PendingOutcome" }, { "$ref": "#/definitions/ReturnedOutcome" }, { "$ref": "#/definitions/RaisedOutcome" }]
+    },
+    "PendingOutcome": {
+      "description": "It was stopped before it returned.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": { "kind": { "const": "pending" } }
+    },
+    "ReturnedOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "values"],
+      "properties": {
+        "kind": { "const": "returned" },
+        "values": { "description": "Usually one; Racket functions may return any number.", "type": "array", "items": { "$ref": "#/definitions/Value" } }
+      }
+    },
+    "RaisedOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "message"],
+      "properties": { "kind": { "const": "raised" }, "message": { "type": "string" } }
+    },
+    "BuildError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "message", "ranges"],
+      "properties": {
+        "reason": {
+          "description": "document: the document or its pollen.rkt failed. time_limit: it ran too long. crashed: its process died, for example from using too much memory.",
+          "enum": ["document", "time_limit", "crashed"]
+        },
+        "message": { "type": "string" },
+        "ranges": { "description": "Where in this document, if known.", "type": "array", "items": { "$ref": "#/definitions/Range" } }
+      }
+    },
+
+    "ProjectFindParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "kind"],
+      "properties": {
+        "query": { "description": "Words that must all be in the name. \"\" finds everything.", "type": "string" },
+        "kind": { "enum": ["file", "directory"] }
+      }
+    },
+    "ProjectFindResult": {
+      "description": "The best matches first, and not all of many.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths"],
+      "properties": { "paths": { "type": "array", "items": { "$ref": "#/definitions/Path" } } }
+    },
+    "ProjectRenderParams": {
+      "description": "Renders every page that is out of date, one by one, or stops doing so. SyncEvent tells how far it is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start"],
+      "properties": { "start": { "type": "boolean" } }
+    },
+
+    "TagsReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ids"],
+      "properties": { "ids": { "type": "array", "items": { "type": "string" } } }
+    },
+    "TagsReadResult": {
+      "description": "By id. Tags that are gone are left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tags"],
+      "properties": { "tags": { "type": "object", "additionalProperties": { "$ref": "#/definitions/TagDetails" } } }
+    },
+    "TagDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "definition", "forms", "arguments"],
+      "properties": {
+        "files": { "description": "How many files use it.", "type": "integer", "minimum": 0 },
+        "definition": { "anyOf": [{ "$ref": "#/definitions/Definition" }, { "type": "null" }] },
+        "forms": { "description": "The most common first, and not all of many.", "type": "array", "items": { "$ref": "#/definitions/Form" } },
+        "arguments": { "description": "All that it can take or has taken.", "type": "array", "items": { "$ref": "#/definitions/GivenArgument" } }
+      }
+    },
+    "Definition": {
+      "description": "What can be told of a tag function without running it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "note", "source", "params"],
+      "properties": {
+        "line": { "type": "integer", "minimum": 1 },
+        "note": { "description": "The comment right above it.", "type": ["string", "null"] },
+        "source": { "type": "string" },
+        "params": { "type": "array", "items": { "$ref": "#/definitions/Param" } }
+      }
+    },
+    "Param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "optional"],
+      "properties": {
+        "kind": { "enum": ["keyword", "positional", "rest"] },
+        "name": { "description": "Keywords include their \"#:\".", "type": "string" },
+        "optional": { "type": "boolean" }
+      }
+    },
+    "Form": {
+      "description": "Uses that give the same arguments, whatever their values.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "uses", "path", "source"],
+      "properties": {
+        "key": { "type": "string" },
+        "uses": { "type": "integer", "minimum": 1 },
+        "path": { "description": "The file of the example.", "allOf": [{ "$ref": "#/definitions/Path" }] },
+        "source": { "description": "An example of average length. A very long body is cut out.", "type": "string" }
+      }
+    },
+    "GivenArgument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "optional", "uses", "distinct", "values"],
+      "properties": {
+        "name": { "type": "string" },
+        "optional": { "type": "boolean" },
+        "uses": { "description": "How many uses give it.", "type": "integer", "minimum": 0 },
+        "distinct": { "description": "How many different values it was given.", "type": "integer", "minimum": 0 },
+        "values": { "description": "The most common first, and not all of many. Use tags.values to look among all.", "type": "array", "items": { "$ref": "#/definitions/UsedValue" } }
+      }
+    },
+    "UsedValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "kind", "uses"],
+      "properties": {
+        "source": { "description": "Without quotes or braces.", "type": "string" },
+        "kind": { "enum": ["string", "code", "body"] },
+        "uses": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "TagsValuesParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "argument", "typed"],
+      "properties": {
+        "id": { "type": "string" },
+        "argument": { "type": "string" },
+        "typed": { "description": "What the values must contain.", "type": "string" }
+      }
+    },
+    "TagsValuesResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["values"],
+      "properties": { "values": { "type": "array", "items": { "$ref": "#/definitions/UsedValue" } } }
     },
 
     "FileReadParams": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path"],
-      "properties": { "path": { "$ref": "#/definitions/Path" } }
+      "required": ["path", "known"],
+      "properties": {
+        "path": { "$ref": "#/definitions/Path" },
+        "known": { "description": "The version that the client has, if any.", "anyOf": [{ "$ref": "#/definitions/Version" }, { "type": "null" }] }
+      }
     },
     "FileReadResult": {
       "type": "object",
       "additionalProperties": false,
       "required": ["content", "version", "buildable"],
       "properties": {
-        "content": { "type": "string" },
+        "content": { "description": "null if it is still the version that the client has.", "type": ["string", "null"] },
         "version": { "$ref": "#/definitions/Version" },
-        "buildable": { "description": "Whether document.build accepts this file.", "type": "boolean" }
+        "buildable": { "description": "Whether this is a Pollen document, which can be built.", "type": "boolean" }
       }
     },
 
+    "Edit": {
+      "description": "Some of a text, and what to put in its place. Counted in Unicode code points of the text as it is in the file, where \"\\r\\n\" is two.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "insert"],
+      "properties": {
+        "from": { "type": "integer", "minimum": 0 },
+        "to": { "type": "integer", "minimum": 0 },
+        "insert": { "type": "string" }
+      }
+    },
     "FileWriteParams": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "content", "baseVersion"],
+      "required": ["path", "baseVersion", "edit"],
       "properties": {
         "path": { "$ref": "#/definitions/Path" },
-        "content": { "type": "string" },
         "baseVersion": {
-          "description": "The version this edit started from. null creates a new file. If the file on disk differs, nothing is written and the error code is \"conflict\".",
+          "description": "The version that the edit is to. null creates a new file, from nothing. If the file on disk differs, nothing is written and the error code is \"conflict\".",
           "anyOf": [{ "$ref": "#/definitions/Version" }, { "type": "null" }]
-        }
+        },
+        "edit": { "$ref": "#/definitions/Edit" }
       }
     },
     "FileWriteResult": {
@@ -262,157 +517,25 @@
       "pattern": "^[^./\\\\\\s]+$"
     },
     "DocumentBuildParams": {
+      "description": "Forgets what became of a document, so that project.sync builds it again.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "target"],
-      "properties": {
-        "path": { "$ref": "#/definitions/Path" },
-        "target": {
-          "description": "Which of its targets to render a poly source to. null for the first, and for other documents.",
-          "anyOf": [{ "$ref": "#/definitions/Target" }, { "type": "null" }]
-        }
-      }
-    },
-    "Seq": { "description": "1, 2, 3, ... within one stream.", "type": "integer", "minimum": 1 },
-    "CallId": { "description": "Identifies one call within one build.", "type": "integer", "minimum": 0 },
-    "BuildEvent": {
-      "description": "document.build runs the saved file once while recording its function calls, then renders it. The last event is always exactly one of \"done\" or \"error\".",
-      "oneOf": [
-        { "$ref": "#/definitions/StartedEvent" },
-        { "$ref": "#/definitions/ConfigEvent" },
-        { "$ref": "#/definitions/CallEvent" },
-        { "$ref": "#/definitions/ReturnEvent" },
-        { "$ref": "#/definitions/RaisedEvent" },
-        { "$ref": "#/definitions/TruncatedEvent" },
-        { "$ref": "#/definitions/PreviewEvent" },
-        { "$ref": "#/definitions/DoneEvent" },
-        { "$ref": "#/definitions/BuildErrorEvent" }
-      ]
-    },
-    "StartedEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "version"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "started" },
-        "version": { "$ref": "#/definitions/Version" }
-      }
-    },
-    "ConfigEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "commandChar", "targets"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "config" },
-        "commandChar": { "description": "The character that starts a command in this document.", "type": "string", "minLength": 1 },
-        "targets": {
-          "description": "The poly-targets of a poly source, such as post.poly.pm. Empty for other documents, which have one output.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/Target" }
-        }
-      }
-    },
-    "CallEvent": {
-      "description": "A function call written in the document is about to run. Calls inside pollen.rkt and uses of macros are not reported.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "id", "name", "range", "args", "kwargs"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "call" },
-        "id": { "$ref": "#/definitions/CallId" },
-        "name": { "type": "string" },
-        "range": { "$ref": "#/definitions/Range" },
-        "args": { "type": "array", "items": { "$ref": "#/definitions/Value" } },
-        "kwargs": { "type": "array", "items": { "$ref": "#/definitions/KeywordArg" } }
-      }
-    },
-    "KeywordArg": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["name", "value"],
-      "properties": {
-        "name": { "description": "Without the leading \"#:\".", "type": "string" },
-        "value": { "$ref": "#/definitions/Value" }
-      }
-    },
-    "ReturnEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "id", "values"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "return" },
-        "id": { "$ref": "#/definitions/CallId" },
-        "values": { "description": "Usually one; Racket functions may return any number.", "type": "array", "items": { "$ref": "#/definitions/Value" } }
-      }
-    },
-    "RaisedEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "id", "message"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "raised" },
-        "id": { "$ref": "#/definitions/CallId" },
-        "message": { "type": "string" }
-      }
-    },
-    "TruncatedEvent": {
-      "description": "The recording limit was reached. The document keeps running, but later calls are not reported.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "truncated" }
-      }
-    },
-    "PreviewEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "output"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "preview" },
-        "output": { "description": "The rendered file. Fetch it as /<path>?built to avoid rendering it again.", "allOf": [{ "$ref": "#/definitions/Path" }] }
-      }
-    },
-    "DoneEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "done" }
-      }
-    },
-    "BuildErrorEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["seq", "type", "reason", "message", "ranges"],
-      "properties": {
-        "seq": { "$ref": "#/definitions/Seq" },
-        "type": { "const": "error" },
-        "reason": {
-          "description": "document: the document or its pollen.rkt failed. time_limit: it ran too long. crashed: its process died, for example from using too much memory.",
-          "enum": ["document", "time_limit", "crashed"]
-        },
-        "message": { "type": "string" },
-        "ranges": { "description": "Where in this document, if known.", "type": "array", "items": { "$ref": "#/definitions/Range" } }
-      }
+      "required": ["path"],
+      "properties": { "path": { "$ref": "#/definitions/Path" } }
     },
 
     "DocumentPreviewParams": {
-      "description": "Renders text that need not be saved, with an example put in it, and writes nothing.",
+      "description": "Renders a page with an example put in it, whose text need not be saved, and writes nothing.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "text", "example"],
+      "required": ["path", "baseVersion", "edit", "example"],
       "properties": {
-        "path": { "description": "The file that the text is for. It decides which pollen.rkt and template apply.", "allOf": [{ "$ref": "#/definitions/Path" }] },
-        "text": { "type": "string" },
+        "path": { "description": "The page to show it in. If it is not a page, the server takes one that uses the same pollen.rkt.", "allOf": [{ "$ref": "#/definitions/Path" }] },
+        "baseVersion": {
+          "description": "The version that the edit is to. If the file on disk differs, the error code is \"conflict\". null if the edit has the whole text.",
+          "anyOf": [{ "$ref": "#/definitions/Version" }, { "type": "null" }]
+        },
+        "edit": { "description": "Gives the text to render. null for the text on disk.", "anyOf": [{ "$ref": "#/definitions/Edit" }, { "type": "null" }] },
         "example": { "$ref": "#/definitions/Example" }
       }
     },
@@ -429,8 +552,9 @@
     "DocumentPreviewResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["html", "value", "error"],
+      "required": ["path", "html", "value", "error"],
       "properties": {
+        "path": { "description": "The page that it is shown in.", "allOf": [{ "$ref": "#/definitions/Path" }] },
         "html": { "description": "The page. The example is in an element with the attribute data-pollen-rock-example. null if the example failed.", "type": ["string", "null"] },
         "value": { "description": "What the example evaluates to. null if it failed.", "anyOf": [{ "$ref": "#/definitions/Value" }, { "type": "null" }] },
         "error": { "description": "Why the example failed. If it did not, what is wrong with the rest of the page: the example is then on an empty one.", "type": ["string", "null"] }
