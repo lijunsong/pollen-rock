@@ -59,6 +59,15 @@ class App {
     await expect(this.editor).toBeVisible();
   }
 
+  /** Lets the editor see what other programs changed next to the project's own files. */
+  async lookAgain() {
+    const section = this.files.getByRole('button', { name: 'Source files' });
+    await section.click();
+    await expect(section).toHaveAttribute('aria-expanded', 'false');
+    await section.click();
+    await expect(section).toHaveAttribute('aria-expanded', 'true');
+  }
+
   /** Opens a file with the page beside it. */
   async openBeside(...path: string[]) {
     await this.open(...path);
@@ -189,12 +198,14 @@ test('offers past uses while typing, and shows them on the page', async ({ app }
 
 test('colours any language, whatever its tags contain', async ({ app, server }) => {
   await writeFile(join(server.root, 'tool.py.pp'), '#lang pollen\n\na = ◊(string-append "it" "\'s")\n◊when/splice[#t]{if a: pass}\nb = "text"\n');
+  await app.lookAgain();
   await app.open('tool.py.pp');
   // With the quote in the first line, the rest would be a string
   await expect(app.editor.locator('.host-keyword')).toHaveText(['if', 'pass']);
   await expect(app.editor.locator('.host-string').last()).toHaveText('"text"');
   // A suffix that nothing knows is still a text to edit
   await writeFile(join(server.root, 'a.unknown.pp'), '#lang pollen\n\nx');
+  await app.lookAgain();
   await app.open('a.unknown.pp');
   await app.goToEnd();
   await app.page.keyboard.type(' y');
@@ -324,6 +335,7 @@ test('shows every way a tag is written, next to its result', async ({ app, serve
 
 test('tells the values of a tag from how often each was given', async ({ app, server }) => {
   await writeFile(join(server.root, 'values.html.pm'), '#lang pollen\n\n◊note{2}◊note{2}◊note{}◊note{}◊note{}');
+  await app.lookAgain();
   await app.showTags();
   await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^note/ }).click();
   await expect(app.page.getByRole('row')).toContainText('empty ×3');
@@ -332,6 +344,7 @@ test('tells the values of a tag from how often each was given', async ({ app, se
 
 test('says so when a tag shows nothing where it is written', async ({ app, server }) => {
   await writeFile(join(server.root, 'title.html.pm'), '#lang pollen\n\n◊title{Hidden}');
+  await app.lookAgain();
   await app.showTags();
   await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^title/ }).click();
   const nothing = app.page.getByText('Shows nothing where it is written.');
@@ -383,15 +396,9 @@ test('finds files, tags and commands', async ({ app }) => {
 
 test('asks what to do when the file changed on disk', async ({ app, server }) => {
   const path = join(server.root, 'index.html.pm');
-  // Changes it while a save is on its way. Any earlier, and the editor may hear of it
-  // before anyone types. Then it just loads the change, and has nothing to ask.
-  const changeBeforeSaving = (text: string) => app.page.route('**/rpc/file.write', async (route) => {
-    await writeFile(path, text);
-    await route.continue();
-  }, { times: 1 });
-
   await app.open('index.html.pm');
-  await changeBeforeSaving('#lang pollen\n\nTheirs');
+  await expect(app.editor).toContainText('Hello');
+  await writeFile(path, '#lang pollen\n\nTheirs'); // which nobody hears of until the save
   await app.editor.click();
   await app.page.keyboard.press('ControlOrMeta+a');
   await app.page.keyboard.type('#lang pollen\n\nMine');
@@ -404,13 +411,20 @@ test('asks what to do when the file changed on disk', async ({ app, server }) =>
   await expect(app.saveStatus).toHaveText('Saved');
   expect(await readFile(path, 'utf8')).toBe('#lang pollen\n\nMine');
 
-  await changeBeforeSaving('#lang pollen\n\nTheirs again');
+  await writeFile(path, '#lang pollen\n\nTheirs again');
   await app.page.keyboard.press('Tab'); // focus may be on the button that went away
-  await app.editor.click();
-  await app.page.keyboard.type('x');
+  await app.goToEnd();
+  await app.page.keyboard.type(', and more of it');
   await app.page.getByRole('button', { name: 'Load the version on disk' }).click();
   await expect(app.editor).toContainText('Theirs again');
   await expect(app.saveStatus).toHaveText('Saved');
+
+  // Nothing is lost: what was typed is one step back
+  await app.editor.focus();
+  await app.page.keyboard.press('ControlOrMeta+z');
+  await expect(app.editor).toContainText('Mine, and more of it');
+  await expect(app.saveStatus).toHaveText('Saved');
+  expect(await readFile(path, 'utf8')).toBe('#lang pollen\n\nMine, and more of it');
 });
 
 test('saves at once with the keyboard', async ({ app, server }) => {
@@ -607,25 +621,55 @@ test('sets the fonts and the length of lines', async ({ app, server }) => {
   await expect(others.getByRole('button', { name: /^Reset/ })).toHaveCount(0);
 });
 
-test('follows changes made by other programs', async ({ app, server }) => {
+test('sees what other programs changed when a part of the list is unfolded', async ({ app, server }) => {
   const write = (name: string, text: string) => writeFile(join(server.root, name), text);
   await app.openBeside('index.html.pm');
   await expect(app.rendered.locator('article')).toBeVisible();
 
   await write('brand-new.txt', 'x');
+  await app.lookAgain();
   await expect(app.file('brand-new.txt')).toBeVisible();
+  await app.file('notes').click();
+  await expect(app.file('plain.txt')).toBeVisible();
+  await write('notes/newer.txt', 'x');
+  await app.file('notes').click();
+  await app.file('notes').click();
+  await expect(app.file('newer.txt')).toBeVisible();
 
   // The cursor stays where it is in the text, here at the end
-  await app.editor.click();
-  await app.page.keyboard.press('ControlOrMeta+End');
+  await app.goToEnd();
   await write('index.html.pm', '#lang pollen\n\nTheirs, and ◊em{more}.');
+  await app.lookAgain();
   await expect(app.editor).toContainText('Theirs');
   await expect(app.rendered.locator('article')).toHaveText('Theirs, and more.');
+  await app.editor.focus();
   await app.page.keyboard.type(' Mine.');
   await expect(app.rendered.locator('article')).toHaveText('Theirs, and more. Mine.');
 
   await write('template.html.p', '<html><body><article>New template</article></body></html>');
+  await app.lookAgain();
   await expect(app.rendered.locator('article')).toHaveText('New template');
+});
+
+test('renders again from what is on disk, beside the text and alone', async ({ app, server }) => {
+  const write = (name: string, text: string) => writeFile(join(server.root, name), text);
+  await app.openBeside('index.html.pm');
+  await expect(app.rendered.locator('article')).toHaveText('Hello world, see the big example.');
+  const again = app.output.getByRole('button', { name: 'Render again' });
+
+  await write('template.html.p', '<html><body><article>New template</article></body></html>');
+  await again.click();
+  await expect(app.rendered.locator('article')).toHaveText('New template');
+
+  // If the page itself was changed, the text follows
+  await write('template.html.p', '<html><body><article>◊(->html doc #:splice? #t)</article></body></html>');
+  await write('index.html.pm', '#lang pollen\n\nTheirs');
+  await app.view('Output only').click();
+  await again.click();
+  await expect(app.rendered.locator('article')).toHaveText('Theirs');
+  await app.view('Side by side').click();
+  await expect(app.editor).toContainText('Theirs');
+  await expect(app.editor).not.toContainText('Hello');
 });
 
 test('has one thing at a time on a narrow screen', async ({ app }) => {
@@ -711,6 +755,7 @@ test('shows each output of a poly source, whatever it is', async ({ app, server 
   await write('template.html.p', '<html><body>◊(->html doc)</body></html>');
   await write('template.ltx.p', '◊(apply string-append (cdr doc))');
   await write('post.poly.pm', '#lang pollen\n\nA ◊loud{word}');
+  await app.lookAgain();
   await app.openBeside('poly', 'post.poly.pm');
   await expect(app.rendered.locator('strong')).toHaveText('word');
 
@@ -739,6 +784,7 @@ test('shows a source written in Racket as code, and what it makes as text', asyn
 (define metas (hash))
 (define doc "<feed><title>◊em{News}</title></feed>")
 `);
+  await app.lookAgain();
   await app.openBeside('feed.xml.pp');
   await expect(app.output).toContainText('<feed><title>◊em{News}</title></feed>');
   await expect(app.editor.locator('.pr-keyword')).toHaveText(['provide', 'define', 'define']);
@@ -748,6 +794,7 @@ test('shows a source written in Racket as code, and what it makes as text', asyn
 
 test('edits a pagetree, which has no output', async ({ app, server }) => {
   await writeFile(join(server.root, 'index.ptree'), '#lang pollen\n\nindex.html\nfeatures.html\n');
+  await app.lookAgain();
   await app.open('index.ptree');
   await expect(app.editor).toContainText('features.html');
   await expect(app.view('Side by side')).toHaveCount(0);
@@ -759,7 +806,10 @@ test('shows every character in one typeface, and headings in bold', async ({ app
   await writeFile(setup, `${await readFile(setup, 'utf8')}\n(define (chapter . xs) (cons 'h2 xs))\n`);
   await writeFile(join(server.root, 'book.html.pm'), '#lang pollen\n\n◊chapter{One}\n\nSome ◊em{words}.\n');
   await app.page.reload();
-  await app.open('book.html.pm');
+  await app.openBeside('book.html.pm'); // a tag is known to make a heading once it did
+  await expect(app.rendered.locator('h2')).toHaveText('One');
+  await app.view('Side by side').click();
+  await expect(app.output).toHaveCount(0);
   const heading = app.editor.getByText('One', { exact: true });
   await expect(heading).toHaveCSS('font-weight', '600');
   const line = app.editor.locator('.cm-line', { hasText: 'Some' });

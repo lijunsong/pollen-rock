@@ -13,10 +13,10 @@
          "errors.rkt"
          "files.rkt"
          "index.rkt"
+         "picture.rkt"
          "preview.rkt"
          "project.rkt"
          "sync.rkt"
-         "watch.rkt"
          "../guard.rkt"
          "../logger.rkt")
 
@@ -80,26 +80,27 @@
 
 ;; Methods that take things apart before they call the function behind them
 
-(define/contract (sync client have directories documents)
-  (-> string? (or/c string? #f) list? list? (-> output-port? void?))
-  (project-sync client have (list directories documents)))
+(define/contract (sync client have directories opened documents)
+  (-> string? (or/c string? #f) list? list? list? (-> output-port? void?))
+  (project-sync client have (list directories documents) opened))
 
 ;; Tags that are gone meanwhile are left out
 (define/contract (tags-read ids)
   (-> (listof string?) jsexpr?)
-  (define index (project-index (latest-look)))
+  (define index (project-index (picture)))
   (hasheq 'tags (for*/hasheq ([id ids] [details (in-value (tag-details index id))] #:when details)
                   (values (string->symbol id) details))))
 
 (define/contract (values-read id argument typed)
   (-> string? string? string? jsexpr?)
-  (hasheq 'values (tag-values (project-index (latest-look)) id argument typed)))
+  (hasheq 'values (tag-values (project-index (picture)) id argument typed)))
 
 ;; Each method's function, and the names and checks of its arguments in order
 (define methods
   (hash "project.sync" `(,sync (client . ,check-string)
                                (have . ,check-string-or-null)
                                (directories . ,(check-list check-directory))
+                               (opened . ,(check-list check-directory))
                                (documents . ,(check-list check-document)))
         "project.find" `(,project-find (query . ,check-string) (kind . ,check-kind))
         "project.clean" `(,project-clean)
@@ -194,11 +195,12 @@
     (check-true (bad? "file.read" (hasheq 'path path 'known #f)) path)
     (check-true (bad? "directory.create" (hasheq 'path path)) path)
     (check-true (bad? "document.build" (hasheq 'path path)) path)
-    (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'documents (list (hasheq 'path path 'target #f 'build #t)))))
+    (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'opened '() 'documents (list (hasheq 'path path 'target #f 'build #t)))))
     (unless (equal? path "")
-      (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories (list path) 'documents '())))))
+      (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories (list path) 'opened '() 'documents '())))
+      (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'opened (list path) 'documents '())))))
   (for ([target '("" 1 "../x" "a b" "x.y")])
-    (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'documents (list (hasheq 'path "a" 'target target 'build #t))))))
+    (check-true (bad? "project.sync" (hasheq 'client "" 'have #f 'directories '() 'opened '() 'documents (list (hasheq 'path "a" 'target target 'build #t))))))
   (check-true (bad? "entry.move" (hasheq 'from "a" 'to "../a" 'deleteOutput #t)))
   (check-true (bad? "entry.move" (hasheq 'from "../a" 'to "a" 'deleteOutput #t)))
   (check-true (bad? "entry.delete" (hasheq 'path "../a" 'deleteOutput #t)))

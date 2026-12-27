@@ -1,5 +1,5 @@
 import { dialectOf, isProse } from './languages';
-import { canMaximize, shownLayout, type Workspace } from './workspace';
+import { canMaximize, shownLayout, showsResult, type Workspace } from './workspace';
 
 /**
  * Something the user can do. Buttons, keyboard shortcuts, the search box and
@@ -90,7 +90,10 @@ const list = [
     title: 'Render again',
     group: 'Document',
     shortcut: 'Mod+Enter',
-    isEnabled: hasPage,
+    isEnabled: (workspace) => {
+      const state = workspace.state.get();
+      return state.page !== null && showsResult(state, state.page);
+    },
     run: (workspace) => workspace.buildAgain(),
   },
   {

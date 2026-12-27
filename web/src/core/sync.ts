@@ -83,7 +83,8 @@ export class ProjectSync {
   /** Null until it is known. One break that is over at once does not count. */
   readonly isConnected = new Store<boolean | null>(null);
   readonly #client = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 8)).join('');
-  #view: View = { directories: [''], documents: [] };
+  /** What to ask next. `opened`: directories that the server has yet to read again. */
+  #question: { readonly view: View; readonly opened: readonly string[] } = { view: { directories: [''], documents: [] }, opened: [] };
   #token: string | null = null;
   /** In a row. */
   #failures = 0;
@@ -92,10 +93,22 @@ export class ProjectSync {
 
   constructor(readonly api: Pick<Api, 'sync'>) {}
 
-  /** Follows something else from now on. */
+  /** Follows something else from now on. Directories that were not followed before are read again. */
   look(view: View): void {
-    if (JSON.stringify(view) === JSON.stringify(this.#view)) return;
-    this.#view = view;
+    const { view: before, opened } = this.#question;
+    if (JSON.stringify(view) === JSON.stringify(before)) return;
+    const added = view.directories.filter((path) => !before.directories.includes(path));
+    this.#ask(view, [...opened, ...added]);
+  }
+
+  /** Lets the server read a directory again, for what other programs changed in it. */
+  readAgain(directory: string): void {
+    const { view, opened } = this.#question;
+    this.#ask(view, [...opened, directory]);
+  }
+
+  #ask(view: View, opened: readonly string[]): void {
+    this.#question = { view, opened: [...new Set(opened)] };
     this.#interrupt();
   }
 
@@ -119,10 +132,13 @@ export class ProjectSync {
 
   /** Reads one answer. False if it broke off, true if it is time to ask anew. */
   async #listen(signal: AbortSignal): Promise<boolean> {
-    const view = this.#view;
+    let question = this.#question;
+    const { view, opened } = question;
     const request = new AbortController();
     const events = this.api
-      .sync({ client: this.#client, have: this.#token, directories: [...view.directories], documents: [...view.documents] }, request.signal)[Symbol.asyncIterator]();
+      .sync({
+        client: this.#client, have: this.#token, directories: [...view.directories], opened: [...opened], documents: [...view.documents],
+      }, request.signal)[Symbol.asyncIterator]();
     for (;;) {
       const next = events.next();
       const isInterrupted = this.#pause(SILENCE);
@@ -146,11 +162,13 @@ export class ProjectSync {
       this.#interrupt(); // the pause, which is not over
       if (result.value) {
         this.#token = result.value.token;
+        // This has what was in them. Whoever opened one since then waits for the next answer.
+        if (this.#question === question) this.#question = question = { view, opened: [] };
         this.state.set(follow(this.state.get(), result.value, view));
       }
       this.#failures = 0;
       this.isConnected.set(true);
-      if (view !== this.#view) {
+      if (question !== this.#question) {
         void drain(events.next(), events, request);
         return true;
       }

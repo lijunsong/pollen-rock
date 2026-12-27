@@ -74,13 +74,17 @@ export interface ProjectSyncParams {
    */
   client: string;
   /**
-   * The token of the state that the client has, or null.
+   * The token of the state that the client has, or null. Then the server looks at the whole project, for what other programs changed.
    */
   have: string | null;
   /**
    * Those to list; "" is the project root.
    */
   directories: string[];
+  /**
+   * Those of the directories that someone has just unfolded. The server reads them again before it answers, and nothing else: it does not notice by itself what other programs change.
+   */
+  opened: string[];
   /**
    * The files to follow.
    */
@@ -93,7 +97,7 @@ export interface OpenDocument {
    */
   target: Target | null;
   /**
-   * Whether to run it, now and after each change to it or to what it uses. Means nothing for files that are not Pollen documents.
+   * Whether to run it, now and after each change to any file of the project that the server learns of, except to those that Pollen makes. For documents whose result someone sees. Means nothing for files that are not Pollen documents.
    */
   build: boolean;
 }
@@ -497,7 +501,7 @@ export interface EntryDeleteParams {
 }
 export interface EmptyResult {}
 /**
- * Forgets what became of a document, so that project.sync builds it again.
+ * Forgets what became of a document, so that project.sync builds it again, in a new process.
  */
 export interface DocumentBuildParams {
   path: Path;

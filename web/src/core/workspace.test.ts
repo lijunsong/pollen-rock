@@ -352,6 +352,7 @@ describe('moving', () => {
 
   it('keeps the open document, saving it first', async () => {
     await workspace.open('a.html.pm');
+    workspace.setLayout('both');
     const { document } = state();
     document?.edit('two');
     await move('notes/z.html.pm');
@@ -393,6 +394,7 @@ describe('moving', () => {
 
   it('notices when the new name makes it a Pollen document', async () => {
     await workspace.open('b.txt');
+    workspace.setLayout('both');
     await move('b.html.pm');
     await settle();
     expect(state().document?.state.get()).toMatchObject({ buildable: true, trace: { status: 'done' } });
@@ -512,6 +514,7 @@ describe('following', () => {
   });
 
   it('asks only for what is shown', async () => {
+    workspace.setLayout('both');
     await workspace.open('a.html.pm');
     await workspace.open('notes/n.html.pm');
     await workspace.open('b.txt');
@@ -519,7 +522,7 @@ describe('following', () => {
     await settle();
     expect(api.syncs.at(-1)).toMatchObject({
       directories: ['', 'notes'],
-      documents: [{ path: 'a.html.pm', build: false }, { path: 'notes/n.html.pm', build: true }, { path: 'b.txt', build: true }],
+      documents: [{ path: 'a.html.pm', build: false }, { path: 'notes/n.html.pm', build: true }, { path: 'b.txt', build: false }],
     });
     workspace.toggleDirectory('notes');
     await run('document.close');
@@ -527,7 +530,39 @@ describe('following', () => {
     expect(api.syncs.at(-1)).toMatchObject({ directories: [''], documents: [{ path: 'a.html.pm' }, { path: 'notes/n.html.pm' }] });
   });
 
+  it('has a page run only while someone sees what it gives', async () => {
+    const runs = () => api.syncs.at(-1)?.documents.map(({ build }) => build);
+    const after = async (action: () => void) => {
+      action();
+      await settle();
+      return runs();
+    };
+    await workspace.open('a.html.pm');
+    expect(await after(() => { state().document?.edit('◊em{x}'); })).toEqual([false]);
+    expect(getCommand('document.build').isEnabled(workspace)).toBe(false);
+    expect(await after(() => { workspace.setLayout('both'); })).toEqual([true]);
+    expect(getCommand('document.build').isEnabled(workspace)).toBe(true);
+    expect(await after(() => { workspace.showScreen('tags'); })).toEqual([false]);
+    expect(await after(() => { workspace.setLayout('text'); })).toEqual([false]);
+    expect(await after(() => { state().document?.select(0); })).toEqual([true]); // its details
+    expect(await after(() => { state().document?.select(null); })).toEqual([false]);
+  });
+
+  it('has the root read again when a part of the list is unfolded, and a directory when it is', async () => {
+    const opened = async (action: () => void) => {
+      const before = api.syncs.length;
+      action();
+      await settle();
+      return api.syncs.slice(before).map((params) => params.opened);
+    };
+    expect(await opened(() => { workspace.toggleSection('others'); })).toEqual([]);
+    expect(await opened(() => { workspace.toggleSection('others'); })).toEqual([['']]);
+    expect(await opened(() => { workspace.toggleDirectory('notes'); })).toEqual([['notes']]);
+    expect(await opened(() => { workspace.toggleDirectory('notes'); })).toEqual([[]]);
+  });
+
   it('opens a file with one question about it, and does not ask again while someone types', async () => {
+    workspace.setLayout('both');
     const before = api.syncs.length;
     await workspace.open('a.html.pm');
     await settle();
@@ -565,11 +600,12 @@ describe('following', () => {
 
   it('runs the page again when asked, after saving it', async () => {
     await workspace.open('a.html.pm');
+    workspace.setLayout('both');
     await run('document.build');
     expect(api.builds).toBe(1);
     state().document?.edit('two');
     await run('document.build');
-    expect(api.builds).toBe(1); // saving is enough
+    expect(api.builds).toBe(2);
     expect(api.files.get('a.html.pm')).toBe('two');
   });
 

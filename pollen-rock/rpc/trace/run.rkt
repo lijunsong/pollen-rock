@@ -1,7 +1,7 @@
 #lang racket/base
 
 ;; What the processes that run the project's code have in common. Each is started
-;; as `racket script MEGABYTES argument ...`, in the project's directory.
+;; as `racket script MEGABYTES`, in the project's directory.
 
 (require json
          racket/contract
@@ -9,15 +9,35 @@
          syntax/modread
          pollen/file
          pollen/setup
-         (only-in pollen/private/file-utils has-inner-poly-ext?))
+         (only-in pollen/private/file-utils has-inner-poly-ext?)
+         ;; for `fresh-namespace`
+         (only-in racket) (only-in pollen/core) (only-in pollen/tag) (only-in pollen/decode) (only-in pollen/template)
+         (only-in pollen/pagetree) (only-in pollen/top) (only-in pollen/private/main-base))
 
 (provide project-directory
-         call-in-limits
          answer-lines
+         for-each-request
          call-with-source
          targets-of
          target-for
-         declare-document)
+         declare-document
+         fresh-namespace)
+
+(define-namespace-anchor anchor)
+
+;; A namespace for one run. The project's code starts anew in it, and with that its state,
+;; such as a counter of footnotes. What documents use that keeps no such state is there
+;; already, loaded once with this process, and so is `shared`.
+(define/contract (fresh-namespace . shared)
+  (->* () #:rest (listof resolved-module-path?) namespace?)
+  (define ns (make-base-empty-namespace))
+  (define loaded (namespace-anchor->empty-namespace anchor))
+  (for ([module (append '(racket pollen/setup pollen/core pollen/tag pollen/decode pollen/file pollen/template
+                          pollen/pagetree pollen/top pollen/private/main-base)
+                        shared)])
+    (namespace-attach-module loaded module ns))
+  (parameterize ([current-namespace ns]) (namespace-require 'racket/base))
+  ns)
 
 (define project-directory (path->directory-path (simplify-path (current-directory))))
 
@@ -35,12 +55,32 @@
 (define/contract (answer-lines answer)
   (-> (-> jsexpr? jsexpr?) none/c)
   (define json-out (current-output-port))
+  (for-each-request
+   (λ (request)
+     (write-json (answer request) json-out)
+     (newline json-out)
+     (flush-output json-out))))
+
+;; Calls `serve` with each line of JSON on stdin, as if each had a process of its own: what
+;; the project's code loads, sets or starts, such as threads, is gone with its request. A
+;; document that reads input gets nothing.
+(define/contract (for-each-request serve)
+  (-> (-> jsexpr? any) none/c)
+  (define requests (current-input-port))
   (call-in-limits
    (λ ()
-     (for ([line (in-lines)])
-       (write-json (answer (string->jsexpr line #:null #f)) json-out)
-       (newline json-out)
-       (flush-output json-out))))
+     (for ([line (in-lines requests)])
+       (define its-custodian (make-custodian))
+       (define served? #f)
+       (parameterize ([current-custodian its-custodian]
+                      [current-namespace (fresh-namespace)]
+                      [current-environment-variables (environment-variables-copy (current-environment-variables))]
+                      [current-input-port (open-input-bytes #"")])
+         ;; In a thread, because parameters that are set, and not parameterized, are those of the thread
+         (thread-wait (thread (λ () (serve (string->jsexpr line #:null #f)) (set! served? #t)))))
+       (custodian-shutdown-all its-custodian)
+       #:break (not served?) ; it ended its own thread, so nobody would be told
+       (void))))
   (exit))
 
 ;; Calls `use` with the whole path of a source, set up as Pollen expects it

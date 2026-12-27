@@ -7,7 +7,7 @@ import { isConflict, messageOf } from './errors';
 import { Headings } from './headings';
 import { TagLibrary } from './library';
 import type { NewEntry } from './newFile';
-import { ancestors, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
+import { ancestors, isSource, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
 import { editBetween, type Place, type Span } from './positions';
 import { ServerControl } from './server';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -80,6 +80,15 @@ export function shownLayout({ layout, page, document, isNarrow }: WorkspaceState
   if (!page || layout === 'text') return 'text';
   if (layout === 'page' && page === document) return 'page';
   return isNarrow ? 'text' : 'both';
+}
+
+/** Whether someone sees what a document gives: its output, or in the details of a command. Only then does it run. */
+export function showsResult(state: WorkspaceState, session: DocumentSession): boolean {
+  const { document, screen } = state;
+  if (screen !== 'write') return false;
+  // What is being opened has a page, going by its name. Asking only once that is known would take longer.
+  const page = document?.state.get().phase === 'loading' && isSource(document.path) ? document : state.page;
+  return (session === page && shownLayout({ ...state, page }) !== 'text') || (session === document && session.state.get().selected !== null);
 }
 
 /** Whether there is an editing area to maximize. */
@@ -157,10 +166,10 @@ export class Workspace {
 
   /** Tells the server what is shown, so that it sends that and no more. */
   #look(): void {
-    const { expanded, tabs, document, page } = this.state.get();
+    const state = this.state.get();
     this.project.look({
-      directories: ['', ...expanded],
-      documents: tabs.map((tab): OpenDocument => ({ path: tab.path, target: tab.state.get().target, build: tab === document || tab === page })),
+      directories: ['', ...state.expanded],
+      documents: state.tabs.map((tab): OpenDocument => ({ path: tab.path, target: tab.state.get().target, build: showsResult(state, tab) })),
     });
   }
 
@@ -355,9 +364,11 @@ export class Workspace {
 
   // ------------------------------------------------------------ files
 
+  /** Unfolding one reads the project's own directory again, as unfolding a directory does. */
   toggleSection(section: Section): void {
     const collapsed = new Set(this.state.get().collapsed);
-    if (!collapsed.delete(section)) collapsed.add(section);
+    if (collapsed.delete(section)) this.project.readAgain('');
+    else collapsed.add(section);
     this.state.update({ collapsed });
   }
 
@@ -532,13 +543,13 @@ export class Workspace {
     await this.server.restart();
   }
 
-  /** Runs the page again, as it is in the editor. */
+  /** Runs the page again, as it is in the editor, and in a new process, for when it does not show what it should. */
   async buildAgain(): Promise<void> {
     const { page } = this.state.get();
     if (!page) return;
     try {
-      if (page.isDirty()) await page.save(); // which also runs it
-      else await this.api.build(page.path);
+      await page.save(); // if that fails, the editor says so
+      await this.api.build(page.path);
     } catch (error) {
       this.#showError(error);
     }
@@ -550,7 +561,9 @@ export class Workspace {
 
   /** Opens the directories that a path is in. */
   #reveal(path: string): void {
-    this.state.update({ expanded: new Set([...this.state.get().expanded, ...ancestors(path)]), collapsed: new Set() });
+    const { expanded, collapsed } = this.state.get();
+    if (collapsed.size > 0) this.project.readAgain(''); // as in toggleSection
+    this.state.update({ expanded: new Set([...expanded, ...ancestors(path)]), collapsed: new Set() });
   }
 }
 

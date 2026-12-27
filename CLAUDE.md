@@ -79,6 +79,9 @@ change both sides. Never edit `types.gen.ts`.
 
 - What changes by itself is a part of the state in `rpc/sync.rkt`, not a new stream.
 - What is sent must not grow with the project. Measure it: `node web/scripts/bench.mjs`.
+- Do not look at the disk without a reason that DESIGN.md lists, and never at all files
+  because of one. The picture of the project (`rpc/picture.rkt`) can be old, so nothing that
+  changes a file may rely on it.
 - What the server keeps in memory is kept with what it was made of (a version or a
   stamp), and compared before use. Never write such things into the project.
 
@@ -106,7 +109,8 @@ This server edits files and runs code on the user's machine.
   permanent. Anything that changes files goes through `exclusively` in `rpc/lock.rkt`.
 - The project's code runs only in processes of its own (`rpc/process.rkt`), within
   limits on time and memory, and only when
-  - a document is opened or saved, or a file it depends on changes;
+  - someone sees what a document gives (its output, or the details of a command), and it
+    was saved or the server learned of another change in the project;
   - the user asks, such as with "Render project";
   - a command is being edited, after a short pause in typing: a suggestion, or
     what is in "Try it", runs in its page without being saved;

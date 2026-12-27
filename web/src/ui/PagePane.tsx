@@ -160,30 +160,28 @@ export function PagePane({ session, workspace, layout }: {
           <CommandCard session={session} workspace={workspace} />
         </div>
       )}
-      {isAlone && (
-        <div className="toolbar">
-          {isPage && <div className="marked" role="group" aria-label="Width of the page" ref={widths}>
-            {WIDTHS.map(({ value, title, pixels: wide }) => (
-              <button
-                key={value} type="button" aria-label={title} aria-pressed={value === width} data-tip={value === width ? undefined : title}
-                onClick={() => { setChosen(value); }}
-              >
-                <Icon name={value} />
-                {value === width && <span>{wide === null ? 'Fit' : `${title}, ${String(wide)}`}</span>}
-              </button>
-            ))}
-          </div>}
-          <IconButton id="document.build" workspace={workspace} icon="again" />
-          {preview && (
-            <a
-              className="icon-button" href={fileUrl(preview.output)} target="_blank" rel="noreferrer"
-              aria-label="Open in a new tab" data-tip="Open in a new tab"
+      <div className="toolbar">
+        {isAlone && isPage && <div className="marked" role="group" aria-label="Width of the page" ref={widths}>
+          {WIDTHS.map(({ value, title, pixels: wide }) => (
+            <button
+              key={value} type="button" aria-label={title} aria-pressed={value === width} data-tip={value === width ? undefined : title}
+              onClick={() => { setChosen(value); }}
             >
-              <Icon name="open" />
-            </a>
-          )}
-        </div>
-      )}
+              <Icon name={value} />
+              {value === width && <span>{wide === null ? 'Fit' : `${title}, ${String(wide)}`}</span>}
+            </button>
+          ))}
+        </div>}
+        <IconButton id="document.build" workspace={workspace} icon="again" />
+        {preview && (
+          <a
+            className="icon-button" href={fileUrl(preview.output)} target="_blank" rel="noreferrer"
+            aria-label="Open in a new tab" data-tip="Open in a new tab"
+          >
+            <Icon name="open" />
+          </a>
+        )}
+      </div>
     </section>
   );
 }

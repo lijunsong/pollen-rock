@@ -13,11 +13,10 @@
          racket/contract
          "build.rkt"
          "index.rkt"
-         "files.rkt"
          "paths.rkt"
+         "picture.rkt"
          "project.rkt"
          "source.rkt"
-         "watch.rkt"
          "../guard.rkt")
 
 (provide project-sync
@@ -79,7 +78,7 @@
     [(not names) #f]
     [(and last (andmap eq-or-equal? (car last) made-of)) (cdr last)]
     [else
-     (define outputs (for*/hash ([name names] [output (outputs-of name targets)]) (values output #t)))
+     (define outputs (output-names names targets))
      (define entries
        (for/hash ([name names])
          (define path (join-path directory name))
@@ -153,9 +152,13 @@
 (define streams (make-hash))
 
 ;; Writes a SyncEvent for each change. The first one comes at once, even if there is none.
-;; It tells what is known already, and what has changed since then follows.
-(define/contract (project-sync client have view)
-  (-> string? (or/c string? #f) view/c (-> output-port? void?))
+;; `opened`: directories that someone has just unfolded. They are read from disk first, so
+;; the first event has what other programs did there. A client that has nothing was just
+;; loaded, and then we look at the whole project. The first event does not wait for that:
+;; it tells what is known already, and what has changed since then follows. A client that
+;; comes back needs neither.
+(define/contract (project-sync client have view [opened '()])
+  (->* (string? (or/c string? #f) view/c) ((listof (or/c "" project-path/c))) (-> output-port? void?))
   (define replaced (make-semaphore 0))
   (define earlier (hash-ref streams client #f))
   (hash-set! streams client replaced)
@@ -165,9 +168,14 @@
       (write-json event out)
       (newline out)
       (flush-output out))
+    (unless have (look-at-all))
+    (unless (null? opened) (semaphore-wait (look opened)))
     (let loop ([state (and have (hash-ref remembered have #f))] [token have] [first? #t])
       (define next (news))
-      (define project (if first? (look-at-once (car view) (map car (cadr view))) (latest-look)))
+      (define-values (directories files) (values (car view) (map car (cadr view))))
+      ;; One that did not exist can do so by now, and then nobody has read it yet
+      (define (exists? path) (hash-has-key? (project-stamps (picture)) path))
+      (define project (if first? (picture-with directories files) (picture-with '() (filter exists? files))))
       (define now (state-of project view))
       (define same? (and state (equal? state now)))
       (define now-token (if same? token (remember now)))
@@ -188,11 +196,11 @@
 
   ;; A client: what it has, and the stream that it reads
   (define (follow client have directories [documents '()])
-    (look) ; so that the first event has every change until now
+    (semaphore-wait (look-at-all)) ; so that the first event has every change until now
     (follow/at-once client have directories documents))
-  (define (follow/at-once client have directories documents)
+  (define (follow/at-once client have directories [documents '()] [opened '()])
     (define-values (in out) (make-pipe))
-    (thread (λ () ((project-sync client have (list directories documents)) out) (close-output-port out)))
+    (thread (λ () ((project-sync client have (list directories documents) opened) out) (close-output-port out)))
     in)
   (define (next in)
     (define line (sync/timeout 20 (read-line-evt in)))
@@ -239,6 +247,7 @@
      (define in (follow "two" #f '("")))
      (next in)
      (put "b.html.pm" "")
+     (look '("b.html.pm"))
      (check-equal? (hash-remove (next in) 'token)
                    (hasheq 'complete #f 'directories (hasheq '|| (hasheq 'b.html.pm "source")))))
 
@@ -253,14 +262,36 @@
      (check-true (hash-ref (next (follow "three" "of another run" '(""))) 'complete)))
 
     (test-case
-     "the first event does not wait for a look, and what it lacks follows"
-     (define token (hash-ref (next (follow "at once" #f '(""))) 'token))
-     (define changed (for/hasheq ([n 50]) (define name (format "new~a" n)) (put name "") (values (string->symbol name) "file")))
-     (define in (follow/at-once "at once" token '("") '()))
-     (check-equal? (let loop ([state (apply-event (hasheq) (next in))])
-                     (if (equal? (hash-ref (hash-ref state 'directories (hasheq)) '|| #f) changed) 'all (loop (apply-event state (next in)))))
-                   'all)
-     (for ([name (hash-keys changed)]) (delete-file (symbol->string name))))
+     "a client that was just loaded gets at once what is known, and what is new follows"
+     (next (follow "at once" #f '(""))) ; now all is known
+     (define names (for/list ([n 50]) (format "new~a" n)))
+     (for ([name names]) (put name ""))
+     (define in (follow/at-once "at once" #f '("")))
+     (define (all? state) (for/and ([name names]) (hash-has-key? (hash-ref (hash-ref state 'directories) '||) (string->symbol name))))
+     (check-true (let loop ([state (apply-event #f (next in))]) (or (all? state) (loop (apply-event state (next in))))))
+     (for-each delete-file names))
+
+    (test-case
+     "an open file that was gone comes back"
+     (define in (follow "back" #f '() '(("back.txt" #f #f))))
+     (check-false (hash-has-key? (next in) 'files))
+     (put "back.txt" "back")
+     (look '(""))
+     (check-equal? (hash-keys (hash-ref (next in) 'files)) '(back.txt))
+     (delete-file "back.txt"))
+
+    (test-case
+     "a directory is read when it is opened, and not when a client comes back"
+     (make-directory "opened")
+     (define token (hash-ref (next (follow "opens" #f '("" "opened"))) 'token))
+     (put "opened/new" "")
+     (put "at the top" "")
+     (define (missed opened) (hash-remove (next (follow/at-once "opens" token '("" "opened") '() opened)) 'token))
+     (check-equal? (missed '()) (hasheq 'complete #f))
+     (check-equal? (missed '("opened")) (hasheq 'complete #f 'directories (hasheq 'opened (hasheq 'new "file"))))
+     (check-equal? (missed '("")) (hasheq 'complete #f 'directories (hasheq 'opened (hasheq 'new "file") '|| (hasheq '|at the top| "file"))))
+     (delete-directory/files "opened")
+     (delete-file "at the top"))
 
     (test-case
      "the stream before ends when the client asks anew"
@@ -282,6 +313,7 @@
      (define (names state) (map (λ (call) (hash-ref call 'name)) (hash-ref (build-in state) 'calls)))
      (check-equal? (length (names state)) 1)
      (put "a.html.pm" "#lang pollen\n◊string-append{x}")
+     (look '("a.html.pm"))
      (define after (finished in state))
      (check-equal? (names after) '("string-append"))
      (check-equal? (build-in (whole '() documents)) (build-in after)))

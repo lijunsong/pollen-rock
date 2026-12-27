@@ -12,12 +12,14 @@
          (only-in pollen/cache reset-cache)
          "build.rkt"
          "errors.rkt"
+         (only-in "files.rkt" buildable?)
          "index.rkt"
          "lock.rkt"
          "paths.rkt"
+         "picture.rkt"
          "preview.rkt"
          "process.rkt"
-         "watch.rkt"
+         (only-in "source.rkt" setup-poly-targets)
          "../config.rkt"
          "../guard.rkt"
          "../logger.rkt"
@@ -60,13 +62,13 @@
 ;; Renders every page, or stops doing so. It goes on when the client is gone.
 (define/contract (project-render start?)
   (-> boolean? jsexpr?)
-  (define project (and start? (look)))
+  (when start? (semaphore-wait (look-at-all)))
   (exclusively
    (λ ()
      (define running? (and renderer (not (thread-dead? renderer))))
      (cond
        [(and start? (not running?))
-        (define pages (pages-of project))
+        (define pages (pages-of (picture)))
         (set! render-worker #f)
         (publish-rendering! (rendering-of "running" 0 (length pages)) (hash))
         (set! renderer (thread (λ () (render-all pages))))]
@@ -80,7 +82,7 @@
 (define/contract (pages-of project)
   (-> project? (listof project-path/c))
   (sort (for/list ([(path state) (project-stamps project)]
-                   #:when (and (string? state) (regexp-match? #px"[.](?:pmd?|pp)$" path)
+                   #:when (and (string? state) (buildable? path)
                                (not (default-template? path)) (safe-relative-path? path)))
           path)
         string<?))
@@ -127,11 +129,15 @@
 (define/contract (project-find query kind)
   (-> string? (or/c 'file 'directory) jsexpr?)
   (define words (string-split (string-downcase query)))
-  (define stamps (project-stamps (latest-look)))
+  (define project (picture))
+  (define outputs (make-hash)) ; directory -> names
   (define (output? path)
-    (for/or ([extension '(".pm" ".pmd" ".pp" ".p")]) (hash-has-key? stamps (string-append path extension))))
+    (define directory (parent-of path))
+    (define (outputs-in-it)
+      (output-names (hash-ref (project-children project) directory '()) (setup-poly-targets (setup-for (project-index project) path))))
+    (hash-has-key? (hash-ref! outputs directory outputs-in-it) (name-of path)))
   (define found
-    (sort (for*/list ([(path state) (in-hash stamps)]
+    (sort (for*/list ([(path state) (in-hash (project-stamps project))]
                       #:when (eq? (eq? state 'directory) (eq? kind 'directory))
                       [rank (in-value (rank-of (string-downcase (name-of path)) words))]
                       #:when (and rank (safe-relative-path? path) (not (output? path))))
@@ -221,7 +227,7 @@
      (project-render #t)
      (let loop ()
        (define next (news))
-       (define state (hash-ref (server-state (latest-look)) 'rendering))
+       (define state (hash-ref (server-state (picture)) 'rendering))
        (if (and (hash? state) (not (equal? (hash-ref state 'status) "running"))) state (begin (sync next) (loop))))))
 
   (test-case
@@ -239,7 +245,7 @@
 
   (test-case
    "stops when told to"
-   (define (status) (in-project (hash-ref (hash-ref (server-state (latest-look)) 'rendering) 'status)))
+   (define (status) (in-project (hash-ref (hash-ref (server-state (picture)) 'rendering) 'status)))
    (in-project (project-render #t) (project-render #f))
    (check-equal? (status) "stopped")
    (in-project (project-render #f))
@@ -248,7 +254,7 @@
 
   (test-case
    "finds files and directories"
-   (define (find query [kind 'file]) (in-project (look) (hash-ref (project-find query kind) 'paths)))
+   (define (find query [kind 'file]) (in-project (semaphore-wait (look-at-all)) (hash-ref (project-find query kind) 'paths)))
    (in-project (make-directory* "deep/goodies"))
    (write-file "deep/a-good.txt" "")
    (check-equal? (find "good") '("good.html.pm" "deep/a-good.txt") "no output, and the start of a name first")

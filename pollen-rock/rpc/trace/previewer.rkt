@@ -5,109 +5,21 @@
 ;;   racket previewer.rkt MEGABYTES      (current directory: project root)
 ;;
 ;; For each line on stdin, a document.preview request, it writes one line, the
-;; PreviewResult of protocol/schema.json. It stays warm in between: Racket, Pollen
-;; and the project's code are loaded once, which is most of the time a build
-;; takes. preview.rkt starts another one when the project's code changes.
+;; PreviewResult of protocol/schema.json. It stays in between, because loading Racket and
+;; Pollen takes most of the time.
 
 (require json
          racket/contract
-         racket/file
          racket/list
-         racket/match
-         racket/path
-         racket/runtime-path
          racket/string
          pollen/setup
          pollen/file
-         (only-in pollen/core select-from-metas)
-         (only-in pollen/private/file-utils find-upward-from)
          (only-in pollen/template ->html)
-         "compile.rkt"
+         "render.rkt"
          "run.rkt"
          "values.rkt")
 
-(define-runtime-path page-language "page.rkt")
-(define-namespace-anchor anchor)
-
-;; ---------------------------------------------------------------- namespaces
-
-;; What a preview uses that keeps no state of the project's. Loaded once.
-(define libraries
-  '(racket pollen/setup pollen/core pollen/tag pollen/decode pollen/file pollen/template
-    pollen/pagetree pollen/top pollen/private/main-base))
-
-;; Has the project's code compiled
-(define warm (make-base-namespace))
-(namespace-attach-module (namespace-anchor->empty-namespace anchor) 'pollen/setup warm)
-(parameterize ([current-namespace warm])
-  (for ([library libraries]) (dynamic-require library #f)))
-
-;; A namespace in which the project's code is compiled but has not run. Its state,
-;; such as a counter of footnotes, starts anew for each page.
-(define/contract (fresh-namespace modules)
-  (-> (listof (or/c path? module-path?)) namespace?)
-  (define ns (make-base-empty-namespace))
-  (for ([library libraries]) (namespace-attach-module warm library ns))
-  (for ([name modules]) (namespace-attach-module-declaration warm name ns))
-  (parameterize ([current-namespace ns]) (namespace-require 'racket/base))
-  ns)
-
-(define/contract (project-code source)
-  (-> complete-path? (listof path?))
-  (define files (compile-code-for source))
-  (parameterize ([current-namespace warm])
-    ;; Only to compile them; running them here does no harm
-    (for ([file files]) (dynamic-require file #f)))
-  files)
-
-;; ---------------------------------------------------------------- pages
-
-;; -> doc and metas of `text`, run as if it were the contents of `source`
-(define/contract (run text source)
-  (-> string? complete-path? (values any/c hash?))
-  (declare-document source (open-input-string text))
-  (values (dynamic-require source pollen-main-export)
-          (dynamic-require source pollen-meta-export)))
-
-(define compiled-templates (make-hash))
-
-;; The template that a page with these metas uses. `get-template-for` of Pollen finds
-;; it in the same way, but takes the metas from the saved page, which may be broken.
-(define/contract (template-for source metas)
-  (-> complete-path? hash? path?)
-  (define output (->output-path source))
-  (define extension (path-get-extension output))
-  (define (name-with prefix) (path-add-extension (format "~a" prefix) extension #"."))
-  (define chosen
-    (match (select-from-metas pollen-template-meta-key metas)
-      [(? list? names) (findf (λ (name) (equal? (path-get-extension (format "~a" name)) extension)) names)]
-      [name name]))
-  ;; A template can also be made from a source of its own
-  (define (exists? path) (or (file-exists? path) (ormap (λ (source-of) (source-of path)) (list get-preproc-source get-null-source))))
-  (define (usable path) (and path (exists? path) path))
-  (or (usable (and chosen (build-path (path-only source) (format "~a" chosen))))
-      (and extension
-           (or (find-upward-from source (name-with pollen-template-prefix) exists?)
-               (usable (build-path (current-server-extras-path) (name-with pollen-fallback-template-prefix)))))
-      (raise-user-error (format "There is no template for ~a" output))))
-
-;; The name of a module that has the compiled template of `source`; see page.rkt
-(define/contract (template-module source metas)
-  (-> complete-path? hash? module-path?)
-  (define template (template-for source metas))
-  ;; A template can have a source of its own: template.html.p
-  (define file (or (get-null-source template) template))
-  (hash-ref! compiled-templates (list file (file-or-directory-modify-seconds file))
-             (λ ()
-               (define name (string->symbol (format "template-~a" (hash-count compiled-templates))))
-               ;; Not from the project, so that nothing next to it is found and compiled
-               (define copy (make-temporary-file "pollen-rock-~a.html"))
-               (copy-file file copy #t)
-               (parameterize ([current-namespace warm])
-                 (eval `(module ,name (file ,(path->string (simplify-path page-language)))
-                          ,(path->string source) ,(path->string copy) result)))
-               (delete-file copy)
-               `(quote ,name))))
+;; ---------------------------------------------------------------- examples
 
 (define marker 'data-pollen-rock-example)
 
@@ -183,17 +95,10 @@
 
 (define/contract (render-page text source)
   (-> string? complete-path? (values any/c string?))
-  (define code (project-code source))
-  (define-values (result metas)
-    (parameterize ([current-namespace (fresh-namespace code)])
-      (run text source)))
-  ;; Which template it is, only the page can say. Pollen too hands it over as data, to
-  ;; a template that does not see what the page did to variables of the project.
-  (define template (template-module source metas))
-  (parameterize ([current-namespace (fresh-namespace (cons template code))])
-    (define doc (if (markdown-source? source) (gather result) result))
-    (define page ((dynamic-require template 'result) doc metas))
-    (values doc (if (bytes? page) (bytes->string/utf-8 page #\?) page))))
+  (define-values (result metas) (run-document source (open-input-string text)))
+  (define doc (if (markdown-source? source) (gather result) result))
+  (define page (apply-template source doc metas))
+  (values doc (if (bytes? page) (bytes->string/utf-8 page #\?) page)))
 
 ;; ---------------------------------------------------------------- requests
 

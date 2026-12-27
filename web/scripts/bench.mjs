@@ -95,6 +95,16 @@ const setHidden = (hidden) => page.evaluate((value) => {
   document.dispatchEvent(new Event('visibilitychange'));
 }, hidden);
 
+/** Someone else, with an editor of their own that is close to the server, makes a file. */
+const makeElsewhere = async (path) => {
+  const { ok, status } = await fetch(`http://127.0.0.1:${port}/rpc/file.write`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, baseVersion: null, edit: { from: 0, to: 0, insert: 'x' } }),
+  });
+  if (!ok) throw new Error(`file.write: ${status}`);
+};
+
 try {
   await measure('first visit', load);
   await measure('visit again', load);
@@ -122,13 +132,21 @@ try {
     await setHidden(true);
     for (const socket of open) socket.destroy();
     const name = `new-${Date.now()}.txt`;
-    await appendFile(join(root, name), 'x');
+    await makeElsewhere(name);
     await setHidden(false);
     await file(name).waitFor(TIMEOUT);
   });
   await measure('see a change by someone else', async () => {
     const name = `other-${Date.now()}.txt`;
-    await appendFile(join(root, name), 'x');
+    await makeElsewhere(name);
+    await file(name).waitFor(TIMEOUT);
+  });
+  await measure('unfold a list after another program', async () => {
+    const name = `program-${Date.now()}.txt`;
+    await appendFile(join(root, name), 'x'); // the server does not notice this by itself
+    const others = files.getByRole('button', { name: 'Other files' });
+    await others.click();
+    await others.click();
     await file(name).waitFor(TIMEOUT);
   });
   await measure('30 seconds of nothing', () => page.waitForTimeout(28_500));
