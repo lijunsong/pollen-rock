@@ -654,6 +654,70 @@ test('deletes after asking', async ({ app, server }) => {
   await expect(access(path)).rejects.toThrow();
 });
 
+test('is at the same place after a reload', async ({ app, page }) => {
+  await app.openBeside('at', 'custom.html.pm');
+  await expect(app.rendered.locator('body')).toContainText('another character');
+  await page.reload();
+  await expect(app.tab('custom.html.pm')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.rendered.locator('body')).toContainText('another character');
+  await app.view('Side by side').click(); // back to the text alone, which does not run
+  await expect(app.file('custom.html.pm')).toBeVisible();
+  await page.reload();
+  await expect(app.file('custom.html.pm')).toBeVisible(); // in a folder that is unfolded
+  await app.clickOn('@em'); // "@" and not "◊" is known without running it
+  await expect(page.getByRole('region', { name: '@em' })).toBeVisible();
+
+  await app.openTag('note');
+  await page.reload();
+  const heading = page.getByRole('main').getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('◊note');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(heading).toBeInViewport(); // and not behind the list of tags
+  await expect(page.getByRole('navigation', { name: 'Tags' })).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await app.project('Project server');
+  await page.reload();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Reset cache and restart' })).toBeVisible();
+});
+
+test('goes back and forward', async ({ app, page }) => {
+  await app.open('index.html.pm');
+  await app.openTag('note');
+  const heading = page.getByRole('main').getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('◊note');
+  await app.openTag('link');
+  await page.goBack();
+  await expect(heading).toHaveText('◊note');
+  await page.goBack();
+  await expect(heading).toHaveText('◊em'); // the most used, which "Tags" had shown first
+  await page.goBack();
+  await expect(app.editor).toContainText('Hello');
+
+  // A page that is rendered again is no step on the way
+  await app.view('Side by side').click();
+  await expect(app.rendered.locator('article')).toContainText('Hello');
+  await app.goToEnd();
+  await page.keyboard.type('\n\nMore');
+  await expect(app.rendered.locator('article')).toContainText('More');
+  await page.goBack();
+  await expect(app.editor).toHaveCount(0);
+  await expect(page.getByText('Choose a file to start writing')).toBeVisible();
+  await page.goForward();
+  await expect(app.editor).toContainText('More');
+  await expect(app.rendered.locator('article')).toContainText('More');
+});
+
+test('starts as usual from an address that makes no sense', async ({ app, page, server }) => {
+  await page.goto(`${server.url}/next/?file=../secret`);
+  await expect(app.file('index.html.pm')).toBeVisible();
+  await page.goto(`${server.url}/next/?file=gone.html.pm`);
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('no such file');
+  await app.open('index.html.pm');
+  await expect(app.editor).toContainText('Hello');
+});
+
 test('remembers settings', async ({ app, server }) => {
   const setting = app.page.getByRole('checkbox', { name: /deletes the file rendered from it/ });
   await app.openSettings();

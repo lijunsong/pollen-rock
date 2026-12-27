@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { commandForKey } from '../core/commands';
 import { DEFAULT_SETTINGS, fontFamily, type Settings } from '../core/settings';
 import { isMaximized, shownLayout, showsSideBar, type Screen, type Workspace } from '../core/workspace';
+import { followAddress } from './address';
 import { isMac } from './controls';
 import { Dialogs } from './Dialogs';
 import { Edges } from './Edges';
@@ -46,13 +47,15 @@ export function App({ workspace }: { workspace: Workspace }) {
     };
   }, [workspace]);
 
-  useEffect(() => {
+  // Before the first paint, so that nobody sees another place first
+  useLayoutEffect(() => {
     const narrow = matchMedia(NARROW);
     const follow = () => { workspace.setNarrow(narrow.matches); };
     follow();
     narrow.addEventListener('change', follow);
     return () => { narrow.removeEventListener('change', follow); };
   }, [workspace]);
+  useLayoutEffect(() => followAddress(workspace), [workspace]); // after it is known what there is room for
 
   return (
     <div className="app" ref={app} data-calm={state.isCalm || undefined} data-layout={screen === 'write' ? shownLayout(state) : undefined}>

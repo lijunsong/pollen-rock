@@ -10,6 +10,7 @@ import type { NewEntry } from './newFile';
 import { ancestors, isSource, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
 import { editBetween, type Place, type Span } from './positions';
 import { ServerControl } from './server';
+import type { Route } from './route';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
 import { ProjectSync } from './sync';
@@ -36,6 +37,8 @@ export interface WorkspaceState {
   /** Files stay in one place, so that switching keeps undo and scrolling. */
   readonly tabs: readonly DocumentSession[];
   readonly document: DocumentSession | null;
+  /** The path of the file that will be in `document` once the one there is saved. */
+  readonly opening: string | null;
   /** The document whose page is shown: the last one that has a page. */
   readonly page: DocumentSession | null;
   /** The file or directory last clicked, which commands such as Delete are about. */
@@ -119,6 +122,7 @@ export class Workspace {
     collapsed: new Set(),
     tabs: [],
     document: null,
+    opening: null,
     page: null,
     selected: null,
     screen: 'write',
@@ -181,12 +185,17 @@ export class Workspace {
   #follow(): void {
     const project = this.project.state.get();
     this.#followServer();
+    const { isComplete: wasComplete } = this.library.state.get();
     this.library.follow(project);
+    const { index, isComplete } = this.library.state.get();
     const { code = null } = project.server ?? {};
     if (code !== this.#code) this.draft.refresh();
     this.#code = code;
     const known = new Set(project.view.documents.map(({ path }) => path));
+    // A file can be open before this is known, such as after a reload
+    if (isComplete && !wasComplete) this.#askLikely(this.state.get().document);
     for (const tab of this.state.get().tabs) {
+      tab.assume(index.setupFor(tab.path).commandChar);
       if (known.has(tab.path)) tab.follow(project.files.get(tab.path) ?? null, project.builds.get(tab.path));
     }
   }
@@ -194,14 +203,21 @@ export class Workspace {
   // ------------------------------------------------------------ documents
 
   /** Opens a file, at a place in it if given, after saving the current one. Stays put if that fails. */
-  async open(path: string, goal?: Span | Place): Promise<void> {
+  open(path: string, goal?: Span | Place): Promise<void> {
+    return this.#open(path, {}, goal);
+  }
+
+  /** `change`: what else changes with that, at once. */
+  async #open(path: string, change: Partial<WorkspaceState>, goal?: Span | Place): Promise<void> {
     const request = ++this.#opening;
-    this.#turnTo({ selected: { path, kind: 'file' }, screen: 'write' });
     const { document: previous } = this.state.get();
-    if (previous?.path !== path) {
+    const isOther = previous?.path !== path;
+    this.#turnTo({ ...change, selected: { path, kind: 'file' }, screen: 'write', opening: isOther ? path : null });
+    if (isOther) {
       try {
         await saved(previous);
       } catch (error) {
+        if (request === this.#opening) this.state.update({ opening: null });
         this.#showError(error);
         return;
       }
@@ -209,7 +225,7 @@ export class Workspace {
       const known = this.state.get().tabs.find((tab) => tab.path === path);
       const document = known ?? this.#session(path);
       this.draft.reset();
-      this.state.update({ tabs: known ? this.state.get().tabs : [...this.state.get().tabs, document], document, notice: null });
+      this.state.update({ tabs: known ? this.state.get().tabs : [...this.state.get().tabs, document], document, opening: null, notice: null });
       this.#show(document);
       if (!known) await document.load();
     }
@@ -244,8 +260,13 @@ export class Workspace {
   #show(document: DocumentSession): void {
     const hasPage = document.state.get().buildable;
     this.state.update({ document, ...(hasPage && { page: document }) });
-    // Suggestions should not have to wait for the network
-    if (hasPage) void this.library.ask(this.library.state.get().index.tagsFor(document.path).slice(0, LIKELY_TAGS));
+    this.#askLikely(document);
+  }
+
+  /** Suggestions should not have to wait for the network. */
+  #askLikely(document: DocumentSession | null): void {
+    if (!document?.state.get().buildable) return;
+    void this.library.ask(this.library.state.get().index.tagsFor(document.path).slice(0, LIKELY_TAGS));
   }
 
   /** Closes a tab after saving it, and shows the one next to it. */
@@ -295,6 +316,34 @@ export class Workspace {
 
   // ------------------------------------------------------------ screens
 
+  /** Shows what an address says. */
+  async go(route: Route): Promise<void> {
+    switch (route.screen) {
+      case 'write': {
+        const { path, layout } = route;
+        if (path === null) {
+          this.#opening++; // what was being opened is not wanted any more
+          this.draft.reset();
+          this.#turnTo({ screen: 'write', document: null, opening: null, selected: null, layout });
+          this.#setSideBar(true); // to choose a file
+          return;
+        }
+        const isKnown = this.state.get().tabs.some((tab) => tab.path === path);
+        const opened = this.#open(path, { layout });
+        if (!isKnown) this.#reveal(path);
+        return opened;
+      }
+      case 'tags':
+        this.showTag(route.tag);
+        return;
+      case 'server':
+        this.showScreen('server');
+        return;
+      default:
+        return route satisfies never;
+    }
+  }
+
   showScreen(screen: Screen): void {
     this.draft.reset();
     this.#turnTo({ screen });
@@ -312,8 +361,9 @@ export class Workspace {
   }
 
   showTag(id: string | null): void {
-    this.showScreen('tags');
-    this.#turnTo({ tag: id });
+    this.draft.reset();
+    this.#turnTo({ screen: 'tags', tag: id });
+    if (id === null || !this.state.get().isNarrow) this.#setSideBar(true); // where the others are
   }
 
   toggleSideBar(): void {
