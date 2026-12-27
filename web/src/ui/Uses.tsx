@@ -1,10 +1,8 @@
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import type { GivenValue, TagDetails, TagsUsesParams, Use } from '../protocol/messages';
+import type { Form, GivenValue, Param, TagDetails, Use } from '../protocol/messages';
 import type { Listing, ListingState } from '../core/listing';
 import type { Tag } from '../core/tags';
-import {
-  cellsOf, extentOf, firstOf, isSameUse, tableOf, titleOf, written, type Cell, type Cells, type Order, type UsesTable,
-} from '../core/uses';
+import { cellsOf, firstOf, isSameUse, nextOf, tableOf, titleOf, written, type Cell, type Order, type UsesTable } from '../core/uses';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
 import { Choice, Source } from './controls';
@@ -14,19 +12,18 @@ import { useStore } from './useStore';
 const FEW = 8;
 const FEW_OF_FORM = 3;
 
+const NO_PARAMS: readonly Param[] = [];
+
 interface Shared {
   readonly tag: Tag;
   readonly details: TagDetails;
-  readonly table: UsesTable;
   readonly picked: Use | null;
   readonly onPick: (use: Use) => void;
-  /** Tells the first of all, when it is there. */
-  readonly onFirst: (use: Use) => void;
   readonly workspace: Workspace;
 }
 
 /** Every use of a tag, as rows of one table. A click on one picks it. Not made again for each letter typed above it. */
-export const Uses = memo(function Uses(props: Omit<Shared, 'table'>) {
+export const Uses = memo(function Uses(props: Shared) {
   const { tag, details } = props;
   const table = useMemo(() => tableOf(details, tag.uses), [details, tag.uses]);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -46,8 +43,7 @@ export const Uses = memo(function Uses(props: Omit<Shared, 'table'>) {
         )}
       </div>
       {table.constants.map(({ name, source }) => <p key={name}>Every use has <code>{name} {source}</code>.</p>)}
-      {/* After a change to the uses, the ones that we have may be wrong */}
-      <Rows key={`${tag.version} ${key}`} title={title} order={order} {...props} table={table} />
+      <Rows key={key} title={title} order={order} table={table} {...props} />
     </>
   );
 });
@@ -65,30 +61,19 @@ function nameOf(order: Order): string {
   }
 }
 
-function Rows({ title, order, ...shared }: Shared & { title: string; order: Order }) {
-  const { tag, details, table } = shared;
+function Rows({ title, order, table, ...shared }: Shared & { title: string; order: Order; table: UsesTable }) {
+  const columns = order.by === 'value' ? [order.argument] : table.columns;
   // Without arguments that differ, there is still something to pick
-  const columns = order.by === 'value' ? [order.argument] : table.columns.length > 0 ? table.columns : [SOURCE];
-  const given = columns.map((name) => <th key={name} scope="col">{name}</th>);
+  const given = (columns.length > 0 ? columns : ['Source']).map((name) => <th key={name} scope="col">{name}</th>);
   const place = [<th key="File" scope="col">File</th>, <th key="Line" scope="col" className="line">Line</th>];
   return (
-    <table className="uses" aria-labelledby={title} data-by={order.by} data-columns={Math.min(columns.length, 3)}>
+    <table className="uses" aria-labelledby={title} data-by={order.by} data-columns={Math.min(given.length, 3)}>
       <thead><tr>{order.by === 'file' ? [...place, ...given] : [...given, ...place]}</tr></thead>
-      {order.by === 'arguments' && details.forms.map((form, i) => (
-        <OfForm key={form.key} form={form} isFirst={i === 0} columns={columns} {...shared} />
-      ))}
-      {order.by === 'file' && <ByFile total={tag.uses} columns={columns} {...shared} />}
+      {order.by === 'arguments' && shared.details.forms.map((form) => <OfForm key={form.key} form={form} table={table} {...shared} />)}
+      {order.by === 'file' && <ByFile table={table} {...shared} />}
       {order.by === 'value' && <ByValue argument={order.argument} {...shared} />}
     </table>
   );
-}
-
-/** Stands for the name of an argument, where there is none. */
-const SOURCE = 'Source';
-
-function useUses({ tag, workspace }: Shared, only: TagsUsesParams['only'], total: number, few: number) {
-  const [listing] = useState(() => workspace.library.usesOf(tag.id, only));
-  return useUnfolding(listing, total, few);
 }
 
 interface Unfolding<T> {
@@ -101,32 +86,25 @@ interface Unfolding<T> {
   readonly retry: () => void;
 }
 
-/** The first few of a listing, and more when asked. `known`: what is there without asking the server. */
-function useUnfolding<T>(listing: Listing<T>, total: number, few: number, known: readonly T[] = []): Unfolding<T> {
-  const [shown, show] = useState(few);
-  const isKnown = shown <= known.length;
-  useEffect(() => { if (!isKnown) void listing.upTo(shown); }, [listing, shown, isKnown]);
+/** The first few of a listing, and more when asked. */
+function useUnfolding<T>(listing: Listing<T>, total: number, few: number): Unfolding<T> {
+  const [asked, show] = useState<number | null>(null);
+  const shown = asked ?? few;
+  useEffect(() => { void listing.upTo(shown); }, [listing, shown]);
   const { items, status } = useStore(listing.state);
-  return {
-    rows: (items.length > 0 ? items : known).slice(0, shown), status, total, few, shown, show,
-    retry: () => void listing.upTo(shown),
-  };
-}
-
-function useFirst(use: Use | undefined, onFirst: (use: Use) => void): void {
-  useEffect(() => { if (use) onFirst(use); }, [use, onFirst]);
+  return { rows: items.slice(0, shown), status, total, few, shown, show, retry: () => void listing.upTo(shown) };
 }
 
 function More<T>({ of: { status, total, few, shown, show, retry }, what }: { of: Unfolding<T>; what: string }) {
   if (status === 'loading') return <p className="loading" role="status">Loading…</p>;
   if (status === 'failed') return <p>The server did not answer. <button type="button" className="link" onClick={retry}>Try again</button></p>;
-  const { next } = extentOf(total, shown);
-  if (!next && shown <= few) return null;
+  const next = nextOf(total, shown);
+  if (next === null && shown <= few) return null;
   return (
     <p>
-      {next && (
-        <button type="button" className="link" onClick={() => { show(next.shown); }}>
-          {next.isAll ? `Show all ${count(total, what)}` : `Show ${count(next.shown - shown, `more ${what}`)}`}
+      {next !== null && (
+        <button type="button" className="link" onClick={() => { show(next); }}>
+          {next === total ? `Show all ${count(total, what)}` : `Show ${count(next - shown, `more ${what}`)}`}
         </button>
       )}
       {shown > few && <button type="button" className="link" onClick={() => { show(few); }}>Show fewer</button>}
@@ -134,88 +112,82 @@ function More<T>({ of: { status, total, few, shown, show, retry }, what }: { of:
   );
 }
 
-function MoreRow({ children, span }: { children: ReactNode; span: number }) {
+/** File, line, and one for each argument, or for the source if there are none. */
+function spanOf(columns: readonly string[]): number {
+  return 2 + Math.max(1, columns.length);
+}
+
+function MoreRow({ span, children }: { span: number; children: ReactNode }) {
   return <tr className="more"><td colSpan={span}>{children}</td></tr>;
 }
 
-function OfForm({ form, isFirst, columns, ...shared }: Shared & {
-  form: TagDetails['forms'][number];
-  isFirst: boolean;
-  columns: readonly string[];
-}) {
-  const unfolding = useUses(shared, { form: form.key }, form.uses, firstOf(form.uses, FEW_OF_FORM));
-  const cells = useCells(shared);
-  const { details, table, onFirst } = shared;
-  const [first] = unfolding.rows;
-  useFirst(isFirst ? first : undefined, onFirst);
-  const span = columns.length + 2;
+function OfForm({ form, table, ...shared }: Shared & { form: Form; table: UsesTable }) {
+  const { tag, details, workspace } = shared;
+  // After a change to the uses, the ones that we have may be wrong. The details are new then.
+  const listing = useMemo(() => workspace.library.usesOf(tag.id, { form: form.key }, form.first), [workspace, tag.id, form]);
+  const unfolding = useUnfolding(listing, form.uses, firstOf(form.uses, FEW_OF_FORM));
+  const { index } = useStore(workspace.library.state);
+  const [first] = form.first;
+  const cells = first && cellsOf(first, index.setupFor(first.path).commandChar, paramsOf(details));
   return (
     <tbody>
       <tr className="group">
-        <th colSpan={span} scope="rowgroup">
-          {titleOf(form, details, table, first && cells(first))} <span className="count">{count(form.uses, 'use')}</span>
-        </th>
+        <th colSpan={spanOf(table.columns)} scope="rowgroup">{titleOf(form, details, table, cells)} <span className="count">{count(form.uses, 'use')}</span></th>
       </tr>
-      {unfolding.rows.map((use, i) => (
-        <Row key={i} uses={[use]} {...shared}>
-          <GivenCells use={use} cells={cells(use)} columns={columns} {...shared} />
-          <Place use={use} {...shared} />
-        </Row>
-      ))}
-      <MoreRow span={span}><More of={unfolding} what="use" /></MoreRow>
+      <UseRows uses={unfolding.rows} columns={table.columns} isByFile={false} {...shared} />
+      <MoreRow span={spanOf(table.columns)}><More of={unfolding} what="use" /></MoreRow>
     </tbody>
   );
 }
 
-function ByFile({ total, columns, ...shared }: Shared & { total: number; columns: readonly string[] }) {
-  const unfolding = useUses(shared, null, total, firstOf(total, FEW));
-  const cells = useCells(shared);
-  useFirst(unfolding.rows[0], shared.onFirst);
+function ByFile({ table, ...shared }: Shared & { table: UsesTable }) {
+  const { tag, details, workspace } = shared;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- see OfForm
+  const listing = useMemo(() => workspace.library.usesOf(tag.id, null), [workspace, tag.id, details]);
+  const unfolding = useUnfolding(listing, tag.uses, firstOf(tag.uses, FEW));
   return (
     <tbody>
-      {unfolding.rows.map((use, i) => {
-        const isSameFile = unfolding.rows[i - 1]?.path === use.path;
-        return (
-          <Row key={i} uses={[use]} isSameFile={isSameFile} {...shared}>
-            <Place use={use} isSameFile={isSameFile} {...shared} />
-            <GivenCells use={use} cells={cells(use)} columns={columns} {...shared} />
-          </Row>
-        );
-      })}
-      <MoreRow span={columns.length + 2}><More of={unfolding} what="use" /></MoreRow>
+      <UseRows uses={unfolding.rows} columns={table.columns} isByFile {...shared} />
+      <MoreRow span={spanOf(table.columns)}><More of={unfolding} what="use" /></MoreRow>
     </tbody>
   );
 }
 
 function ByValue({ argument, ...shared }: Shared & { argument: string }) {
-  const { tag, details, workspace, onFirst } = shared;
-  const [listing] = useState(() => workspace.library.givenTo(tag.id, argument));
+  const { tag, details, workspace } = shared;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- see OfForm
+  const listing = useMemo(() => workspace.library.givenTo(tag.id, argument), [workspace, tag.id, argument, details]);
   const distinct = details.arguments.find(({ name }) => name === argument)?.distinct ?? 0;
   const unfolding = useUnfolding(listing, distinct, firstOf(distinct, FEW));
-  useFirst(unfolding.rows[0]?.first[0], onFirst);
   return (
     <tbody>
-      {unfolding.rows.map((value, i) => <ValueRow key={i} value={value} argument={argument} {...shared} />)}
+      {unfolding.rows.map((value) => <ValueRow key={value.key} value={value} argument={argument} {...shared} />)}
       <MoreRow span={3}><More of={unfolding} what="value" /></MoreRow>
     </tbody>
   );
 }
 
+function paramsOf({ definition }: TagDetails): readonly Param[] {
+  return definition?.params ?? NO_PARAMS;
+}
+
 /** One value, and all places where it was given. */
-function ValueRow({ value: { source, uses, first }, argument, ...shared }: Shared & { value: GivenValue; argument: string }) {
-  const { tag, workspace } = shared;
-  const [listing] = useState(() => workspace.library.usesOf(tag.id, { argument, source }));
-  const unfolding = useUnfolding(listing, uses, first.length, first);
-  const cells = useCells(shared);
+function ValueRow({ value, argument, tag, details, picked, onPick, workspace }: Shared & { value: GivenValue; argument: string }) {
+  const { key, source, uses, first } = value;
+  const listing = useMemo(() => workspace.library.usesOf(tag.id, { argument, value: key }, first), [workspace, tag.id, argument, key, first]);
+  const unfolding = useUnfolding(listing, uses, first.length);
+  const { index } = useStore(workspace.library.state);
   const [use] = first;
   if (!use) return null;
-  const cell = cells(use).get(argument) ?? { kind: 'code', source };
+  const { commandChar } = index.setupFor(use.path);
+  const cell = cellsOf(use, commandChar, paramsOf(details)).get(argument) ?? { kind: 'code', source };
   const places = unfolding.rows;
+  const isPicked = picked !== null && places.some((place) => isSameUse(place, picked));
   return (
-    <Row uses={places} {...shared}>
+    <Row use={use} isPicked={isPicked} onPick={onPick}>
       <td data-name={argument}>
         <div className="given">
-          <Pick use={use} {...shared}><Given cell={cell} path={use.path} workspace={workspace} /></Pick>
+          <Pick use={use} isPicked={isPicked}><Given cell={cell} commandChar={commandChar} /></Pick>
           {uses > 1 && <span className="count">×{uses.toLocaleString()}</span>}
         </div>
       </td>
@@ -228,19 +200,68 @@ function ValueRow({ value: { source, uses, first }, argument, ...shared }: Share
   );
 }
 
+interface Layout {
+  readonly columns: readonly string[];
+  /** Files are first then, and each has its name once. */
+  readonly isByFile: boolean;
+}
+
+function UseRows({ uses, details, picked, workspace, columns, isByFile, onPick }: Shared & Layout & { uses: readonly Use[] }) {
+  const { index } = useStore(workspace.library.state);
+  return uses.map((use, i) => (
+    <UseRow
+      key={i} use={use} columns={columns} isByFile={isByFile} isSameFile={isByFile && uses[i - 1]?.path === use.path}
+      isPicked={picked !== null && isSameUse(use, picked)} commandChar={index.setupFor(use.path).commandChar}
+      params={paramsOf(details)} onPick={onPick} workspace={workspace}
+    />
+  ));
+}
+
+/** There can be many, and to pick one changes only two of them. */
+const UseRow = memo(function UseRow({ use, columns, isByFile, isSameFile, isPicked, commandChar, params, onPick, workspace }: Layout & {
+  use: Use;
+  isSameFile: boolean;
+  isPicked: boolean;
+  commandChar: string;
+  params: readonly Param[];
+  onPick: (use: Use) => void;
+  workspace: Workspace;
+}) {
+  const cells = cellsOf(use, commandChar, params);
+  const given = columns.map((name, i) => {
+    const cell = cells.get(name);
+    const shown = cell && <Given cell={cell} commandChar={commandChar} />;
+    return (
+      <td key={name} data-name={name} data-given={cell !== undefined}>
+        {i === 0 ? <Pick use={use} isPicked={isPicked}>{shown}</Pick> : shown}
+      </td>
+    );
+  });
+  if (given.length === 0) given.push(<td key=""><Pick use={use} isPicked={isPicked}><Source commandChar={commandChar}>{use.source}</Source></Pick></td>);
+  const place = [
+    <td key="File" className="file">{!isSameFile && <FileLink use={use} workspace={workspace} />}</td>,
+    <td key="Line" className="line"><LineLink use={use} workspace={workspace} /></td>,
+  ];
+  return (
+    <Row use={use} isSameFile={isSameFile} isPicked={isPicked} onPick={onPick}>
+      {isByFile ? [...place, ...given] : [...given, ...place]}
+    </Row>
+  );
+});
+
 /** Anywhere in the row picks it, but its links go to the file. The button in it is for the keyboard. */
-function Row({ uses, isSameFile = false, picked, onPick, children }: Pick<Shared, 'picked' | 'onPick'> & {
-  uses: readonly Use[];
+function Row({ use, isSameFile = false, isPicked, onPick, children }: {
+  use: Use;
   isSameFile?: boolean;
+  isPicked: boolean;
+  onPick: (use: Use) => void;
   children: ReactNode;
 }) {
-  const [first] = uses;
-  const isPicked = picked !== null && uses.some((use) => isSameUse(use, picked));
   return (
     <tr
       className="use" data-picked={isPicked} data-same-file={isSameFile}
       onClick={(event) => {
-        if (first && !(event.target instanceof Element && event.target.closest('.link'))) onPick(first);
+        if (!(event.target instanceof Element && event.target.closest('.link'))) onPick(use);
       }}
     >
       {children}
@@ -248,48 +269,15 @@ function Row({ uses, isSameFile = false, picked, onPick, children }: Pick<Shared
   );
 }
 
-function Pick({ use, picked, children }: Pick<Shared, 'picked'> & { use: Use; children: ReactNode }) {
-  return (
-    <button type="button" className="pick" aria-label={use.source} aria-pressed={picked !== null && isSameUse(use, picked)}>{children}</button>
-  );
-}
-
-function useCells({ details, workspace }: Shared): (use: Use) => Cells {
-  const { index } = useStore(workspace.library.state);
-  return (use) => cellsOf(use, index.setupFor(use.path).commandChar, details.definition?.params ?? []);
-}
-
-function GivenCells({ use, cells, columns, picked, workspace }: Pick<Shared, 'picked' | 'workspace'> & {
-  use: Use;
-  cells: Cells;
-  columns: readonly string[];
-}) {
-  return columns.map((name, i) => {
-    const cell = name === SOURCE ? { kind: 'code' as const, source: use.source } : cells.get(name);
-    const shown = cell && <Given cell={cell} path={use.path} workspace={workspace} />;
-    return (
-      <td key={name} data-name={name} data-given={cell !== undefined}>
-        {i === 0 ? <Pick use={use} picked={picked}>{shown}</Pick> : shown}
-      </td>
-    );
-  });
+function Pick({ use, isPicked, children }: { use: Use; isPicked: boolean; children: ReactNode }) {
+  return <button type="button" className="pick" aria-label={use.source} aria-pressed={isPicked}>{children}</button>;
 }
 
 /** On one line. What does not fit shows when it is picked. */
-function Given({ cell, path, workspace }: { cell: Cell; path: string; workspace: Workspace }) {
-  const { index } = useStore(workspace.library.state);
+function Given({ cell, commandChar }: { cell: Cell; commandChar: string }) {
   if (cell.source.trim() === '') return <em>empty</em>;
   if (cell.kind === 'string') return <code className="pr-string">{written(cell)}</code>;
-  return <Source commandChar={index.setupFor(path).commandChar}>{cell.source.trim()}</Source>;
-}
-
-function Place({ use, isSameFile = false, workspace }: Pick<Shared, 'workspace'> & { use: Use; isSameFile?: boolean }) {
-  return (
-    <>
-      <td className="file">{!isSameFile && <FileLink use={use} workspace={workspace} />}</td>
-      <td className="line"><LineLink use={use} workspace={workspace} /></td>
-    </>
-  );
+  return <Source commandChar={commandChar}>{cell.source.trim()}</Source>;
 }
 
 function FileLink({ use, workspace }: { use: Use; workspace: Workspace }) {

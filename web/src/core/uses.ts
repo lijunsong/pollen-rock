@@ -1,6 +1,8 @@
-import type { Form, GivenArgument, Param, TagDetails, Use } from '../protocol/messages';
-import { argumentsOf, namesOf, type Argument } from './args';
+import type { Form, Param, TagDetails, Use } from '../protocol/messages';
+import { argumentsOf, isNamed, namesOf, type Argument } from './args';
+import { MOST_AT_ONCE } from './listing';
 import { parse } from './parser';
+import { read } from './positions';
 
 /** The table of a tag's uses: what its columns are, in which orders it can be, and what is in a cell. */
 export interface UsesTable {
@@ -41,22 +43,17 @@ export function tableOf({ arguments: given, forms }: TagDetails, uses: number): 
   };
 }
 
-function isNamed(name: string): boolean {
-  return name.startsWith('#:');
-}
-
 /** One use out of many does not need a column that is empty in all others. The heading above it has the value. */
 function isRare(name: string, times: number, uses: number): boolean {
   return isNamed(name) && times === 1 && uses > 1;
 }
 
-/** What the uses of a form are given: "filename and text", "filename only". `first`: one of them, if it is known. */
+/** What the uses of a form are given: "With url and text", "With url only". `first`: one of them. */
 export function titleOf(
-  form: Form, { arguments: given, definition }: TagDetails, { columns, constants }: UsesTable, first: Cells | undefined,
+  form: Pick<Form, 'arguments' | 'uses'>, details: TagDetails, { columns, constants }: UsesTable, first: Cells | undefined,
 ): string {
-  const names = namesOf(argumentsOfForm(form.key), definition?.params ?? []);
-  const place = (name: string) => given.findIndex((argument: GivenArgument) => argument.name === name);
-  const told = names
+  const place = (name: string) => details.arguments.findIndex((argument) => argument.name === name);
+  const told = form.arguments
     .filter((name) => !constants.some((constant) => constant.name === name))
     .sort((a, b) => place(a) - place(b))
     .map((name) => {
@@ -64,16 +61,8 @@ export function titleOf(
       return cell ? `${name} ${written(cell)}` : name;
     });
   const last = told.pop();
-  if (last === undefined) return names.length > 0 ? `With ${names.join(' and ')} only` : 'Without arguments';
+  if (last === undefined) return form.arguments.length > 0 ? `With ${form.arguments.join(' and ')} only` : 'Without arguments';
   return told.length > 0 ? `With ${told.join(', ')} and ${last}` : `With ${last} only`;
-}
-
-/** What `formKeyOf` made the key from. */
-function argumentsOfForm(key: string): Pick<Argument, 'keyword' | 'kind'>[] {
-  return key.split(' ').filter((part) => part !== '').map((part) => ({
-    keyword: isNamed(part) ? part : null,
-    kind: part === 'body' ? 'body' : 'code',
-  }));
 }
 
 export interface Cell {
@@ -90,7 +79,7 @@ export function cellsOf({ source }: Use, commandChar: string, params: readonly P
   if (command?.kind !== 'command') return new Map();
   const args = argumentsOf(source, command);
   const names = namesOf(args, params);
-  return new Map(args.map(({ kind, span }, i) => [names[i] ?? '', { kind, source: source.slice(span.from, span.to) }]));
+  return new Map(args.map(({ kind, span }, i) => [names[i] ?? '', { kind, source: read(source, span) }]));
 }
 
 /** As in the document, but without braces. */
@@ -102,25 +91,15 @@ export function isSameUse(a: Use, b: Use): boolean {
   return a.path === b.path && a.line === b.line && a.source === b.source;
 }
 
-/** How many of a list are in sight, at first and after someone asks for more. */
-export interface Extent {
-  readonly shown: number;
-  /** Null if there are no more. */
-  readonly next: { readonly shown: number; readonly isAll: boolean } | null;
-}
-
-/** The most that the server sends at once. */
-const STEP = 100;
 /** To unfold one or two more would take as much room as showing them. */
 const SPARE = 2;
 
+/** How many of a list to show at first. */
 export function firstOf(total: number, few: number): number {
   return total <= few + SPARE ? total : few;
 }
 
-/** What comes after the `shown` first ones. */
-export function extentOf(total: number, shown: number): Extent {
-  if (shown >= total) return { shown: total, next: null };
-  const more = Math.min(total, shown + STEP);
-  return { shown, next: { shown: more, isAll: more === total } };
+/** How many to show when someone wants more. Null if all are there. */
+export function nextOf(total: number, shown: number): number | null {
+  return shown >= total ? null : Math.min(total, shown + MOST_AT_ONCE);
 }

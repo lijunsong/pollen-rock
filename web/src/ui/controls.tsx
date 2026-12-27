@@ -150,10 +150,20 @@ export function DefinitionLink({ tag: { path, name }, definition, workspace }: {
   workspace: Workspace;
 }) {
   if (path === null) return null;
-  const { line = 1 } = definition ?? {};
+  return <PlaceLink path={path} line={definition?.line} words={name} workspace={workspace} />;
+}
+
+export function PlaceLink({ path, line, words, workspace }: {
+  path: string;
+  /** If it is known. */
+  line: number | undefined;
+  /** What to go to in this line. */
+  words: string;
+  workspace: Workspace;
+}) {
   return (
-    <button type="button" className="link" onClick={() => void workspace.open(path, { line, words: name })}>
-      {path}{definition && `, line ${String(line)}`}
+    <button type="button" className="link place" onClick={() => void workspace.open(path, { line: line ?? 1, words })}>
+      <span>{path}</span>{line !== undefined && <span>, line {line.toLocaleString()}</span>}
     </button>
   );
 }

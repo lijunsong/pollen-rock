@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentPreviewResult, TagDetails, Use, Value } from '../protocol/messages';
 import { DraftRunner } from '../core/draft';
 import { EXAMPLE, onlyExample, withBase } from '../core/page';
@@ -6,7 +6,7 @@ import { joinPath } from '../core/paths';
 import type { Tag } from '../core/tags';
 import { formatValue, toHtml } from '../core/values';
 import type { Workspace } from '../core/workspace';
-import { Choice, DefinitionLink, Source } from './controls';
+import { Choice, DefinitionLink, PlaceLink, Source } from './controls';
 import { Uses } from './Uses';
 import { useStore } from './useStore';
 
@@ -88,22 +88,20 @@ export function TagList({ workspace }: { workspace: Workspace }) {
   );
 }
 
-/** What is at hand. `line` is null if it is written nowhere, because the tag is not used yet. */
-type Picked = Omit<Use, 'line'> & { readonly line: number | null };
+/** Without a line, it is written nowhere, because the tag is not used yet. */
+type AtHand = Omit<Use, 'line'> & { readonly line?: number };
 
 function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails; workspace: Workspace }) {
   const { index } = useStore(workspace.library.state);
   const { name, uses } = tag;
   const { definition } = details;
-  const usualPath = details.forms[0]?.path ?? joinPath(tag.scopes[0] ?? '', 'pollen.rkt');
+  const first = details.forms[0]?.first[0];
+  const usualPath = first?.path ?? joinPath(tag.scopes[0] ?? '', 'pollen.rkt');
   const { commandChar } = index.setupFor(usualPath);
   const [picked, setPicked] = useState<Use | null>(null);
-  /** The first in the list, until one is picked. */
-  const [first, setFirst] = useState<Use | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const pick = useCallback((use: Use) => { setPicked(use); setTyped(null); }, []);
-  const shown = picked ?? first;
-  const none: Picked = { path: usualPath, line: null, source: `${commandChar}${name}{}` };
+  const shown = picked ?? first ?? null;
   return (
     <article className="tag">
       <header>
@@ -114,16 +112,14 @@ function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails
           : <p>Defined in <DefinitionLink tag={tag} definition={definition} workspace={workspace} /></p>}
         {definition && <DefinitionSource source={definition.source} />}
       </header>
-      {(shown ?? uses === 0) && (
-        <Bench
-          picked={shown ?? none} typed={typed} workspace={workspace}
-          // From now on it is this one, also if another comes to be the first
-          onType={(text) => { setPicked(shown); setTyped(text); }}
-        />
-      )}
+      <Bench
+        atHand={shown ?? { path: usualPath, source: `${commandChar}${name}{}` }} typed={typed} workspace={workspace}
+        // From now on it is this one, also if another comes to be the first
+        onType={(text) => { setPicked(shown); setTyped(text); }}
+      />
       {uses === 0
         ? <h2>Not used yet</h2>
-        : <Uses tag={tag} details={details} picked={shown} onPick={pick} onFirst={setFirst} workspace={workspace} />}
+        : <Uses tag={tag} details={details} picked={shown} onPick={pick} workspace={workspace} />}
     </article>
   );
 }
@@ -148,8 +144,8 @@ function DefinitionSource({ source }: { source: string }) {
 }
 
 /** The use at hand and what it gives. Always at the same place and of the same size, so that the list stays where it is. */
-function Bench({ picked: { path, line, source }, typed, onType, workspace }: {
-  picked: Picked;
+function Bench({ atHand: { path, line, source }, typed, onType, workspace }: {
+  atHand: AtHand;
   /** Null as long as nobody has changed it. */
   typed: string | null;
   onType: (text: string | null) => void;
@@ -162,18 +158,14 @@ function Bench({ picked: { path, line, source }, typed, onType, workspace }: {
       <div>
         <header>
           <label htmlFor="attempt">Source</label>
-          {line !== null && (
-            <button type="button" className="link place" onClick={() => void workspace.open(path, { line, words: source })}>
-              <span>{path}</span><span>, line {line.toLocaleString()}</span>
-            </button>
-          )}
+          {line !== undefined && <PlaceLink path={path} line={line} words={source} workspace={workspace} />}
         </header>
         <textarea id="attempt" spellCheck={false} value={attempt} onChange={(event) => { onType(event.target.value); }} />
         {attempt === source
-          ? <p className="hint">Type to try a change.{line !== null && ' The file stays as it is.'}</p>
+          ? <p className="about">Type to try a change.{line !== undefined && ' The file stays as it is.'}</p>
           : (
             <p>
-              {line !== null && 'Changed here only. The file is as it was. '}
+              {line !== undefined && 'Changed here only. The file is as it was. '}
               <button type="button" className="link" onClick={() => { onType(null); }}>Put it back</button>
             </p>
           )}
@@ -202,24 +194,24 @@ function useDraft(workspace: Workspace, path: string, source: string): DocumentP
 }
 
 /** What a command from the file at `path` gives. */
-const DraftResult = memo(function DraftResult({ source, view, path, workspace }: {
+function DraftResult({ source, view, path, workspace }: {
   source: string;
   view: View;
   path: string;
   workspace: Workspace;
 }) {
   const result = useDraft(workspace, path, source);
-  if (!result) return <p className="result" role="status">Running…</p>;
+  if (!result) return <p role="status">Running…</p>;
   const { value, html, error } = result;
-  if (!value || html === null) return <pre className="result problem" role="alert">{error}</pre>;
+  if (!value || html === null) return <pre className="problem" role="alert">{error}</pre>;
   if (view === 'html' && isNothing(value)) return <Nothing />;
-  if (view !== 'page') return <pre className="result"><code>{describe(value, view)}</code></pre>;
+  if (view !== 'page') return <pre><code>{describe(value, view)}</code></pre>;
   return <ExampleFrame html={onlyExample(withBase(html, result.path))} />;
-});
+}
 
 /** A page can take a command out of its text, such as to show it in a heading. */
 function Nothing() {
-  return <p className="result">Shows nothing where it is written.</p>;
+  return <p>Shows nothing where it is written.</p>;
 }
 
 function isNothing(value: Value): boolean {
@@ -241,7 +233,6 @@ function ExampleFrame({ html }: { html: string }) {
   const result = (
     <iframe
       ref={frame}
-      className="result"
       data-ready={isReady}
       title="Result"
       srcDoc={html}

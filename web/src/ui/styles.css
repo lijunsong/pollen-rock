@@ -37,8 +37,8 @@ ul, ol { padding: 0; list-style: none; }
 :focus-visible { outline: 2px solid var(--leaf); outline-offset: 2px; }
 
 button { padding: 6px 12px; border: 0; border-radius: var(--round-small); background: none; cursor: pointer; transition: background var(--quick), color var(--quick), scale var(--quick); }
-button:active:not(:disabled, .link, .edge, .entry, [role='tab']) { scale: .96; }
-button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+button:active:not(:disabled, .link, .edge, .entry, .pick, [role='tab']) { scale: .96; }
+button:hover:not(:disabled, .pick) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 button:disabled { opacity: .5; cursor: default; }
 button.outlined { border: 1px solid var(--line); background: var(--panel); font-weight: 600; }
 button.primary { padding: 10px 18px; background: var(--leaf); color: var(--onleaf); font-weight: 600; }
@@ -334,20 +334,21 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 [aria-label='Tags'] .entry .stem { font-weight: 600; }
 .tags { flex: 1; min-height: 0; display: grid; }
 .count { color: var(--soft); font-variant-numeric: tabular-nums; }
-.tag { overflow: auto; padding: 0 40px 64px; animation: rise var(--settle); }
+.tag { --measure: 1060px; overflow: auto; padding: 0 40px 64px; animation: rise var(--settle); }
 .tag > header { padding-top: 16px; } /* not on what scrolls, or the list would show above the bench */
-.tag > * { max-width: 1060px; }
+.tag > * { max-width: var(--measure); }
 .tag h1 { font-size: 1.875rem; font-weight: 700; letter-spacing: -.01em; }
 .tag h2 { font-size: 1.125rem; font-weight: 600; }
 .tag p { color: var(--soft); }
 .tag .note { margin-top: 4px; color: var(--ink); font-size: 1rem; }
 .tag > header > p { margin-top: 12px; }
 .definition { overflow: auto; margin: 6px 0 4px; line-height: 1.6; }
-/* What is picked in the list shows here, so it stays in sight while one goes through the list. It and what is under it
-   are as wide as the text and 16px more on both sides, so that what is in them is in line with the text. */
+/* Wider than the text, so that what is in them is in line with it */
+.tag > :is(.bench, .uses) { max-width: calc(var(--measure) + 32px); margin-inline: -16px; }
+/* What is picked in the list shows here, so it stays in sight while one goes through the list */
 .bench {
   position: sticky; z-index: 1; top: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px;
-  max-width: 1092px !important; margin: 28px -16px 0; padding: 12px 16px 14px; background: var(--ground);
+  margin-top: 28px; padding: 12px 16px 14px; background: var(--ground);
 }
 .bench header { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 8px; }
 .bench :is(label, h2) { font-size: 1em; font-weight: 600; }
@@ -355,10 +356,9 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .bench .choice > ::before { background: var(--raise); }
 .bench .choice button { padding: 5px 9px; }
 .bench .place { display: flex; min-width: 0; font-size: var(--small); }
-.place > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.place > :last-child { flex: none; white-space: pre; }
+.bench .place > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench .place > :last-child { flex: none; white-space: pre; }
 .bench p { min-height: 1.45em; margin-top: 6px; font-size: var(--small); }
-.bench .hint { padding: 0; }
 .bench ~ h2 { margin-top: 28px; }
 /* As high as each other and always the same, or the list would jump */
 .bench :is(textarea, .output) { display: block; height: 154px; line-height: 1.6; }
@@ -372,10 +372,10 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 
 .uses-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 28px; margin: 28px 0 8px; }
 .uses-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; color: var(--soft); }
-.uses-head .choice { display: flex; flex-wrap: wrap; }
+.uses-head .choice { flex-wrap: wrap; }
 .uses-head [aria-pressed='true'] { color: var(--ink); }
 .uses-head + p { margin-bottom: 8px; }
-.uses { width: calc(100% + 32px); max-width: 1092px !important; margin: 0 -16px; border-collapse: collapse; table-layout: fixed; }
+.uses { width: calc(100% + 32px); border-collapse: collapse; table-layout: fixed; }
 .uses :is(th, td) { overflow: hidden; padding: 6px 24px 6px 0; line-height: 22px; text-align: left; vertical-align: top; text-overflow: ellipsis; white-space: nowrap; }
 .uses :is(th, td):first-child { padding-left: 16px; }
 .uses :is(th, td):last-child { padding-right: 16px; }
@@ -398,7 +398,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .use:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .use[data-picked='true'] { background: var(--dust); }
 .use:has(.pick:focus-visible) { outline: 2px solid var(--leaf); outline-offset: -2px; }
-.use .pick { display: block; overflow: hidden; width: 100%; min-height: 22px; padding: 0; outline: none; background: none !important; text-align: left; text-overflow: ellipsis; scale: none !important; }
+.use .pick { display: block; overflow: hidden; width: 100%; min-height: 22px; padding: 0; outline: none; text-align: left; text-overflow: ellipsis; }
 .use .given { display: flex; gap: 12px; }
 .use .given .pick { width: auto; }
 .use em { color: var(--note); }
@@ -520,7 +520,7 @@ dialog form > footer button { font-weight: 600; }
   .bench { order: 1; top: auto; bottom: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 16px; padding: 8px 16px 12px; }
   .bench header { margin-bottom: 4px; }
   .bench :is(textarea, .output) { height: 78px; }
-  .bench .hint { display: none; }
+  .bench .about { display: none; }
   /* A row has the arguments below each other, with their names, since there are no headings */
   .uses, .uses tbody { display: block; }
   .uses thead { display: none; }

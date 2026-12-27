@@ -22,6 +22,11 @@
 
 (provide rpc-handler)
 
+;; Whether it is an object with these fields and no others
+(define/contract (has-exactly? v fields)
+  (-> any/c (listof symbol?) boolean?)
+  (and (hash? v) (equal? (list->set (hash-keys v)) (list->set fields))))
+
 ;; Checks of parameters: each returns the value, or fails.
 
 (define/contract (check-path v)
@@ -53,10 +58,9 @@
 ;; OfForm or OfValue in protocol/schema.json
 (define/contract (check-only v)
   (-> any/c only/c)
-  (define keys (and (hash? v) (list->set (hash-keys v))))
   (cond [(not v) #f]
-        [(equal? keys (set 'form)) (list 'form (check-string (hash-ref v 'form)))]
-        [(equal? keys (set 'argument 'source)) (list 'value (check-string (hash-ref v 'argument)) (check-string (hash-ref v 'source)))]
+        [(has-exactly? v '(form)) (list 'form (check-string (hash-ref v 'form)))]
+        [(has-exactly? v '(argument value)) (list 'value (check-string (hash-ref v 'argument)) (check-string (hash-ref v 'value)))]
         [else (fail 'bad_request "expected a form, a value or null: ~s" v)]))
 
 (define/contract (check-string-or-null v)
@@ -91,7 +95,7 @@
 ;; OpenDocument in protocol/schema.json
 (define/contract (check-document v)
   (-> any/c (list/c project-path/c (or/c target/c #f) boolean?))
-  (unless (and (hash? v) (equal? (list->set (hash-keys v)) (set 'path 'target 'build)))
+  (unless (has-exactly? v '(path target build))
     (fail 'bad_request "expected a document: ~s" v))
   (list (check-path (hash-ref v 'path)) (check-target (hash-ref v 'target)) (check-boolean (hash-ref v 'build))))
 
@@ -153,7 +157,7 @@
   (-> string? jsexpr? (or/c jsexpr? procedure?))
   (define found (hash-ref methods method (λ () (fail 'not_found "no such method: ~a" method))))
   (define-values (run expected) (values (car found) (cdr found)))
-  (unless (and (hash? params) (equal? (list->set (hash-keys params)) (list->set (map car expected))))
+  (unless (has-exactly? params (map car expected))
     (fail 'bad_request "~a takes exactly: ~a" method (map car expected)))
   (apply run (for/list ([(name check) (in-dict expected)])
                (check (hash-ref params name)))))

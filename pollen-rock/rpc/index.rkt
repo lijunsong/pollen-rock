@@ -307,12 +307,14 @@
                              'version (serial->version (tag-serial one)))))))
 
 ;; Each use of a tag, with the path of its file. By file, and there in the order of the text.
-(define/contract (uses-of an-index one)
-  (-> index? tag? (listof (cons/c string? use?)))
-  (for*/list ([path (sort (append-map (λ (group) (hash-keys (group-paths group))) (tag-groups one)) string<?)]
-              [use (facts-uses (entry-facts (hash-ref (index-files an-index) path)))]
-              #:when (string=? (use-name use) (tag-name one)))
-    (cons path use)))
+(define/contract (uses-of an-index id)
+  (-> index? string? (listof (cons/c string? use?)))
+  (define one (hash-ref (tags an-index) id #f))
+  (once an-index (list 'uses id)
+        (for*/list ([path (sort (append-map (λ (group) (hash-keys (group-paths group))) (if one (tag-groups one) '())) string<?)]
+                    [use (facts-uses (entry-facts (hash-ref (index-files an-index) path)))]
+                    #:when (string=? (use-name use) (tag-name one)))
+          (cons path use))))
 
 (define max-forms 50)
 (define max-values 12)
@@ -330,7 +332,7 @@
   (define one (hash-ref (tags an-index) id #f))
   (and one
        (once an-index (list 'details id)
-             (define uses (uses-of an-index one))
+             (define uses (uses-of an-index id))
              (define definition (tag-definition one))
              (hasheq 'files (for/sum ([group (tag-groups one)]) (hash-count (group-paths group)))
                      'definition
@@ -343,17 +345,22 @@
                                                    'name (param-name param)
                                                    'optional (param-optional? param))))
                          (json-null))
-                     'forms (forms-of uses)
+                     'forms (forms-of an-index id (positional-names (params-of one)))
                      'arguments (arguments-given one uses)))))
 
-;; Uses that give the same arguments, whatever their values, are one form. The most common first.
-(define/contract (forms-of uses)
-  (-> (listof (cons/c string? use?)) (listof jsexpr?))
-  (define forms (make-hash))
-  (for ([one (in-list uses)])
-    (hash-update! forms (form-key (use-arguments (cdr one))) (λ (others) (cons one others)) '()))
-  (define ordered (sort (hash->list forms) (λ (a b) (or (> (cadr a) (cadr b)) (and (= (cadr a) (cadr b)) (string<? (car a) (car b)))))
-                        #:key (λ (form) (list* (car form) (length (cdr form)) (cdr form))) #:cache-keys? #t))
+;; Uses that give the same arguments, whatever their values, are one form: its key -> its uses
+(define/contract (uses-by-form an-index id)
+  (-> index? string? hash?)
+  (once an-index (list 'forms id)
+        (for/fold ([forms (hash)]) ([found (in-list (reverse (uses-of an-index id)))])
+          (hash-update forms (form-key (use-arguments (cdr found))) (λ (others) (cons found others)) '()))))
+
+;; Form in protocol/schema.json. The most common first.
+(define/contract (forms-of an-index id positional)
+  (-> index? string? (listof string?) (listof jsexpr?))
+  (define ordered (sort (hash->list (uses-by-form an-index id))
+                        (λ (a b) (or (> (cadr a) (cadr b)) (and (= (cadr a) (cadr b)) (string<? (car a) (car b)))))
+                        #:key (λ (form) (list (car form) (length (cdr form)))) #:cache-keys? #t))
   (for/list ([form (if (> (length ordered) max-forms) (take ordered max-forms) ordered)])
     (define same (cdr form))
     ;; One of average length
@@ -361,38 +368,55 @@
                             #:key (λ (one) (list (car one) (string-length (use-source (cdr one))) (string-append (use-source (cdr one)) (car one))))
                             #:cache-keys? #t))
     (define example (list-ref by-length (quotient (length by-length) 2)))
-    (hasheq 'key (car form) 'uses (length same) 'path (car example) 'source (use-source (cdr example)))))
+    (hasheq 'key (car form)
+            'arguments (names-of (use-arguments (cdar same)) positional)
+            'uses (length same)
+            'source (use-source (cdr example))
+            'first (first-few same))))
 
 ;; Uses of a tag: Use in protocol/schema.json. The first `take` of those after `skip` others.
 (define/contract (tag-uses an-index id only skip take)
   (-> index? string? only/c exact-nonnegative-integer? take/c (listof jsexpr?))
-  (define one (hash-ref (tags an-index) id #f))
-  (define (all) (if one (uses-of an-index one) '()))
   (define uses
     (match only
-      [#f (once an-index (list 'uses id) (all))]
-      [(list 'form form)
-       (once an-index (list 'uses id form) (filter (λ (found) (string=? (form-key (use-arguments (cdr found))) form)) (all)))]
-      [(list 'value name source)
-       (filter (λ (found) (member source (map start-of (sources-given one (cdr found) name)))) (all))]))
+      [#f (uses-of an-index id)]
+      [(list 'form form) (hash-ref (uses-by-form an-index id) form '())]
+      [(list 'value name key)
+       (define found (findf (λ (given) (string=? (first given) key)) (values-given an-index id name)))
+       (if found (third found) '())]))
   (map use->jsexpr (next-few uses skip take)))
 
 ;; What a use of a tag gives to an argument. Nearly always one thing or nothing.
-(define/contract (given-by one use name)
-  (-> tag? use? string? (listof argument?))
+(define/contract (given-by use name positional)
+  (-> use? string? (listof string?) (listof argument?))
   (define arguments (use-arguments use))
-  (for/list ([argument (in-list arguments)]
-             [its-name (in-list (names-of arguments (positional-names (params-of one))))]
-             #:when (string=? its-name name))
+  (for/list ([argument (in-list arguments)] [its-name (in-list (names-of arguments positional))] #:when (string=? its-name name))
     argument))
 
-(define/contract (sources-given one use name)
-  (-> tag? use? string? (listof (or/c string? long?)))
-  (remove-duplicates (map argument-source (given-by one use name))))
+;; Each value that an argument was given, also long ones: its key, its text or the start of that, and
+;; its uses. The most common first. The same text is one value, whether it was given as a string, as
+;; code or in braces.
+(define/contract (values-given an-index id name)
+  (-> index? string? string? (listof (list/c string? string? (listof (cons/c string? use?)))))
+  (once an-index (list 'given id name)
+        (let ([positional (positional-of an-index id)])
+          (define given ; source -> uses
+            (for*/fold ([given (hash)]) ([found (in-list (reverse (uses-of an-index id)))]
+                                         [source (remove-duplicates (map argument-source (given-by (cdr found) name positional)))])
+              (hash-update given source (λ (others) (cons found others)) '())))
+          (sort (for/list ([(source uses) (in-hash given)])
+                  (if (long? source)
+                      (list (bytes->hex-string (long-digest source)) (long-start source) uses)
+                      (list source source uses)))
+                (λ (a b)
+                  (define-values (more fewer) (values (length (third a)) (length (third b))))
+                  (cond [(not (= more fewer)) (> more fewer)]
+                        [(not (string=? (second a) (second b))) (string<? (second a) (second b))]
+                        [else (use-before? (car (third a)) (car (third b)))]))))))
 
-(define/contract (start-of source)
-  (-> (or/c string? long?) string?)
-  (if (long? source) (long-start source) source))
+(define/contract (first-few uses)
+  (-> (listof (cons/c string? use?)) (listof jsexpr?))
+  (map use->jsexpr (next-few uses 0 max-first)))
 
 (define/contract (next-few items skip take)
   (-> list? exact-nonnegative-integer? take/c list?)
@@ -427,6 +451,12 @@
 (define/contract (params-of one)
   (-> tag? (listof param?))
   (if (tag-definition one) (definition-params (tag-definition one)) '()))
+
+;; None if there is no such tag
+(define/contract (positional-of an-index id)
+  (-> index? string? (listof string?))
+  (define one (hash-ref (tags an-index) id #f))
+  (if one (positional-names (params-of one)) '()))
 
 (define/contract (positional-names params)
   (-> (listof param?) (listof string?))
@@ -474,32 +504,17 @@
   (-> index? string? string? string? (listof jsexpr?))
   (define given ; kept, since each letter that is typed asks again
     (once an-index (list 'values id name)
-          (let ([one (hash-ref (tags an-index) id #f)])
-            (for*/fold ([given (hash)]) ([found (if one (uses-of an-index one) '())]
-                                         [argument (given-by one (cdr found) name)])
+          (let ([positional (positional-of an-index id)])
+            (for*/fold ([given (hash)]) ([found (in-list (uses-of an-index id))] [argument (given-by (cdr found) name positional)])
               (hash-update given (cons (argument-source argument) (argument-kind argument)) add1 0)))))
   (most-given given typed))
 
-;; Every value that an argument was given, also long ones: GivenValue in protocol/schema.json.
-;; The most common first, and of these the first `take` after `skip` others. The same text is one
-;; value, whether it was given as a string, as code or in braces.
+;; GivenValue in protocol/schema.json. The first `take` after `skip` others.
 (define/contract (tag-given an-index id name skip take)
   (-> index? string? string? exact-nonnegative-integer? take/c (listof jsexpr?))
-  (define ordered
-    (once an-index (list 'given id name)
-          (let ([one (hash-ref (tags an-index) id #f)])
-            (define given ; source -> uses, the last first
-              (for*/fold ([given (hash)]) ([found (if one (uses-of an-index one) '())]
-                                           [source (sources-given one (cdr found) name)])
-                (hash-update given source (λ (others) (cons found others)) '())))
-            (sort (for/list ([(source uses) (in-hash given)]) (list (length uses) (start-of source) (reverse uses)))
-                  (λ (a b)
-                    (cond [(not (= (first a) (first b))) (> (first a) (first b))]
-                          [(not (string=? (second a) (second b))) (string<? (second a) (second b))]
-                          [else (use-before? (car (third a)) (car (third b)))]))))))
-  (for/list ([one (next-few ordered skip take)])
-    (match-define (list times source uses) one)
-    (hasheq 'source source 'uses times 'first (map use->jsexpr (next-few uses 0 max-first)))))
+  (for/list ([given (next-few (values-given an-index id name) skip take)])
+    (match-define (list key source uses) given)
+    (hasheq 'key key 'source source 'uses (length uses) 'first (first-few uses))))
 
 ;; Only to have an order when all else is the same
 (define/contract (use-before? a b)
@@ -560,6 +575,8 @@
    (check-equal? (hash-ref (hash-ref link 'definition) 'line) 3)
    (check-equal? (map (λ (form) (list (hash-ref form 'key) (hash-ref form 'uses) (hash-ref form 'source))) (hash-ref link 'forms))
                  '(("argument body" 2 "◊link[\"v\"]{two two}") ("#:class argument body" 1 "◊link[\"u\" #:class \"c\"]{one}")))
+   (check-equal? (for/list ([form (hash-ref link 'forms)]) (list (hash-ref form 'arguments) (map (λ (use) (hash-ref use 'path)) (hash-ref form 'first))))
+                 '((("url" "text") ("a.html.pm" "other/plain.html.pmd")) (("url" "#:class" "text") ("a.html.pm"))))
    (check-equal? (for/list ([a (hash-ref link 'arguments)])
                    (list (hash-ref a 'name) (hash-ref a 'optional) (hash-ref a 'uses) (hash-ref a 'distinct) (hash-ref (car (hash-ref a 'values)) 'source)))
                  '(("url" #f 3 2 "u") ("#:class" #t 1 1 "c") ("text" #t 3 2 "one")))
@@ -623,6 +640,9 @@
    (check-equal? (length listed) (hash-ref (car (hash-ref (tag-details many "#em") 'arguments)) 'distinct))
    (check-equal? (take-right listed 2) (list (list start 1 '(("a.html.pm" 2))) (list start 1 '(("a.html.pm" 3)))))
    (check-equal? (tag-values many "#em" "text" "x") '() "one cannot choose what is not all there")
+   (define alike (tag-given many "#em" "text" 30 20))
+   (check-equal? (for/list ([value alike]) (map (λ (use) (hash-ref use 'line)) (tag-uses many "#em" (list 'value "text" (hash-ref value 'key)) 0 20)))
+                 '((2) (3)))
    ;; Of a common one only the first uses are sent, and how it is written makes no difference
    (define common
      (index-all (hash "a.html.pm" (string-append* "#lang pollen\n◊em[\"x\"]\n◊em[x]\n" (for/list ([n 30]) "◊em{x}\n")))))
