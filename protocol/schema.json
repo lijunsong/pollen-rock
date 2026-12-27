@@ -362,7 +362,7 @@
       }
     },
     "Form": {
-      "description": "Uses that give the same arguments, whatever their values. tags.uses has all of them.",
+      "description": "Uses that give the same named arguments and as many others, whatever their values. tags.uses has all of them.",
       "type": "object",
       "additionalProperties": false,
       "required": ["key", "uses", "path", "source"],

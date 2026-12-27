@@ -46,10 +46,11 @@ export function namesOf(args: readonly Pick<Argument, 'keyword' | 'kind'>[], par
   });
 }
 
-/** The `key` of the Form in the protocol that a use has: the same for uses that give the same arguments, whatever their values. */
+/** The `key` of the Form in the protocol that a use has: the same for uses that give the same arguments,
+ * whatever their values. Whether one is a string or code makes no difference. `form-key` in index.rkt does the same. */
 export function formKeyOf(args: readonly Pick<Argument, 'keyword' | 'kind'>[]): string {
   const keywords = args.flatMap(({ keyword }) => keyword ?? []).sort();
-  return [...keywords, ...args.filter(({ keyword }) => keyword === null).map(({ kind }) => kind)].join(' ');
+  return [...keywords, ...args.filter(({ keyword }) => keyword === null).map(({ kind }) => (kind === 'body' ? 'body' : 'argument'))].join(' ');
 }
 
 /** One input of the form that shows a command. */
