@@ -790,6 +790,18 @@ test('leaves only the text when maximized, and brings the rest at the edges', as
   await expect(app.tabs).toHaveCount(0);
   await expect(app.rendered.locator('article')).toContainText('Hello');
 
+  // The handle is above the page, and not on it, where it could not be seen
+  const handle = app.page.getByRole('button', { name: 'Show open documents' });
+  await handle.hover();
+  await app.view('Output only').click();
+  await app.page.mouse.move(400, 400);
+  await expect(app.tabs).toHaveCount(0);
+  const [edge, page] = await Promise.all([handle.boundingBox(), app.page.locator('iframe[title="Rendered page"]').boundingBox()]);
+  expect(page?.y).toBeGreaterThanOrEqual((edge?.y ?? 0) + (edge?.height ?? Infinity));
+  await handle.hover();
+  await app.view('Side by side').click();
+  await app.page.mouse.move(400, 400);
+
   await app.page.getByRole('button', { name: 'Show files' }).hover();
   await app.file('features.html.pm').click();
   await app.page.mouse.move(600, 400);
