@@ -25,7 +25,9 @@
 (struct/contract argument ([keyword (or/c string? #f)] [kind (or/c 'string 'code 'body)] [source (or/c string? bytes?)])
                  #:transparent)
 ;; A command that calls `name`. `source` is all of it, but has "…" for a long body.
-(struct/contract use ([name string?] [source string?] [arguments (listof argument?)]) #:transparent)
+;; `line`: where it starts, from 1
+(struct/contract use ([name string?] [source string?] [arguments (listof argument?)] [line exact-positive-integer?])
+                 #:transparent)
 
 (struct/contract param ([kind (or/c 'keyword 'positional 'rest)] [name string?] [optional? boolean?]) #:transparent)
 ;; `note`: the comment right above it
@@ -96,18 +98,21 @@
   (-> string? char? (listof use?))
   (with-handlers ([exn:fail? (λ (_) (uses-in-broken text command-char))])
     (define document (reading-safely ((reader-for command-char) 'source (port-of text))))
-    (if (eof-object? document) '() (commands-in text 0 command-char document))))
+    (if (eof-object? document) '() (commands-in text 0 1 command-char document))))
 
 ;; One mistake must not hide a whole file, so then this reads command by command.
 ;; Each failure can take reading the rest of the file, so not too many of them.
 (define/contract (uses-in-broken text command-char)
   (-> string? char? (listof use?))
-  (let loop ([from 0] [failures 0] [found '()])
+  (define (line-breaks from to) (for/sum ([c (in-string text from to)] #:when (char=? c #\newline)) 1))
+  ;; `line`: that of `from`
+  (let loop ([from 0] [line 1] [failures 0] [found '()])
     (define at (and (< failures 50)
                     (for/first ([i (in-range from (string-length text))] #:when (char=? (string-ref text i) command-char)) i)))
+    (define (go-on next failures found) (loop next (+ line (line-breaks from next)) failures found))
     (cond
       [(not at) (append* (reverse found))]
-      [(regexp-match-positions #rx"^;[^{\n][^\n]*" text (add1 at)) => (λ (m) (loop (cdar m) failures found))] ; a comment
+      [(regexp-match-positions #rx"^;[^{\n][^\n]*" text (add1 at)) => (λ (m) (go-on (cdar m) failures found))] ; a comment
       [else
        (define in (port-of (substring text at)))
        (define command
@@ -116,12 +121,13 @@
             (parameterize ([current-readtable (readtable-for command-char)]) (read-syntax 'source in)))))
        (define-values (_line _column next) (port-next-location in))
        (if (syntax? command)
-           (loop (max (add1 at) (+ at (sub1 next))) failures (cons (commands-in text at command-char command) found))
-           (loop (add1 at) (add1 failures) found))])))
+           (go-on (max (add1 at) (+ at (sub1 next))) failures
+                  (cons (commands-in text at (+ line (line-breaks from at)) command-char command) found))
+           (go-on (add1 at) (add1 failures) found))])))
 
-;; The commands in what was read, outer ones first. `offset`: where in the text reading began.
-(define/contract (commands-in text offset command-char read)
-  (-> string? exact-nonnegative-integer? char? any/c (listof use?))
+;; The commands in what was read, outer ones first. `offset` and `line`: where in the text reading began.
+(define/contract (commands-in text offset line command-char read)
+  (-> string? exact-nonnegative-integer? exact-positive-integer? char? any/c (listof use?))
   (define found '())
   (let loop ([v read])
     (define e (if (syntax? v) (syntax-e v) v))
@@ -129,7 +135,7 @@
       (match (syntax-property v 'scribble)
         [(list 'form datums body)
          #:when (or datums body) ; or else it is Racket code, as in ◊(f x)
-         (define one (and (pair? e) (use-of text offset command-char v e (or datums 0) body)))
+         (define one (and (pair? e) (use-of text offset line command-char v e (or datums 0) body)))
          (when one (set! found (cons one found)))]
         [_ (void)]))
     (cond [(pair? e) (loop (car e)) (loop (cdr e))]
@@ -140,8 +146,8 @@
 ;; Names, and not Racket code such as ◊(f x){y}
 (define tag-name #px"^[^\\s()\\[\\]{}\"'`,;#|\\d][^\\s()\\[\\]{}\"'`,;|]*$")
 
-(define/contract (use-of text offset command-char stx parts datums body)
-  (-> string? exact-nonnegative-integer? char? syntax? pair? exact-nonnegative-integer? any/c (or/c use? #f))
+(define/contract (use-of text offset line command-char stx parts datums body)
+  (-> string? exact-nonnegative-integer? exact-positive-integer? char? syntax? pair? exact-nonnegative-integer? any/c (or/c use? #f))
   (define head (if (syntax? (car parts)) (syntax-e (car parts)) (car parts)))
   (define name (and (symbol? head) (symbol->string head)))
   (define-values (from to) (extent offset stx))
@@ -162,7 +168,8 @@
      (use (short name)
           (string->immutable-string source)
           (append (arguments-of text offset given command-char)
-                  (if content (list (argument #f 'body (value (substring text (car content) (cdr content))))) '())))]))
+                  (if content (list (argument #f 'body (value (substring text (car content) (cdr content))))) '()))
+          (+ line (sub1 (syntax-line stx))))]))
 
 ;; Where it starts and ends, or two times #f
 (define/contract (extent offset stx)
@@ -358,6 +365,12 @@
   (test-case
    "a mistake hides one command only"
    (check-equal? (map car (summary "◊a{1} ◊b{ ◊c{2} ◊d[)] ◊; it's \"\n◊e{3}")) '("◊a{1}" "◊c{2}" "◊e{3}")))
+
+  (test-case
+   "the line of each command, also after a mistake"
+   (define (lines text) (map (λ (one) (list (use-name one) (use-line one))) (facts-uses (analyse "a.html.pm" text #\◊))))
+   (check-equal? (lines "#lang pollen\n◊a{x\n◊b{y}}\r\n\r\n◊c{} ◊d{}") '(("a" 2) ("b" 3) ("c" 5) ("d" 5)))
+   (check-equal? (lines "◊a{\n1}\n◊; it's\n◊b{ ◊c{2\n}\n◊d[)]\n◊e{\n◊f{}}") '(("a" 1) ("c" 4) ("e" 7) ("f" 8))))
 
   (test-case
    "long bodies are cut out"

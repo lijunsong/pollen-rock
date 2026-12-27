@@ -42,6 +42,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       sync.ts, api.ts           what the server knows, over broken connections; its methods
       document.ts               an open file: saving it, and what came of running it
       tags.ts, library.ts       the tags, and the details of those that were asked for
+      listing.ts                a long list, of which the server sends the next few when asked
       help.ts, draft.ts         what to suggest while typing, and running it
       languages.ts, paths.ts    what each file is written in, and its output
       headings.ts               which tags make headings, which are bold while writing
@@ -300,6 +301,11 @@ Pollen itself uses. It was in the browser before, which therefore needed every s
 - The index changes a file at a time. A test makes 400 random changes and compares it after each
   with one that was made from nothing.
 
+- Details have one example of each form, and never all uses, of which there can be thousands.
+  Who wants to see those gets 20 at a time (`tags.uses`), with their files and lines.
+- Each line written above a use moves it. That alone does not give a tag another version, or
+  each save would send the details of most tags again.
+
 Uses are grouped into *forms*: which arguments they have, not their values. The
 definitions are found by reading the Racket code, not running it. So a function
 made by a macro, or imported from a package, is known only by its uses.
@@ -491,7 +497,9 @@ What we tried, and why it is gone:
 **Show the data, next to what explains it.**
 
 - A tag is shown by its results. One row for each *different* form, with how often it
-  occurs: forty rows that look the same say less than one row and a "40".
+  occurs: forty rows that look the same say less than one row and a "40". Those who want to
+  see the forty can unfold them, by file, and go to each. They are only sources: to show what
+  each gives would run its whole page, and "Try this" does that for one.
 - On the Tags screen, a source and its result are side by side. Seeing the
   results as HTML or X-expression is one switch for all of them, so that they can be
   compared.

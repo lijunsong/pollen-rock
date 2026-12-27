@@ -50,6 +50,8 @@ export interface Protocol {
   NoParams: NoParams;
   TagsReadParams: TagsReadParams;
   TagsReadResult: TagsReadResult;
+  TagsUsesParams: TagsUsesParams;
+  TagsUsesResult: TagsUsesResult;
   TagsValuesParams: TagsValuesParams;
   TagsValuesResult: TagsValuesResult;
   FileReadParams: FileReadParams;
@@ -395,7 +397,7 @@ export interface Param {
   optional: boolean;
 }
 /**
- * Uses that give the same arguments, whatever their values.
+ * Uses that give the same arguments, whatever their values. tags.uses has all of them.
  */
 export interface Form {
   key: string;
@@ -432,6 +434,34 @@ export interface UsedValue {
   source: string;
   kind: "string" | "code" | "body";
   uses: number;
+}
+export interface TagsUsesParams {
+  id: string;
+  /**
+   * The "key" of a Form.
+   */
+  form: string;
+  /**
+   * How many the client has already.
+   */
+  skip: number;
+}
+/**
+ * The next few uses of this form, by file and in the order of the text. None if there are no more.
+ */
+export interface TagsUsesResult {
+  uses: Use[];
+}
+export interface Use {
+  path: Path;
+  /**
+   * Where it starts. The version of a tag stays the same when only this changes.
+   */
+  line: number;
+  /**
+   * A very long body is cut out.
+   */
+  source: string;
 }
 export interface TagsValuesParams {
   id: string;

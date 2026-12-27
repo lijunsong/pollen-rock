@@ -12,6 +12,7 @@ import {
   type Protocol,
   type SyncEvent,
   type TagDetails,
+  type Use,
   type UsedValue,
 } from '../protocol/messages';
 import { ApiError, ConnectionError } from './errors';
@@ -23,6 +24,8 @@ export interface Api {
   find(query: string, kind: ProjectFindParams['kind']): Promise<readonly string[]>;
   /** By id. Tags that are gone are left out. */
   tags(ids: readonly string[]): Promise<Readonly<Record<string, TagDetails>>>;
+  /** The next few uses of a tag in one form, after the first `skip`. */
+  uses(id: string, form: string, skip: number): Promise<readonly Use[]>;
   /** The most common of all values that an argument was given and that contain what was typed. */
   values(id: string, argument: string, typed: string): Promise<readonly UsedValue[]>;
   /** The content is null if the file is still at the `known` version. */
@@ -49,7 +52,7 @@ export interface Api {
 /** Longer than the server lets anything take. A connection that is dead does not say so. */
 const TIME_LIMIT = 45_000;
 /** Those that can be asked again if the answer is lost, as nothing changes. A lost one is noticed sooner. */
-const READING: ReadonlySet<keyof Methods> = new Set(['project.find', 'tags.read', 'tags.values', 'file.read']);
+const READING: ReadonlySet<keyof Methods> = new Set(['project.find', 'tags.read', 'tags.uses', 'tags.values', 'file.read']);
 const READING_TIME_LIMIT = 15_000;
 const PAUSES = [100, 500, 2000];
 
@@ -68,6 +71,10 @@ export class HttpApi implements Api {
 
   async tags(ids: readonly string[]): Promise<Readonly<Record<string, TagDetails>>> {
     return (await this.#call('tags.read', { ids: [...ids] }, 'TagsReadResult')).tags;
+  }
+
+  async uses(id: string, form: string, skip: number): Promise<readonly Use[]> {
+    return (await this.#call('tags.uses', { id, form, skip }, 'TagsUsesResult')).uses;
   }
 
   async values(id: string, argument: string, typed: string): Promise<readonly UsedValue[]> {

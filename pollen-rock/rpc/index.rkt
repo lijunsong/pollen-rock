@@ -28,6 +28,7 @@
          page-like
          tag-summaries
          tag-details
+         tag-uses
          tag-values)
 
 ;; `version`: of the contents. `home`: the directory of its pollen.rkt, or #f.
@@ -75,7 +76,7 @@
       (when (or moved? (not (hash-has-key? after name))) (count! (entry-home was) name path (length uses) 0)))
     (for ([(name uses) (in-hash after)])
       (define earlier (if moved? '() (hash-ref before name '())))
-      (unless (equal? uses earlier) (count! (entry-home new) name path (length earlier) (length uses)))))
+      (unless (same-uses? uses earlier) (count! (entry-home new) name path (length earlier) (length uses)))))
 
   ;; -> (list path home char version facts), without facts if they are still right. It
   ;; only reads, since several threads do this at once.
@@ -139,6 +140,14 @@
   (-> list? hash?)
   (for/fold ([found (hash)]) ([one (in-list uses)])
     (hash-update found (use-name one) (λ (others) (cons one others)) '())))
+
+;; Whether nothing but their lines differs. Those change with every line written above, which is
+;; no news about a tag.
+(define/contract (same-uses? some others)
+  (-> (listof use?) (listof use?) boolean?)
+  (and (= (length some) (length others))
+       (for/and ([one (in-list some)] [other (in-list others)])
+         (and (equal? (use-source one) (use-source other)) (equal? (use-arguments one) (use-arguments other))))))
 
 (define/contract (index-version an-index path)
   (-> index? string? (or/c string? #f))
@@ -293,17 +302,17 @@
                              'scopes (sort (tag-scopes one) string<?)
                              'version (serial->version (tag-serial one)))))))
 
-;; Each use of a tag, with the path of its file
+;; Each use of a tag, with the path of its file. By file, and there in the order of the text.
 (define/contract (uses-of an-index one)
   (-> index? tag? (listof (cons/c string? use?)))
-  (for*/list ([group (tag-groups one)]
-              [path (sort (hash-keys (group-paths group)) string<?)]
+  (for*/list ([path (sort (append-map (λ (group) (hash-keys (group-paths group))) (tag-groups one)) string<?)]
               [use (facts-uses (entry-facts (hash-ref (index-files an-index) path)))]
               #:when (string=? (use-name use) (tag-name one)))
     (cons path use)))
 
 (define max-forms 50)
 (define max-values 12)
+(define max-uses 20)
 
 ;; TagDetails in protocol/schema.json, or #f if there is no such tag
 (define/contract (tag-details an-index id)
@@ -343,6 +352,18 @@
                             #:cache-keys? #t))
     (define example (list-ref by-length (quotient (length by-length) 2)))
     (hasheq 'key (car form) 'uses (length same) 'path (car example) 'source (use-source (cdr example)))))
+
+;; The uses of a tag that have a form: Use in protocol/schema.json. The first of those after `skip` others.
+(define/contract (tag-uses an-index id form skip)
+  (-> index? string? string? exact-nonnegative-integer? (listof jsexpr?))
+  (define one (hash-ref (tags an-index) id #f))
+  (define uses
+    (if one
+        (once an-index (list 'uses id form)
+              (filter (λ (found) (string=? (form-key (use-arguments (cdr found))) form)) (uses-of an-index one)))
+        '()))
+  (for/list ([found (in-list (list-tail uses (min skip (length uses))))] [_ (in-range max-uses)])
+    (hasheq 'path (car found) 'line (use-line (cdr found)) 'source (use-source (cdr found)))))
 
 (define/contract (form-key arguments)
   (-> (listof argument?) string?)
@@ -439,6 +460,7 @@
     (define summaries (tag-summaries an-index version))
     (list (for/hash ([(id summary) summaries]) (values id (hash-remove summary 'version)))
           (for/hash ([id (hash-keys summaries)]) (values id (tag-details an-index id)))
+          (for/hash ([id (hash-keys summaries)]) (values id (tag-uses an-index id "body" 0)))
           (index-setups an-index)
           (named-templates an-index)
           (code-version an-index)
@@ -482,6 +504,20 @@
    (check-false (tag-details all "#nothing")))
 
   (test-case
+   "every use of a form, by file and line, a part at a time"
+   (define (places uses) (map (λ (use) (list (hash-ref use 'path) (hash-ref use 'line) (hash-ref use 'source))) uses))
+   (check-equal? (places (tag-uses all "pollen.rkt#link" "string body" 0))
+                 '(("a.html.pm" 2 "◊link[\"v\"]{two two}") ("other/plain.html.pmd" 2 "◊link[\"u\"]{one}")))
+   (check-equal? (places (tag-uses all "pollen.rkt#link" "string body" 1)) '(("other/plain.html.pmd" 2 "◊link[\"u\"]{one}")))
+   (check-equal? (tag-uses all "pollen.rkt#link" "string body" 9) '())
+   (check-equal? (tag-uses all "pollen.rkt#link" "code" 0) '())
+   (check-equal? (tag-uses all "#nothing" "body" 0) '())
+   (define many (index-all (hash "a.html.pm" (string-append* "#lang pollen\n" (for/list ([n 50]) (format "◊em{~a}\n" n))))))
+   (define parts (for/list ([skip '(0 20 40 60)]) (tag-uses many "#em" "body" skip)))
+   (check-equal? (map length parts) '(20 20 10 0))
+   (check-equal? (map (λ (use) (hash-ref use 'line)) (append* parts)) (range 2 52)))
+
+  (test-case
    "values that contain what was typed"
    (define (sources typed) (map (λ (value) (hash-ref value 'source)) (tag-values all "pollen.rkt#link" "url" typed)))
    (check-equal? (sources "") '("u" "v"))
@@ -517,6 +553,7 @@
      (define new (index-update all (list path) (reading (hash-set site path text))))
      (sort (for/list ([(id version) (versions new)] #:unless (equal? version (hash-ref (versions all) id #f))) id) string<?))
    (check-equal? (changed-by "a.html.pm" (string-append (hash-ref site "a.html.pm") " words")) '())
+   (check-equal? (changed-by "a.html.pm" (string-replace (hash-ref site "a.html.pm") "pollen\n" "pollen\n\nwords\n")) '())
    (check-equal? (changed-by "a.html.pm" (string-append (hash-ref site "a.html.pm") " ◊em{2}")) '("#em"))
    (check-equal? (changed-by "more.rkt" "#lang racket/base\n(define (unused a . x) 1)") '("more.rkt#unused")))
 

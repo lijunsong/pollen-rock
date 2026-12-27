@@ -100,6 +100,12 @@ class App {
     await this.page.getByRole('button', { name: 'Tags', exact: true }).click();
   }
 
+  async openTag(name: string) {
+    const list = this.page.getByRole('navigation', { name: 'Tags' });
+    if (await list.count() === 0) await this.showTags();
+    await list.getByRole('button', { name: new RegExp(`^${name}\\b`) }).click();
+  }
+
   /** Clicks on a piece of text in the editor. */
   async clickOn(text: string, nth = 0) {
     await this.editor.getByText(text, { exact: true }).nth(nth).click();
@@ -331,6 +337,41 @@ test('shows every way a tag is written, next to its result', async ({ app, serve
 
   await app.page.getByRole('button', { name: /^pollen.rkt, line/ }).click();
   await expect(app.editor).toContainText('small project for the tests');
+});
+
+test('lists every use of a tag when asked, and goes to each', async ({ app, server }) => {
+  const notes = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `◊note{number ${String(from + i)}}\n`).join('');
+  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes(0, 22)}`);
+  await writeFile(join(server.root, 'notes', 'more.html.pm'), `#lang pollen\n\n${notes(22, 25)}◊note{number 3}\n`);
+  await app.lookAgain();
+  await app.file('notes').click();
+  await expect(app.file('more.html.pm')).toBeVisible();
+  await app.openTag('note');
+  const main = app.page.getByRole('main');
+  const all = main.getByRole('button', { name: 'Show all 28' }); // with the two of features.html.pm
+  await expect(all).toHaveAttribute('aria-expanded', 'false');
+  await all.click();
+  await expect(main.getByRole('listitem')).toHaveCount(20);
+  await main.getByRole('button', { name: 'Show more' }).click();
+  await expect(main.getByRole('listitem')).toHaveCount(28);
+  await expect(main.getByRole('button', { name: 'Show more' })).toHaveCount(0);
+  expect(await main.getByRole('heading', { level: 3 }).allTextContents()).toEqual(['features.html.pm', 'many.html.pm', 'notes/more.html.pm']);
+
+  const third = main.getByRole('listitem').filter({ hasText: 'number 3}' });
+  await third.first().getByRole('button', { name: 'Try this' }).click();
+  await expect(app.page.getByRole('textbox', { name: 'Try it' })).toHaveValue('◊note{number 3}');
+  await expect(third.getByRole('button', { name: 'Try this' })).toHaveCount(0);
+
+  await main.getByRole('region', { name: 'notes/more.html.pm' }).getByRole('button', { name: 'line 6' }).click();
+  await expect(app.tab('more.html.pm')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.editor).toBeFocused();
+  await app.page.keyboard.type('Here'); // in place of what it went to
+  await expect(app.editor).toContainText('◊note{number 24}Here');
+
+  await app.openTag('note');
+  await main.getByRole('button', { name: /^Show all/ }).click();
+  await main.getByRole('button', { name: 'Show less' }).click();
+  await expect(main.getByRole('listitem')).toHaveCount(0);
 });
 
 test('tells the values of a tag from how often each was given', async ({ app, server }) => {

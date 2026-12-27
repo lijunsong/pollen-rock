@@ -438,6 +438,15 @@ describe('tags', () => {
     expect(await api.values('pollen.rkt#link', argument?.name ?? '', 'example.')).toEqual([{ source: 'https://example.org', kind: 'string', uses: 1 }]);
   });
 
+  it('are listed with every use, by file and line', async () => {
+    const form = (await api.tags(['pollen.rkt#note']))['pollen.rkt#note']?.forms[0];
+    expect(form).toMatchObject({ key: 'body', uses: 2 });
+    const uses = await api.uses('pollen.rkt#note', 'body', 0);
+    expect(uses).toEqual(['◊note{a}', '◊note{b}'].map((source) => ({ path: 'features.html.pm', line: 6, source })));
+    expect(await api.uses('pollen.rkt#note', 'body', 1)).toEqual(uses.slice(1));
+    expect(await api.uses('pollen.rkt#note', 'body', 2)).toEqual([]);
+  });
+
   it('and files are found by name', async () => {
     expect(await api.find('index', 'file')).toEqual(['index.html.pm']); // but not index.html, which is made from it
     expect(await api.find('', 'directory')).toEqual(expect.arrayContaining(['at', 'notes']));
