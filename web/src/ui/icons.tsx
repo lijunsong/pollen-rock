@@ -35,3 +35,15 @@ export function Icon({ name }: { name: IconName }): ReactNode {
     </svg>
   );
 }
+
+/** The nib of a pen, as in the old editor. */
+export function Logo() {
+  const half = 'M61 3C57.500 16 29 63.500 29 63.500S35.300 62.900 40.700 88.100 44.900 119 44.900 119H61Z';
+  return (
+    <svg className="nib" viewBox="-2 -2 129 129" width="112" height="112" aria-hidden="true">
+      <circle cx="62.500" cy="62.500" r="62.500" />
+      <path d={half} />
+      <path d={half} transform="matrix(-1 0 0 1 125 0)" />
+    </svg>
+  );
+}
