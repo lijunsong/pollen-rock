@@ -299,8 +299,10 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
 - Two more things can go, each on its own, and both are remembered. "Focus on
   paragraph" dims the text around the cursor. "Maximize editing area" takes the side
   bar and the tabs away. They come in front of the text when the mouse goes to the edge
-  of the window, so that nothing moves, and leave with it. Whether the page is shown is
-  a separate question, with the same buttons as always.
+  of the window, so that nothing moves, and leave with it. A handle at each edge says so.
+  It is always there, also while someone types, and the one at the top is never on the
+  page, which can have any colour. Whether the page is shown is a separate question, with
+  the same buttons as always.
 
 **The document is the text of the file, always.** Every character of it is there, and
 typing changes that character. A page is still a program, with several tags in a line,
