@@ -136,6 +136,34 @@ describe('the connection', () => {
     expect(lines[0]?.isAborted).toBe(false); // which would cost a new connection
   });
 
+  it('has directories read when they are unfolded, until that was answered', async () => {
+    lines[0]?.send(event('1', { complete: true }));
+    await wait();
+    const opened = () => lines.at(-1)?.params.opened;
+    expect(opened()).toEqual([]); // the server looks at everything anyway
+    sync.look({ directories: ['', 'a'], documents: [] });
+    await wait();
+    expect(opened()).toEqual(['a']);
+    lines.at(-1)?.send(new ConnectionError());
+    await wait(100);
+    expect(opened()).toEqual(['a']);
+    sync.readAgain('');
+    await wait();
+    expect(opened()).toEqual(['a', '']);
+    lines.at(-1)?.send(event('2'));
+    await wait();
+    const { length } = lines;
+    lines.at(-1)?.send(new ConnectionError());
+    await wait(100);
+    expect(opened()).toEqual([]); // coming back costs nothing
+    expect(lines).toHaveLength(length + 1);
+    sync.look({ directories: [''], documents: [] });
+    await wait();
+    sync.look({ directories: ['', 'a'], documents: [] });
+    await wait();
+    expect(opened()).toEqual(['a']); // again
+  });
+
   it('looks at something else also while it cannot reach the server', async () => {
     lines[0]?.send(new ConnectionError());
     await wait(10);

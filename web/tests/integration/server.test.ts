@@ -153,9 +153,12 @@ describe('files', () => {
       await expect(write(path, 'x')).rejects.toEqual(failure('bad_request'));
       await expect(api.build(path)).rejects.toEqual(failure('bad_request'));
       const follow = (params: Partial<ProjectSyncParams>) =>
-        api.sync({ client: 'x', have: null, directories: [], documents: [], ...params }, new AbortController().signal)[Symbol.asyncIterator]().next();
+        api.sync({ client: 'x', have: null, directories: [], opened: [], documents: [], ...params }, new AbortController().signal)[Symbol.asyncIterator]().next();
       await expect(follow({ documents: [{ path, target: null, build: true }] })).rejects.toEqual(failure('bad_request'));
-      if (path !== '') await expect(follow({ directories: [path] })).rejects.toEqual(failure('bad_request'));
+      if (path !== '') {
+        await expect(follow({ directories: [path] })).rejects.toEqual(failure('bad_request'));
+        await expect(follow({ opened: [path] })).rejects.toEqual(failure('bad_request'));
+      }
       await expect(api.createDirectory(path)).rejects.toEqual(failure('bad_request'));
       await expect(api.delete(path, true)).rejects.toEqual(failure('bad_request'));
       await expect(api.move(path, 'inside', true)).rejects.toEqual(failure('bad_request'));
@@ -377,29 +380,38 @@ describe('document.build', () => {
 });
 
 describe('project.sync', () => {
-  it('tells of changes, whoever makes them', async () => {
-    const seen: (string | undefined)[] = [];
-    let last: string | undefined;
-    await until({ directories: ['notes'], documents: [{ path: 'notes/watched.txt', target: null, build: false }] }, ({ files, directories }) => {
-      const now = files.get('notes/watched.txt')?.version;
-      expect(directories.get('notes')?.has('watched.txt')).toBe(now !== undefined);
-      if (seen.length > 0 && now === last) return false;
-      last = now;
-      seen.push(now);
-      const path = join(server.root, 'notes/watched.txt');
-      if (seen.length === 1) void writeFile(path, 'one');
-      if (seen.length === 2) void writeFile(path, 'two'); // of the same length, and within the same second
-      if (seen.length === 3) void api.delete('notes/watched.txt', false);
-      return seen.length === 4;
-    });
-    expect(new Set(seen).size).toBe(3);
-    expect(seen.at(-1)).toBeUndefined();
+  it('tells of changes made here at once, and of others when it looks', async () => {
+    const path = 'notes/watched.txt';
+    const sync = new ProjectSync(api);
+    const page = new AbortController();
+    const documents = [{ path, target: null, build: false }];
+    sync.look({ directories: ['notes'], documents });
+    void sync.run(page.signal);
+    const seen = () => sync.state.get().files.get(path)?.version;
+    await expect.poll(() => sync.state.get().directories.has('notes')).toBe(true);
+    expect(seen()).toBeUndefined();
+    const { version } = await write(path, 'one');
+    await expect.poll(seen).toBe(version);
+
+    await writeFile(join(server.root, path), 'two'); // of the same length, and within the same second
+    await write('notes/other.txt', 'x');
+    await expect.poll(() => sync.state.get().directories.get('notes')?.has('other.txt')).toBe(true);
+    expect(seen()).toBe(version); // nobody looked
+    sync.look({ directories: [], documents });
+    sync.look({ directories: ['notes'], documents });
+    await expect.poll(seen).toBe((await api.read(path)).version);
+    expect(seen()).not.toBe(version);
+
+    await api.delete(path, false);
+    await expect.poll(seen).toBeUndefined();
+    expect(sync.state.get().directories.get('notes')?.has('watched.txt')).toBe(false);
+    page.abort();
   });
 
   it('sends a client that comes back only what it missed', async () => {
     const ask = async (have: string | null) => {
       const controller = new AbortController();
-      for await (const event of api.sync({ client: 'back', have, directories: [''], documents: [] }, controller.signal)) {
+      for await (const event of api.sync({ client: 'back', have, directories: [''], opened: [], documents: [] }, controller.signal)) {
         if (event) return event; // which breaks the connection off
       }
       throw new Error('no answer');
@@ -408,7 +420,7 @@ describe('project.sync', () => {
     expect(first).toMatchObject({ complete: true, server: { project: expect.any(String) as string } });
     expect(await ask(first.token)).toEqual({ token: first.token, complete: false });
     await writeFile(join(server.root, 'missed.txt'), '');
-    // What the server has not noticed yet would follow the first event
+    expect(await ask(first.token)).toEqual({ token: first.token, complete: false }); // nor does it look at the disk
     await until({ directories: [''] }, ({ directories }) => directories.get('')?.has('missed.txt'));
     expect(await ask(first.token)).toEqual({ token: expect.any(String) as string, complete: false, directories: { '': { 'missed.txt': 'file' } } });
     expect((await ask('of another server')).complete).toBe(true);
@@ -437,14 +449,13 @@ describe('limits', () => {
     const out = execFileSync('ps', ['-axo', 'ppid=,command='], { encoding: 'utf8' });
     return out.split('\n').filter((line) => line.trim().startsWith(`${String(server.process.pid)} `)).length;
   };
-  const noWorkersLeft = () => expect.poll(workers, { timeout: 8000 }).toBe(0);
 
   it('stops a document that never ends', async () => {
     const { trace, result } = await build('endless.html.pm');
     expect(trace).toMatchObject({ status: 'failed', truncated: true });
     expect(result.error?.reason).toBe('time_limit');
     expect(trace.calls.length).toBe(2000);
-    await noWorkersLeft();
+    await expect.poll(workers, { timeout: 8000 }).toBeLessThanOrEqual(1); // one waits for the next document
   });
 
   it('stops a document that takes too much memory', async () => {
@@ -456,7 +467,8 @@ describe('limits', () => {
     const saved = await write('slowly.html.pm', '#lang pollen\n\n◊(begin (sleep 1) "done")');
     const documents = [{ path: 'slowly.html.pm', target: null, build: true }];
     await until({ documents }, ({ builds }) => builds.get('slowly.html.pm')?.status === 'running');
-    await noWorkersLeft();
+    const output = () => readFile(join(server.root, 'slowly.html'), 'utf8').catch(() => '');
+    await expect.poll(output, { timeout: 8000 }).toContain('done');
     const start = performance.now();
     await until({ documents }, ({ builds }) => {
       const found = builds.get('slowly.html.pm');

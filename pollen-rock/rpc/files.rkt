@@ -7,13 +7,13 @@
          racket/file
          racket/path
          racket/string
-         (only-in pollen/file
-                  markup-source? markdown-source? preproc-source? null-source? scribble-source?
-                  ->output-path)
+         (only-in pollen/file markup-source? markdown-source? preproc-source?)
          "errors.rkt"
+         "index.rkt"
          "lock.rkt"
+         (only-in "paths.rkt" output-of outputs-of)
+         "picture.rkt"
          "version.rkt"
-         "watch.rkt"
          "../guard.rkt")
 
 (provide file-read
@@ -34,10 +34,11 @@
 ;; `known`: the version that the client has. If that is still right, it gets no content.
 (define/contract (file-read path [known #f])
   (->* (project-path/c) ((or/c string? #f)) jsexpr?)
-  (unless (file-exists? path)
-    (fail 'not_found "no such file: ~a" path))
-  (define bytes (file->bytes path))
-  (define version (version-of bytes))
+  (define bytes (and (file-exists? path) (file->bytes path)))
+  (define version (and bytes (version-of bytes)))
+  ;; Another program was here. The picture must not contradict what this client gets.
+  (unless (equal? version (index-version (project-index (picture)) path)) (look (list path) #:files (list path)))
+  (unless bytes (fail 'not_found "no such file: ~a" path))
   (hasheq 'content (if (equal? version known) (json-null) (text-of path bytes))
           'version version
           'buildable (buildable? path)))
@@ -47,11 +48,19 @@
   (with-handlers ([exn:fail:contract? (λ (e) (fail 'not_text "not a UTF-8 text file: ~a" path))])
     (bytes->string/utf-8 bytes)))
 
-;; Every change to the project goes through here. Clients hear of it at once.
-(define/contract (changing change)
-  (-> (-> any) any/c)
-  (begin0 (exclusively change)
-          (look-soon)))
+;; Every change to the project goes through here. Clients hear of it at once. `paths`: the
+;; files and directories that can be other ones afterwards; nothing else is looked at.
+;; `change` returns what it wrote, as `look` expects it. If it fails, another program may
+;; have been there, so the client hears of that. This is part of what happens exclusively,
+;; and so also done if the client leaves.
+(define/contract (changing paths change)
+  (-> (listof project-path/c) (-> hash?) hash?)
+  (exclusively
+   (λ ()
+     (define written (hash))
+     (dynamic-wind void
+                   (λ () (set! written (change)) written)
+                   (λ () (look paths #:written written))))))
 
 ;; Pollen's render cache knows a file by its path and its modification time in
 ;; whole seconds. Without a time that was not used before, it would show the old
@@ -107,34 +116,38 @@
 
 (define/contract (file-write path base-version edit)
   (-> project-path/c (or/c string? #f) edit? jsexpr?)
-  (hasheq
-   'version
-   (changing
-    (λ ()
-      (unless base-version (check-new path))
-      (define bytes (string->bytes/utf-8 (text-after path base-version edit)))
-      ;; Writes a temporary file and renames it, so a crash cannot truncate the
-      ;; original. The original's permissions are kept.
-      (define mode (and (file-exists? path) (file-or-directory-permissions path 'bits)))
-      (define old-seconds (file-or-directory-modify-seconds path #f (λ () 0)))
-      (call-with-atomic-output-file path (λ (out temporary) (write-bytes bytes out)))
-      (when mode (file-or-directory-permissions path mode))
-      (touch path old-seconds)
-      (version-of bytes)))))
+  (define written
+    (changing
+     (list path)
+     (λ ()
+       (unless base-version (check-new path))
+       (define bytes (string->bytes/utf-8 (text-after path base-version edit)))
+       ;; Writes a temporary file and renames it, so a crash cannot truncate the
+       ;; original. The original's permissions are kept.
+       (define mode (and (file-exists? path) (file-or-directory-permissions path 'bits)))
+       (define old-seconds (file-or-directory-modify-seconds path #f (λ () 0)))
+       (call-with-atomic-output-file path (λ (out temporary) (write-bytes bytes out)))
+       (when mode (file-or-directory-permissions path mode))
+       (touch path old-seconds)
+       (hash path (cons (stamp-of path) bytes)))))
+  (hasheq 'version (version-of (cdr (hash-ref written path)))))
 
 ;; ---------------------------------------------------------------- entries
 
 (define/contract (directory-create path)
   (-> project-path/c jsexpr?)
   (changing
+   (list path)
    (λ ()
      (check-new path)
-     (make-directory path)))
+     (make-directory path)
+     (hash)))
   (hasheq))
 
 (define/contract (entry-move from to delete-output?)
   (-> project-path/c project-path/c boolean? jsexpr?)
   (changing
+   (list* from to (if delete-output? (outputs-of from '()) '()))
    (λ ()
      (check-exists from)
      (when (string-prefix? to (string-append from "/"))
@@ -144,7 +157,8 @@
      ;; Before the move, because `to` may be the path of the output
      (when delete-output? (delete-output-of from))
      (rename-file-or-directory from to new-case?)
-     (when (file-exists? to) (touch to))))
+     (when (file-exists? to) (touch to))
+     (hash)))
   (hasheq))
 
 ;; Whether these are two spellings of one name, as "a.txt" and "A.txt" are on
@@ -159,12 +173,16 @@
 (define/contract (entry-delete path delete-output?)
   (-> project-path/c boolean? jsexpr?)
   (changing
+   (cons path (if delete-output? (outputs-of path '()) '()))
    (λ ()
      (check-exists path)
      (when delete-output? (delete-output-of path))
-     (delete-directory/files path)))
+     (delete-directory/files path)
+     (hash)))
   (hasheq))
 
+;; The one output of a source. Finding those of a poly source would run the project's code
+;; in this process, so they stay.
 (define/contract (delete-output-of path)
   (-> project-path/c void?)
   (define output (and (file-exists? path) (output-of path)))
@@ -181,15 +199,6 @@
             #:when (safe-segment? name))
     (define other (if directory (string-append (path->string directory) name) name))
     (and (not (string=? other path)) (file-exists? other) (equal? (output-of other) output))))
-
-;; What a source is rendered to, or #f if that is nothing or several files.
-;; "x.poly.pm" has one output for each of the project's targets; finding those
-;; would run the project's code in this process.
-(define/contract (output-of path)
-  (-> project-path/c (or/c project-path/c #f))
-  (and (or (buildable? path) (null-source? path) (scribble-source? path))
-       (not (regexp-match? #rx"[._]poly[.][^.]+$" path))
-       (path->string (->output-path path))))
 
 (module+ test
   (require rackunit)
@@ -288,11 +297,6 @@
      (check-equal? (failure (λ () (entry-delete "t" #t))) 'not_found))
 
     (test-case
-     "the output of a source"
-     (check-equal? (map output-of '("a.html.pm" "d/s.css.pp" "a_html.pmd" "i.ptree" "x.poly.pm" "x_poly.pp" "a.html" "pollen.rkt" "a.js.p" "m.scrbl"))
-                   '("a.html" "d/s.css" "a.html" #f #f #f #f #f "a.js" "m.html")))
-
-    (test-case
      "deleting outputs"
      (make-directory "out")
      (define (create . names)
@@ -353,6 +357,42 @@
        (entry-delete path #t)
        (check-false (or (link-exists? path) (directory-exists? path)) path))
      (check-equal? (file->string "real/f") "kept"))
+
+    (test-case
+     "the picture follows each change, and a read or a refused write that finds something else"
+     (define (seen path) (index-version (project-index (settled-picture)) path))
+     (define (there? path) (hash-has-key? (project-stamps (settled-picture)) path))
+     (semaphore-wait (look-at-all))
+     (define version (write "s.html.pm" "one"))
+     (check-equal? (seen "s.html.pm") version)
+     (display-to-file "two" "s.html.pm" #:exists 'truncate)
+     (check-equal? (seen "s.html.pm") version "nobody looked")
+     (check-equal? (failure (λ () (file-write "s.html.pm" version (hasheq 'from 0 'to 0 'insert "x")))) 'conflict)
+     (check-equal? (seen "s.html.pm") (version-of #"two"))
+     (display-to-file "three" "s.html.pm" #:exists 'truncate)
+     (file-read "s.html.pm")
+     (check-equal? (seen "s.html.pm") (version-of #"three"))
+     (display-to-file "" "s.html")
+     (display-to-file "" "beside")
+     (entry-move "s.html.pm" "moved.html.pm" #t)
+     (check-equal? (map there? '("s.html.pm" "s.html" "moved.html.pm" "beside")) '(#f #f #t #f))
+     (delete-file "moved.html.pm")
+     (check-equal? (failure (λ () (file-read "moved.html.pm"))) 'not_found)
+     (check-false (there? "moved.html.pm"))
+     (directory-create "s")
+     (check-true (there? "s"))
+     (entry-delete "s" #f)
+     (check-false (there? "s")))
+
+    (test-case
+     "a client that leaves while it saves: the picture has it anyway"
+     (define request (make-custodian))
+     (parameterize ([current-custodian request])
+       (thread (λ () (write "left.txt" "saved"))))
+     (let wait () (unless (file-exists? "left.txt") (sleep 0) (wait)))
+     (custodian-shutdown-all request)
+     (exclusively void) ; after that
+     (check-true (hash-has-key? (project-stamps (settled-picture)) "left.txt")))
 
     (test-case
      "files that cannot be read"

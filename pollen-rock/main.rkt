@@ -22,7 +22,7 @@
 (require (prefix-in restful: "restful.rkt"))
 (require "rpc/main.rkt")
 (require "rpc/version.rkt")
-(require "rpc/watch.rkt")
+(require "rpc/picture.rkt")
 (require "static.rkt")
 
 (provide start-servlet)
@@ -182,7 +182,7 @@
   (displayln "Ctrl-C at any time to terminate Pollen Rock.")
 
   (start-logging-threads)
-  (void (look-soon)) ; so that the first client need not wait
+  (void (look-at-all)) ; so that the first client need not wait
   (start-servlet (listen-ip) (server-port)))
 
 (module+ main

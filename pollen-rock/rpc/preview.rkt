@@ -9,12 +9,12 @@
          "errors.rkt"
          "files.rkt"
          "index.rkt"
+         "picture.rkt"
          "process.rkt"
-         "watch.rkt"
          "../config.rkt"
          "../guard.rkt"
          ;; run by path below; this makes raco compile them with the server
-         (for-label "trace/previewer.rkt" "trace/page.rkt"))
+         (for-label "trace/previewer.rkt"))
 
 (provide document-preview
          example?
@@ -38,7 +38,7 @@
 ;; code. The text is that of `edit`, as in file.write, or as it is on disk if that is #f.
 (define/contract (document-preview path base-version edit example)
   (-> project-path/c (or/c string? #f) (or/c edit? #f) example? jsexpr?)
-  (define page (page-like (project-index (look)) path))
+  (define page (page-like (project-index (picture)) path))
   (unless page (fail 'not_buildable "There is no page yet that could use it."))
   (define text
     (cond [edit (text-after page base-version edit)]
@@ -76,35 +76,25 @@
 
 (define/contract (keep)
   (-> none/c)
-  (let loop ([worker #f] [loaded #f])
+  (let loop ([worker #f])
     (define message (thread-receive))
     (cond
       [(eq? message 'stop)
        (when worker (worker-stop worker))
-       (loop #f #f)]
+       (loop #f)]
       [else
-       (define project (look))
-       (define code (code-of project))
-       (when (and worker (not (equal? code loaded))) (worker-stop worker))
-       (unless (equal? code loaded) (sleep-past-changes project (hash-keys code)))
-       (define current (if (and worker (equal? code loaded)) worker (start-worker previewer-script)))
+       (define current (or worker (start-worker previewer-script)))
        (worker-send current (cdr message))
        (define reply (worker-reply current (seconds-allowed)))
        (channel-put* (car message) reply)
        (cond
-         [(symbol? reply) (worker-stop current) (loop #f #f)]
-         [else (loop current code)])])))
+         [(symbol? reply) (worker-stop current) (loop #f)]
+         [else (loop current)])])))
 
 ;; Does not wait for a request that is gone
 (define/contract (channel-put* channel value)
   (-> channel? any/c void?)
   (void (thread (λ () (sync/timeout 5 (channel-put-evt channel value))))))
-
-;; The state of every Racket file: when one changes, all must be loaded again
-(define/contract (code-of project)
-  (-> project? hash?)
-  (for/hash ([(path state) (project-stamps project)] #:when (regexp-match? #rx"[.]rkt$" path))
-    (values path state)))
 
 (define/contract (stop-previewer)
   (-> void?)
@@ -230,6 +220,7 @@
   (test-case
    "a file that is not a page is shown in one"
    (put "poly/only.css.pp" "")
+   (parameterize ([current-directory root]) (semaphore-wait (look-at-all)))
    (define shown
      (parameterize ([current-directory root])
        (document-preview "poly/only.css.pp" #f #f (hasheq 'source "◊which[]" 'at #f 'inline #f))))

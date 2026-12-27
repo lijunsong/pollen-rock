@@ -19,7 +19,8 @@
          default-template?
          setup-file?
          outputs-of
-         output-of)
+         output-of
+         output-names)
 
 ;; The directory it is directly in
 (define/contract (parent-of path)
@@ -99,6 +100,11 @@
   (define found (outputs-of path '()))
   (and (pair? found) (car found)))
 
+;; The names of what is made of the sources among the files of a directory, as a hash
+(define/contract (output-names names poly-targets)
+  (-> (listof string?) (listof string?) hash?)
+  (for*/hash ([name names] [output (outputs-of name poly-targets)]) (values output #t)))
+
 (module+ test
   (require rackunit)
   (check-equal? (map parent-of '("a" "a/b" "a/b/c")) '("" "a" "a/b"))
@@ -110,5 +116,6 @@
                      '("a.html.pm" "d_x/a_b_html.pmd" "s.css.pp" "t.html.p" "x.poly.pm" "d/x_poly.pp" "m.scrbl" "i.ptree" "a.html" ".pm"))
                 '(("a.html") ("d_x/a_b.html") ("s.css") ("t.html") ("x.html" "x.pdf") ("d/x.html" "d/x.pdf") ("m.html") () () ()))
   (check-equal? (map output-of '("a.html.pm" "x.poly.pm" "a.html")) '("a.html" #f #f))
+  (check-equal? (output-names '("a.html.pm" "b.poly.pm" "c.txt") '("pdf")) (hash "a.html" #t "b.pdf" #t))
   (check-equal? (map rendered-name? '("a.html.pm" "template.html.p" "x/template.css.pp" "i.ptree" "pollen.rkt" ".pm"))
                 '(#t #f #f #t #f #f)))

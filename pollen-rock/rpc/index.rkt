@@ -21,13 +21,11 @@
          index-version
          index-setups
          code-version
-         home-of
          setup-for
          rendered?
          named-templates
          directories-with-sources
          page-like
-         files-used-by
          tag-summaries
          tag-details
          tag-values)
@@ -129,6 +127,8 @@
      (when same-files?
        (for* ([key '(templates directories pages)] [found (in-value (hash-ref (index-known old) key #f))] #:when found)
          (hash-set! (index-known new) key found)))
+     (define code-before (hash-ref (index-known old) 'code #f))
+     (when (and (null? code) code-before) (hash-set! (index-known new) 'code code-before))
      new]))
 
 (define/contract (uses-by-name one)
@@ -222,20 +222,6 @@
 (define/contract (setup-path home)
   (-> string? string?)
   (join-path home "pollen.rkt"))
-
-;; What decides how `path` is rendered besides its text, as far as the code tells: files
-;; that it reads while it runs are not known. Some may not exist, but could be made.
-(define/contract (files-used-by an-index path templates)
-  (-> index? string? (listof string?) (listof string?))
-  (define one (hash-ref (index-files an-index) path #f))
-  (define home (home-of an-index path))
-  (define own (cons path (outputs-of path (setup-poly-targets (setup-for an-index path)))))
-  (define named (if one (append-map (λ (name) (list name (string-append name ".p"))) (facts-templates (entry-facts one))) '()))
-  (define usual
-    (if (page? path) (filter (λ (template) (within? path (parent-of template))) templates) '()))
-  (define all (append (if home (reachable an-index (setup-path home)) '()) named usual))
-  ;; Building writes the output. If that is a template, it must not start a build.
-  (remove-duplicates (filter (λ (used) (not (member used own))) all)))
 
 ;; ---------------------------------------------------------------- tags
 
@@ -509,12 +495,7 @@
    (check-equal? (sort (hash-keys (directories-with-sources all)) string<?) '("other" "part" "part/deep"))
    (check-equal? (page-like all "a.html.pm") "a.html.pm")
    (check-equal? (page-like all "pollen.rkt") "a.html.pm")
-   (check-equal? (page-like all "part/deep/c.css.pp") "part/b.html.pm")
-   (check-equal? (files-used-by all "a.html.pm" '("template.html.p" "part/template.html"))
-                 '("pollen.rkt" "more.rkt" "template.html.p"))
-   (check-equal? (files-used-by all "other/plain.html.pmd" '()) '("pollen.rkt" "more.rkt" "other/mine.html" "other/mine.html.p"))
-   (check-equal? (files-used-by all "template.html.p" '()) '("pollen.rkt" "more.rkt"))
-   (check-equal? (files-used-by all "part/deep/c.css.pp" '("template.css")) '("part/pollen.rkt")))
+   (check-equal? (page-like all "part/deep/c.css.pp") "part/b.html.pm"))
 
   (test-case
    "nothing is new when nothing has changed"

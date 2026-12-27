@@ -18,7 +18,8 @@ editor in `editor/` and the `/rest` API. The goals, in order:
     pollen-rock/guard.rkt     decides which requests are allowed at all
     pollen-rock/rpc/          the server side
       sync.rkt                  project.sync: tells each client what is new to it
-      watch.rkt                 what the project looks like now, whoever changes it
+      picture.rkt               what the project looks like, as of the last look
+      parallel.rkt              reads several files at once
       source.rkt                what one file says about tags
       index.rkt                 the tags of the whole project
       files.rkt                 reads and changes files and directories
@@ -29,10 +30,11 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       preview.rkt               document.preview: asks the previewer
       process.rkt               starts and stops the processes that run the project's code
       trace/                    what runs in them
-        worker.rkt                runs one saved document and records its calls
+        worker.rkt                runs saved documents and records their calls; stays warm
         previewer.rkt             renders text that is not saved; stays warm
         renderer.rkt              renders the pages of the project, one by one
-        run.rkt                   what these three have in common, such as limits
+        render.rkt                renders a page from any text, without Pollen's cache
+        run.rkt                   what these have in common: limits, a clean start for each run
     pollen-rock/static.rkt    sends the editor and the pages, once
     web/src/protocol/         generated types, and validation of what arrives
     web/src/core/             all behaviour, without browser or React
@@ -76,9 +78,9 @@ it sends only differences.
   changes and loses random answers, and compares each client with one that starts anew.
 - A client that looks at something else asks anew with its token. The old stream is ended
   by the server, so that the connection can be used again.
-- The first event tells what is in memory, without looking at the files again. What has
-  changed since follows. Waiting for that made opening a folder slower than the network
-  did, in a project of 10,000 pages.
+- The first event tells what is in memory. If the client was just loaded, the server looks
+  at the files meanwhile, and what has changed follows. Waiting for that made opening the
+  editor slower than the network did, in a project of 10,000 pages.
 - If nothing happens, the server sends an empty line every 10 seconds. After 25 seconds
   of silence the client connects again: mobile connections die without a word.
 - Only pages that are visible keep a stream. A page that is hidden loses nothing by that.
@@ -98,12 +100,12 @@ its version, so it is loaded again only if it is different.
 
 | | Before | Now |
 |---|---|---|
-| First visit, until the files are listed | 252 s, 48.7 MB | 1.9 s, 0.3 MB |
+| First visit, until the files are listed | 252 s, 48.7 MB | 2.6 s, 0.3 MB |
 | Another visit | 252 s, 48.7 MB | 0.4 s, 3 KB |
-| Unfolding a directory | 0.24 s, 5 KB | 0.23 s, 2 KB |
-| Coming back after a broken connection | 0.8 s, 293 KB | 0.3 s, 2 KB |
-| Someone else changes a file | 244 s, 46 MB | 2.3 s, less than 0.1 KB |
-| Saving after a word | 1.4 s, 36 KB | 1.5 s, 1.4 KB |
+| Unfolding a directory | 0.24 s, 5 KB | 0.26 s, 2 KB |
+| Coming back after a broken connection | 0.8 s, 293 KB | 0.2 s, 1 KB |
+| Someone else changes a file in the editor | 244 s, 46 MB | 0.1 s, less than 0.1 KB |
+| Saving after a word | 1.4 s, 36 KB | 1.5 s, 1.2 KB |
 
 What takes one round trip cannot be faster than that, and most of the time until something
 is saved is the pause of 0.8 seconds in typing.
@@ -120,8 +122,7 @@ protobuf support, and its values map naturally to JSON.
 **Versions.** A file's version is the hash of its contents. `file.write` names
 the version it started from and is refused if the file has changed since.
 Hashing is cheap: 0.05 ms per save of a 10 KB document, 4 ms for 1 MB. The editor
-saves 0.8 seconds after typing stops, and the build that follows takes about half
-a second, so that is the cost to watch.
+saves 0.8 seconds after typing stops.
 
 **Changing files.** `file.write` without a version and `entry.move` refuse if the
 path is taken, so neither replaces anything. `entry.delete` is permanent, and the
@@ -130,27 +131,54 @@ editor asks first. Both can also delete the file rendered from a source
 trash: writing in Pollen is programming, and we expect people to keep their
 projects in git.
 
-**Watching.** `watch.rkt` keeps one picture of the project for all clients: the state of each
-file, the names in each directory, and the index of tags. It is only in memory. Nothing is
-written to the project, where git would list it.
+**What the server knows of the files.** `picture.rkt` keeps one picture of the project for all
+clients: the state of each file, the names in each directory, and the index of tags. It is
+only in memory. Nothing is written to the project, where git would list it.
 
-- It is checked by looking at every file, once a second while someone is connected, and
-  less often if looking takes long: at most 5% of a processor. Asking for the state of
-  10,000 files takes 40 ms, and unlike the systems' own notifications it works the same
-  everywhere, and cannot miss anything.
+Nobody watches the disk. The picture follows what the editor changes, and what other
+programs change shows when someone gives a reason to look:
+
+| What happens | What is looked at |
+|---|---|
+| A document is saved | That file, whose content is compared with the version that the change is to |
+| Something is made, moved or deleted in the editor | What that touches |
+| The editor is loaded, or "Render project" starts | The state of every file. Those that changed are read |
+| A directory is unfolded; for the root, "Source files" or "Other files" | Its names, and the states of its files |
+| "Render again", or a page ran and was not the version that we knew | That page, so its text in the editor follows |
+| A client comes back after a broken connection, or to its window | Nothing. What it missed is in memory |
+| Another program changes something | Nothing, until one of the above |
+
+So what is on the screen can be old, and that is all that can go wrong: **a save never
+overwrites what another program wrote**, because it compares the file itself. If it is
+refused, the user chooses which version to keep, and undo brings back the other one. A
+page that looks old is rendered again with "Render again".
+
+What this replaced, and what else we tried:
+
+- Looking at every file once a second. It missed nothing, but asked for 10,000 states each
+  time, and at each save, mostly for no change. A save now makes 15 requests to the disk.
+- Notifications of the operating system. Through Racket, those of a Mac do not tell of a
+  change to a file in a directory that is watched, those of Linux miss files that are moved
+  out, and on Windows there can be about 60. Whoever misses one is wrong for good.
+- Working out which files a page depends on. Its code can read any file, so what is found
+  by reading the code is incomplete, and what Racket knows is not made for others to use.
+
+How a look works:
+
 - A file is read again when its *stamp* differs: size, inode, and the times of its last
   modification and of its last change, in nanoseconds. That last one cannot be set, so it also gives
   away files that got an old time from `git`, `cp -p` or `touch`. Windows does not have it:
   there, a file with another content but the same size and time is not noticed.
 - Some systems count time in large steps. A file that was read within 2.5 seconds of its last
-  change could change again without another stamp, so it is read again until it is older.
+  change could change again without another stamp, so the next look reads it again.
 - What was read is known by the hash of its contents. What was made of it is kept with
   that, so it cannot be out of date.
 - After the server starts, or when many files change at once, clients see the files at once,
   and the tags when all are read. With 10,000 pages that is after 0.5 and 3 seconds: files
   are read by up to four threads (`parallel.rkt`), since most of it is parsing. Open
-  documents are read first. Files not read yet are listed in the picture (`unread`), so if
-  that look is interrupted, the next one goes on.
+  documents are read first. Files not read yet are listed in the picture (`unread`).
+- One thread does all looking, and answers questions in turn. So whoever waits for a look
+  has everything that was asked for before.
 
 Hidden files, `compiled` and `node_modules` are left out, and links to directories
 are not followed, unless someone opens one.
@@ -164,11 +192,29 @@ Nobody waits for a build. A client says which documents it shows, and their buil
 of the state that `project.sync` tells. So a build goes on while a client is away, two
 clients that show the same document share one, and saving takes one request.
 
-A build is kept with what it was made of: the versions of the document, its `pollen.rkt`,
-what that requires, each `template.*` above it, and the templates that it names. When one of
-these is different, it runs again. This is read from the code. Files that are read while
-a document runs, and those in `setup:cache-watchlist`, are not noticed; "Render again"
-(`document.build`) is for these.
+A page runs only while someone sees what it gives: its output, or the details of one of its
+commands. Then it runs when it is saved, and when the server learns that any other file of
+the project has changed, except for files that Pollen makes. Which of them a page uses
+cannot be known, so this runs it too often rather than too rarely. What a page reads from
+elsewhere is not noticed at all. "Render again" (`document.build`) is for that, and for all
+that looks wrong: it uses nothing that was kept, and a new process.
+
+The result is kept until then, so showing a page again costs nothing.
+
+**The process stays.** Starting one means loading Racket and Pollen, which reads 1,000
+files. Now that is done once. A page of the test project took 565 ms and 15,000 requests to
+the disk, and takes 65 ms and 1,500. Each run has a namespace of its own, in which the
+project's code starts anew, and its own threads, parameters and environment
+(`for-each-request` in `trace/run.rkt`), so one run does not see another. A process that took
+too long or crashed is not used again, and if one crashes that ran other pages before, a
+new one tries once more.
+
+**Without Pollen's cache.** Pollen renders a page again only if files changed that it knows
+of, and does not know those that `pollen.rkt` requires indirectly or reads.
+`trace/render.rkt` therefore does the last step itself: it finds the template as Pollen
+does and applies it to what the traced run gave. So a document runs once per build, where it
+ran twice before. The output of 513 pages of a blog was the same as Pollen's, byte for byte.
+A project with an `external-renderer` still gets Pollen's own rendering, and runs twice.
 
 ## Tracing
 
@@ -194,12 +240,9 @@ Things that went wrong in experiments, and what handles them now:
 | Endless loops, `(exit)`, running out of memory | The document runs in its own process, with limits on time and memory |
 | Racket's web server kills the thread of a request whose client left, without running its cleanup | Nothing that must be finished belongs to a request: changes, builds and looking at the project have threads of their own |
 | The web server closes connections that are quiet for 60 seconds | An empty line every 10 seconds, which is also how a departed client is noticed |
-| Racket and Pollen keep what they made of a file by its time in whole seconds. If they read one that changes again within the same second, they keep the old one | A build waits until the second is over in which another program changed something (`sleep-past-changes`) |
+| Racket compiles a file again if what it requires was compiled later, in whole seconds. What another program changes twice in a second could stay old for good | While that second lasts, what was compiled gets an older time (`trace/compile.rkt`) |
 | A loop recorded 76 MB of calls in 5 seconds | Recording stops after 2,000 calls or 4 MB; the document runs on |
-| Pollen's render cache knows a file by its path and its time in whole seconds. A quick second save previewed the first, and a renamed file previewed the one that had the name before | `file.write` and `entry.move` give the file a time not used before (`touch` in `files.rkt`) |
-
-The page is rendered after the trace, so a document runs twice per build, and so
-do its side effects.
+| Pollen's render cache knows a file by its path and its time in whole seconds. A quick second save rendered the first, and a renamed file the one that had the name before. Pages opened directly and "Render project" still use that cache | `file.write` and `entry.move` give the file a time not used before (`touch` in `files.rkt`) |
 
 ## Previews of what is not saved
 
@@ -208,21 +251,17 @@ A suggestion, or what is in "Try it", is shown as it would look on its page.
 it, which is marked with an attribute. The whole document runs, for the same reason
 as in tracing, but nothing is written.
 
-A build takes about half a second, most of it for loading Racket, Pollen and the
-project's code. The previewer is a process that stays, with all of that loaded, so
-that only the document and its template run.
+The previewer is a process that stays, as that of builds does, and renders the same way.
 
-- Each preview gets a namespace of its own, in which the project's modules are
-  compiled but have not run. Counters start anew, as in a build. The template gets
-  another one, since in Pollen it does not see what the page did to them either.
+- The template gets a namespace of its own, since in Pollen it does not see what the page
+  did to variables of the project either.
 - Nothing is read from the saved page, not even which template it uses. Autosave often
   has just written a command that is half typed, and that must not break the preview.
   Templates often ask for it by name, as in `(select-from-doc 'body here)`, and Pollen
   would then read the file; `page.rkt` gives them the text that is being edited.
 - A template need not show the document at all. The example is then put at the end of
   the page, so that at least the page's styles apply to it.
-- When any `.rkt` file of the project changes, or it runs too long (10 seconds) or
-  crashes, the next preview gets a new process.
+- When it runs too long (10 seconds) or crashes, the next preview gets a new process.
 - One preview runs at a time. `core/draft.ts` waits for its turn in the browser, and
   then asks for the latest text only. So typing fast cannot pile up work, and what
   nobody looks at any more is not run.
@@ -241,7 +280,7 @@ an element there. `raco pollen render` does the same. It follows that
 - the details of a command say so when its result will show up as code;
 - to match a page with its source, `core/match.ts` reads the elements in such strings.
 
-**What this costs.** Before, documents ran only when saved. Now a document also
+**What this costs.** A document also
 runs while one of its commands is being edited, and so do its side effects: one
 that writes a file or uses the network does so for each suggestion looked at.
 Moving the cursor still runs nothing.
@@ -393,7 +432,8 @@ one's way. We do not edit the rendered page, because a tag can be any function, 
 nobody can tell what source would give a changed result.
 
 - A project names its own tags, so a name does not tell what is a heading. `Headings`
-  remembers which tags returned one when a document ran.
+  remembers which tags returned one when a document ran. Until a page was shown once, its
+  headings look like other text.
 
 What we tried, and why it is gone:
 
@@ -434,6 +474,9 @@ What we tried, and why it is gone:
   site is zoomed. So sizes are relative to the browser's (`rem`), and never in pixels. On
   an iPad or iPhone they follow the size chosen for the whole device, and wherever there
   is a touch screen, files, tabs and buttons are at least 44 pixels high.
+- "Render again" is wherever the output is, beside the text too. There is no button to
+  refresh the files: one who looks for a file unfolds the list it should be in, and that
+  reads it again.
 - What is rarely needed, such as colours, is in Settings and not in the way. The
   server is mentioned only when it is not running, and saving only when it failed.
 - Output files are not in the side bar while their source is there. Nobody edits them.

@@ -62,11 +62,12 @@
       "description": "Follows the project. The answer never ends by itself, except when the same client asks again, such as to look at something else. That may be done at any time, and as often as the connection breaks.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["client", "have", "directories", "documents"],
+      "required": ["client", "have", "directories", "opened", "documents"],
       "properties": {
         "client": { "description": "Any name that no other client has.", "type": "string", "minLength": 1 },
-        "have": { "description": "The token of the state that the client has, or null.", "type": ["string", "null"] },
+        "have": { "description": "The token of the state that the client has, or null. Then the server looks at the whole project, for what other programs changed.", "type": ["string", "null"] },
         "directories": { "description": "Those to list; \"\" is the project root.", "type": "array", "items": { "type": "string" } },
+        "opened": { "description": "Those of the directories that someone has just unfolded. The server reads them again before it answers, and nothing else: it does not notice by itself what other programs change.", "type": "array", "items": { "type": "string" } },
         "documents": { "description": "The files to follow.", "type": "array", "items": { "$ref": "#/definitions/OpenDocument" } }
       }
     },
@@ -80,7 +81,7 @@
           "description": "Which of its targets to render a poly source to. null for the first, and for other documents.",
           "anyOf": [{ "$ref": "#/definitions/Target" }, { "type": "null" }]
         },
-        "build": { "description": "Whether to run it, now and after each change to it or to what it uses. Means nothing for files that are not Pollen documents.", "type": "boolean" }
+        "build": { "description": "Whether to run it, now and after each change to any file of the project that the server learns of, except to those that Pollen makes. For documents whose result someone sees. Means nothing for files that are not Pollen documents.", "type": "boolean" }
       }
     },
     "SyncEvent": {
@@ -517,7 +518,7 @@
       "pattern": "^[^./\\\\\\s]+$"
     },
     "DocumentBuildParams": {
-      "description": "Forgets what became of a document, so that project.sync builds it again.",
+      "description": "Forgets what became of a document, so that project.sync builds it again, in a new process.",
       "type": "object",
       "additionalProperties": false,
       "required": ["path"],

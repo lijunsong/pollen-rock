@@ -11,7 +11,6 @@
 
 (provide start-worker
          worker?
-         worker-input
          worker-send
          worker-reply
          failure-message
@@ -24,15 +23,15 @@
 
 (define running (make-weak-hasheq))
 
-;; Starts `racket script megabytes argument ...` in the current directory
-(define/contract (start-worker script . arguments)
-  (->* (path?) #:rest (listof string?) worker?)
+;; Starts `racket script megabytes` in the current directory
+(define/contract (start-worker script)
+  (-> path? worker?)
   (define err (current-error-port))
   (define log-port (if (file-stream-port? err) err (open-output-file null-device #:exists 'append)))
   (define-values (process output input _)
     ;; 'kill: the worker dies with the custodian that started it
     (parameterize ([current-subprocess-custodian-mode 'kill])
-      (apply subprocess #f #f log-port (find-exe) script (number->string (build-megabytes)) arguments)))
+      (subprocess #f #f log-port (find-exe) script (number->string (build-megabytes)))))
   (define started (worker process input output))
   (hash-set! running started #t)
   started)

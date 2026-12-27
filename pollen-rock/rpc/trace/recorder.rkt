@@ -6,6 +6,7 @@
 (require racket/contract)
 
 (provide trace-proc
+         start-recording!
          recording?
          current-report)
 
@@ -25,6 +26,11 @@
   (->* () #:rest list? void?)
   (unless ((current-report) event)
     (stop-recording!)))
+
+(define/contract (start-recording!)
+  (-> void?)
+  (set! next-id 0)
+  (set! recording? #t))
 
 (define/contract (stop-recording!)
   (-> void?)
