@@ -371,12 +371,42 @@ test('resets the cache and restarts the server', async ({ app }) => {
 test('renders all pages, and lists those with problems', async ({ app, server }) => {
   for (const name of ['endless', 'hungry', 'slow']) await rm(join(server.root, `${name}.html.pm`));
   await app.project('Project server');
-  await app.page.getByRole('main').getByRole('button', { name: 'Render project' }).click();
+  await app.page.getByRole('main').getByRole('button', { name: 'Render project', exact: true }).click();
   const rendering = app.page.getByRole('region', { name: 'Rendering' });
   await expect(rendering.getByRole('status')).toHaveText('3 pages of 9 with problems:');
   await expect(rendering).toContainText('boom: went wrong');
   await rendering.getByRole('button', { name: 'fails.html.pm' }).click();
   await expect(app.editor).toContainText('boom');
+});
+
+// Pollen's cache knows nothing of a file that a page reads, or of what pollen.rkt requires
+test('renders all pages without what Pollen saved', async ({ app, server }) => {
+  for (const name of ['endless', 'hungry', 'slow']) await rm(join(server.root, `${name}.html.pm`));
+  const write = async (which: string) => {
+    await writeFile(join(server.root, 'data.txt'), `${which} text`);
+    await writeFile(join(server.root, 'names.rkt'), `#lang racket/base\n(provide name)\n(define name "${which} name")`);
+  };
+  const output = () => readFile(join(server.root, 'data.html'), 'utf8');
+  const code = join(server.root, 'pollen.rkt');
+  await writeFile(code, `${await readFile(code, 'utf8')}\n(require "names.rkt")\n(define (named) name)`);
+  await writeFile(join(server.root, 'data.html.pm'), '#lang pollen\n◊(require racket/file)◊(file->string "data.txt"), ◊(named)');
+  await write('First');
+  await app.project('Project server');
+  const activity = app.page.getByRole('region', { name: 'Activity' }).getByText(/^Rendered 10 pages/);
+  const render = (name: string) => app.page.getByRole('main').getByRole('button', { name, exact: true }).click();
+
+  await render('Render project');
+  await expect(activity).toHaveCount(1);
+  expect(await output()).toContain('First text, First name');
+
+  await write('Second');
+  await render('Render project');
+  await expect(activity).toHaveCount(2);
+  expect(await output()).toContain('First text, First name');
+
+  await render('Reset cache and render project');
+  await expect(activity).toHaveCount(3);
+  expect(await output()).toContain('Second text, Second name');
 });
 
 test('finds files, tags and commands', async ({ app }) => {

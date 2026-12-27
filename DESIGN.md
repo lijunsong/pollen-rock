@@ -312,7 +312,12 @@ seconds. Then the page is run again. **Restart**
 replaces the process by a new one with the same number and arguments (`execv`), so
 that whatever started it, a terminal or a script, still controls it. It does not
 work on Windows. **Render project** continues after a page that fails, hangs or
-crashes, and lists those at the end.
+crashes, and lists those at the end. It takes what Pollen has cached, which makes it
+fast when little changed. But Pollen compares only the times of the source, its template,
+`pollen.rkt` and what `cache-watchlist` names. A page stays as it was if what changed is a
+file that it reads, or a module that `pollen.rkt` requires. **Reset cache and render project** is for that: it does one after the other, and
+renders nothing if the cache could not be removed. "Render again" on a page never uses the
+cache.
 
 Racket does not keep the compiled `pollen.rkt` by itself, and compiling it took most
 of a build after a clean: 1.6 seconds instead of 0.4. `trace/compile.rkt` keeps it in

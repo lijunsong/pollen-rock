@@ -25,6 +25,7 @@ const hasPage = (workspace: Workspace) => workspace.state.get().page !== null;
 const isOnPage = (workspace: Workspace) => hasPage(workspace) && workspace.state.get().page === workspace.state.get().document;
 const isRunning = (workspace: Workspace) => workspace.server.state.get().status === 'running';
 const isRendering = (workspace: Workspace) => workspace.server.state.get().rendering?.status === 'running';
+const canRender = (workspace: Workspace) => isRunning(workspace) && !isRendering(workspace);
 const always = () => true;
 /** Whether text is being written that is not code. */
 const isWritingProse = (workspace: Workspace) => {
@@ -47,7 +48,7 @@ const list = [
     id: 'project.render',
     title: 'Render project',
     group: 'Server',
-    isEnabled: (workspace) => isRunning(workspace) && !isRendering(workspace),
+    isEnabled: canRender,
     run: (workspace) => {
       workspace.showScreen('server');
       return workspace.server.render();
@@ -227,6 +228,16 @@ const list = [
     group: 'Server',
     isEnabled: isRunning,
     run: (workspace) => workspace.restartServer(),
+  },
+  {
+    id: 'project.resetAndRender',
+    title: 'Reset cache and render project',
+    group: 'Server',
+    isEnabled: canRender,
+    run: (workspace) => {
+      workspace.showScreen('server');
+      return workspace.resetAndRender();
+    },
   },
   {
     id: 'project.stopRendering',

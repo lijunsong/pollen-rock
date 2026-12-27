@@ -218,10 +218,10 @@ describe('finding', () => {
     void workspace.run(page.signal);
     await vi.waitFor(() => { expect(workspace.server.state.get().status).toBe('running'); });
     const titles = (query: string) => find(workspace, query, ['deep/other notes.txt']).map(({ group, title }) => `${group}: ${title}`);
-    expect(titles('ren')).toEqual(['Commands: Render project', 'Commands: Rename or move', 'Tags: render-me'].filter((title) =>
-      title !== 'Commands: Rename or move')); // nothing is selected
+    // Not "Rename or move", as nothing is selected
+    expect(titles('ren')).toEqual(['Commands: Render project', 'Commands: Reset cache and render project', 'Tags: render-me']);
     expect(titles('note')).toEqual(['Files: notes.txt', 'Files: other notes.txt']);
-    expect(titles('project render')).toEqual(['Commands: Render project']);
+    expect(titles('project render')).toEqual(['Commands: Render project', 'Commands: Reset cache and render project']);
     expect(titles('')).toContain('Commands: Reset cache and restart');
     page.abort();
   });
