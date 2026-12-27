@@ -1,4 +1,4 @@
-import type { TagDetails, Use, UsedValue } from '../protocol/messages';
+import type { GivenValue, TagDetails, Use, UsedValue } from '../protocol/messages';
 import type { Api } from './api';
 import { Listing } from './listing';
 import { Store } from './store';
@@ -38,7 +38,7 @@ export class TagLibrary {
   #batch: Batch | null = null;
   readonly #values = new Map<string, readonly UsedValue[]>();
 
-  constructor(readonly api: Pick<Api, 'tags' | 'uses' | 'values'>) {}
+  constructor(readonly api: Pick<Api, 'tags' | 'uses' | 'given' | 'values'>) {}
 
   follow({ server, tags, setups }: ProjectState): void {
     const isComplete = server?.indexing === false;
@@ -54,6 +54,11 @@ export class TagLibrary {
   /** All uses of a tag in one form, by its key. */
   usesOf(id: string, form: string): Listing<Use> {
     return new Listing((skip) => this.api.uses(id, form, skip));
+  }
+
+  /** All values that an argument of a tag was given. */
+  givenTo(id: string, argument: string): Listing<GivenValue> {
+    return new Listing((skip) => this.api.given(id, argument, skip));
   }
 
   /** Those values that were asked for before. */

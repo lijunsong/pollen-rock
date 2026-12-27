@@ -14,15 +14,17 @@
          (struct-out facts)
          (struct-out use)
          (struct-out argument)
+         (struct-out long)
          (struct-out definition)
          (struct-out param)
          (struct-out setup)
          default-setup
          nothing)
 
-;; `keyword`: "#:class", or #f if it was given by position. `source` is without quotes
-;; or braces. Of a long one there is only a digest, to tell it from others.
-(struct/contract argument ([keyword (or/c string? #f)] [kind (or/c 'string 'code 'body)] [source (or/c string? bytes?)])
+;; What is kept of a long value: how it starts, and a digest to tell it from others
+(struct/contract long ([start string?] [digest bytes?]) #:transparent)
+;; `keyword`: "#:class", or #f if it was given by position. `source` is without quotes or braces.
+(struct/contract argument ([keyword (or/c string? #f)] [kind (or/c 'string 'code 'body)] [source (or/c string? long?)])
                  #:transparent)
 ;; A command that calls `name`. `source` is all of it, but has "…" for a long body.
 ;; `line`: where it starts, from 1
@@ -205,8 +207,10 @@
          [else (cons (argument keyword 'code (value source)) (loop rest #f))])])))
 
 (define/contract (value source)
-  (-> string? (or/c string? bytes?))
-  (if (<= (string-length source) max-value) (short source) (sha1-bytes (string->bytes/utf-8 source))))
+  (-> string? (or/c string? long?))
+  (if (<= (string-length source) max-value)
+      (short source)
+      (long (short (substring source 0 max-value)) (sha1-bytes (string->bytes/utf-8 source)))))
 
 ;; Most names and values are written again and again. This keeps one of each.
 (define/contract (short text)
@@ -374,10 +378,13 @@
 
   (test-case
    "long bodies are cut out"
-   (define long (make-string 3000 #\x))
-   (match-define (list (list source _ (list _ _ body))) (summary (string-append "◊note[1]{" long "}")))
+   (define long-text (make-string 3000 #\x))
+   (define (body-of text) (third (last (car (summary (string-append "◊note{" text "}"))))))
+   (match-define (list (list source _ (list _ _ body))) (summary (string-append "◊note[1]{" long-text "}")))
    (check-equal? source "◊note[1]{…}")
-   (check-pred bytes? body))
+   (check-equal? (long-start body) (make-string 200 #\x))
+   (check-equal? body (body-of long-text))
+   (check-not-equal? body (body-of (string-append long-text "y"))))
 
   (test-case
    "what a source is written in"

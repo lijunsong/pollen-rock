@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { DocumentPreviewResult, Form, TagDetails, Value } from '../protocol/messages';
+import type { DocumentPreviewResult, Form, GivenArgument, TagDetails, Value } from '../protocol/messages';
 import { DraftRunner } from '../core/draft';
 import { EXAMPLE, onlyExample, withBase } from '../core/page';
 import { byPath, type Listing, type ListingState } from '../core/listing';
@@ -133,7 +133,7 @@ function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails
         />
       ))}
 
-      <Given given={details.arguments} total={uses} />
+      <Given tag={tag} given={details.arguments} workspace={workspace} />
 
       {definition && (
         <>
@@ -237,36 +237,75 @@ function More<T>({ listing, total }: { listing: Listing<T>; total: number }) {
 }
 
 /** The arguments, and what each has been given. Not made again for each letter typed in "Try it". */
-const Given = memo(function Given({ given, total }: { given: TagDetails['arguments']; total: number }) {
-  if (given.length === 0 || total === 0) return null;
+const Given = memo(function Given({ tag, given, workspace }: { tag: Tag; given: TagDetails['arguments']; workspace: Workspace }) {
+  if (given.length === 0 || tag.uses === 0) return null;
   return (
     <>
       <h2>What it has been given</h2>
       <table>
-        <tbody>
-          {given.map(({ name, optional, uses, distinct, values }) => {
-            const shown = values.slice(0, 4);
-            return (
-              <tr key={name}>
-                <th scope="row"><code>{name}</code></th>
-                <td>{optional ? `in ${uses.toLocaleString()} of ${count(total, 'use')}` : 'always'}</td>
-                <td>
-                  {shown.map(({ source, uses: times }) => (
-                    <span key={source} className="value">
-                      {source.trim() === '' ? <em>empty</em> : <code className="pr-string">{shorten(source)}</code>}
-                      {times > 1 && ` ×${times.toLocaleString()}`}
-                    </span>
-                  ))}
-                  {distinct > shown.length && `and ${count(distinct - shown.length, 'other')}`}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
+        <tbody>{given.map((argument) => <GivenRow key={argument.name} tag={tag} argument={argument} workspace={workspace} />)}</tbody>
       </table>
     </>
   );
 });
+
+function GivenRow({ tag, argument: { name, optional, uses, distinct, values }, workspace }: {
+  tag: Tag;
+  argument: GivenArgument;
+  workspace: Workspace;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const shown = values.slice(0, 4);
+  const others = distinct - shown.length;
+  return (
+    <tr>
+      <th scope="row"><code>{name}</code></th>
+      <td>{optional ? `in ${uses.toLocaleString()} of ${count(tag.uses, 'use')}` : 'always'}</td>
+      <td>
+        {isOpen
+          ? <AllGiven key={tag.version} id={tag.id} argument={name} total={distinct} workspace={workspace} />
+          : shown.map(({ source, uses: times }) => (
+            <span key={source} className="value"><GivenSource source={shorten(source)} times={times} /></span>
+          ))}
+        {others > 0 && (
+          <button type="button" className="link" aria-expanded={isOpen} onClick={() => { setIsOpen(!isOpen); }}>
+            {isOpen ? 'Show less' : shown.length === 0 ? `Show ${count(others, 'value')}` : `and ${count(others, 'other')}`}
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/** Everything that an argument was given, and where. */
+function AllGiven({ id, argument, total, workspace }: { id: string; argument: string; total: number; workspace: Workspace }) {
+  const [listing] = useState(() => workspace.library.givenTo(id, argument));
+  const { items } = useListing(listing);
+  return (
+    <>
+      <ul aria-label={`All values of ${argument}`}>
+        {items.map(({ source, truncated, uses, example: { path, line, source: words } }, i) => (
+          <li key={i}>
+            <span className="value"><GivenSource source={truncated ? `${source}…` : source} times={uses} /></span>
+            <button type="button" className="link" title={`${path}, line ${line.toLocaleString()}`} onClick={() => void workspace.open(path, { line, words })}>
+              {nameOf(path)}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <More listing={listing} total={total} />
+    </>
+  );
+}
+
+function GivenSource({ source, times }: { source: string; times: number }) {
+  return (
+    <>
+      {source.trim() === '' ? <em>empty</em> : <code className="pr-string">{source.trim()}</code>}
+      {times > 1 && ` ×${times.toLocaleString()}`}
+    </>
+  );
+}
 
 function words(n: number): string {
   return ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] ?? String(n);

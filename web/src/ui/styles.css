@@ -366,6 +366,13 @@ pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
 .tag td { color: var(--soft); }
 .tag .value { display: inline-block; margin: 2px 16px 2px 0; }
 .tag .value code { padding: 2px 7px; border-radius: var(--round-small); background: var(--side); }
+.tag td li { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.tag td li .value { min-width: 0; margin: 3px 0; }
+.tag td li code { display: inline-block; max-width: 100%; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tag td li .link { flex: none; max-width: 45%; margin-top: 5px; overflow-wrap: anywhere; }
+.tag td ul { margin-bottom: 8px; }
+.tag td p { display: inline-block; margin-right: 14px; }
+.tag td p .link { margin-left: 14px; }
 .definition { overflow: auto; line-height: 1.6; }
 
 /* ------------------------------------------------------------ server */
@@ -476,6 +483,11 @@ dialog form > footer button { font-weight: 600; }
   .toolbar > div { display: none; }
   .tag { padding: 12px 16px 48px; }
   .example { grid-template-columns: minmax(0, 1fr); }
+  .tag tr { display: flex; flex-wrap: wrap; }
+  .tag td:last-child { flex: 1 0 100%; min-width: 0; padding-right: 0; }
+  .tag td li { display: block; margin-bottom: 8px; }
+  .tag td li .value { display: block; }
+  .tag td li .link { max-width: none; margin-top: 0; }
   .uses li { flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
   .uses li pre { order: 1; flex-basis: 100%; }
   .server { display: block; }

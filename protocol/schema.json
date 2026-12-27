@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": [
     "ProjectSyncParams", "SyncEvent", "ProjectFindParams", "ProjectFindResult", "ProjectRenderParams", "NoParams",
-    "TagsReadParams", "TagsReadResult", "TagsUsesParams", "TagsUsesResult", "TagsValuesParams", "TagsValuesResult",
+    "TagsReadParams", "TagsReadResult", "TagsUsesParams", "TagsUsesResult", "TagsGivenParams", "TagsGivenResult", "TagsValuesParams", "TagsValuesResult",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
     "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
@@ -25,6 +25,8 @@
     "TagsReadResult": { "$ref": "#/definitions/TagsReadResult" },
     "TagsUsesParams": { "$ref": "#/definitions/TagsUsesParams" },
     "TagsUsesResult": { "$ref": "#/definitions/TagsUsesResult" },
+    "TagsGivenParams": { "$ref": "#/definitions/TagsGivenParams" },
+    "TagsGivenResult": { "$ref": "#/definitions/TagsGivenResult" },
     "TagsValuesParams": { "$ref": "#/definitions/TagsValuesParams" },
     "TagsValuesResult": { "$ref": "#/definitions/TagsValuesResult" },
     "FileReadParams": { "$ref": "#/definitions/FileReadParams" },
@@ -380,7 +382,7 @@
         "optional": { "type": "boolean" },
         "uses": { "description": "How many uses give it.", "type": "integer", "minimum": 0 },
         "distinct": { "description": "How many different values it was given.", "type": "integer", "minimum": 0 },
-        "values": { "description": "The most common first, and not all of many. Use tags.values to look among all.", "type": "array", "items": { "$ref": "#/definitions/UsedValue" } }
+        "values": { "description": "The most common first, and neither all of many nor long ones. tags.given has all.", "type": "array", "items": { "$ref": "#/definitions/UsedValue" } }
       }
     },
     "UsedValue": {
@@ -420,7 +422,36 @@
         "source": { "description": "A very long body is cut out.", "type": "string" }
       }
     },
+    "TagsGivenParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "argument", "skip"],
+      "properties": {
+        "id": { "type": "string" },
+        "argument": { "description": "The \"name\" of a GivenArgument.", "type": "string" },
+        "skip": { "description": "How many the client has already.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "TagsGivenResult": {
+      "description": "The next few of all values that it was given, the most common first. None if there are no more.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["values"],
+      "properties": { "values": { "type": "array", "items": { "$ref": "#/definitions/GivenValue" } } }
+    },
+    "GivenValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "truncated", "uses", "example"],
+      "properties": {
+        "source": { "description": "Without quotes or braces.", "type": "string" },
+        "truncated": { "description": "Whether this is only the start of a long value.", "type": "boolean" },
+        "uses": { "type": "integer", "minimum": 1 },
+        "example": { "description": "The first use that gave it.", "allOf": [{ "$ref": "#/definitions/Use" }] }
+      }
+    },
     "TagsValuesParams": {
+      "description": "For suggestions while someone types: the most common values that can be used again.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "argument", "typed"],

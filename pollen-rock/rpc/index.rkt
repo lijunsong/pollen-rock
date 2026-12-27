@@ -10,6 +10,7 @@
          json
          racket/contract
          racket/list
+         racket/match
          racket/string
          "parallel.rkt"
          "paths.rkt"
@@ -29,6 +30,7 @@
          tag-summaries
          tag-details
          tag-uses
+         tag-given
          tag-values)
 
 ;; `version`: of the contents. `home`: the directory of its pollen.rkt, or #f.
@@ -312,7 +314,7 @@
 
 (define max-forms 50)
 (define max-values 12)
-(define max-uses 20)
+(define max-listed 20)
 
 ;; TagDetails in protocol/schema.json, or #f if there is no such tag
 (define/contract (tag-details an-index id)
@@ -362,8 +364,15 @@
         (once an-index (list 'uses id form)
               (filter (λ (found) (string=? (form-key (use-arguments (cdr found))) form)) (uses-of an-index one)))
         '()))
-  (for/list ([found (in-list (list-tail uses (min skip (length uses))))] [_ (in-range max-uses)])
-    (hasheq 'path (car found) 'line (use-line (cdr found)) 'source (use-source (cdr found)))))
+  (map use->jsexpr (next-few uses skip)))
+
+(define/contract (next-few items skip)
+  (-> list? exact-nonnegative-integer? list?)
+  (for/list ([one (in-list (list-tail items (min skip (length items))))] [_ (in-range max-listed)]) one))
+
+(define/contract (use->jsexpr found)
+  (-> (cons/c string? use?) jsexpr?)
+  (hasheq 'path (car found) 'line (use-line (cdr found)) 'source (use-source (cdr found))))
 
 (define/contract (form-key arguments)
   (-> (listof argument?) string?)
@@ -433,18 +442,43 @@
 ;; The values that an argument was given and that contain what was typed
 (define/contract (tag-values an-index id name typed)
   (-> index? string? string? string? (listof jsexpr?))
+  (define given ; kept, since each letter that is typed asks again
+    (once an-index (list 'values id name)
+          (for/hash ([(value uses) (in-hash (uses-by-value an-index id name))]) (values value (length uses)))))
+  (most-given given typed))
+
+;; Every value that an argument was given, also long ones: GivenValue in protocol/schema.json.
+;; The most common first, and of these the first after `skip` others.
+(define/contract (tag-given an-index id name skip)
+  (-> index? string? string? exact-nonnegative-integer? (listof jsexpr?))
+  (define (text-of source) (if (long? source) (long-start source) source))
+  (define ordered
+    (once an-index (list 'given id name)
+          (sort (for/list ([(value uses) (in-hash (uses-by-value an-index id name))])
+                  (list (length uses) (text-of (car value)) (long? (car value)) (last uses)))
+                (λ (a b)
+                  (cond [(not (= (first a) (first b))) (> (first a) (first b))]
+                        [(not (string=? (second a) (second b))) (string<? (second a) (second b))]
+                        [else (use-before? (fourth a) (fourth b))])))))
+  (for/list ([one (next-few ordered skip)])
+    (match-define (list times source truncated? example) one)
+    (hasheq 'source source 'truncated truncated? 'uses times 'example (use->jsexpr example))))
+
+;; Only to have an order when all else is the same
+(define/contract (use-before? a b)
+  (-> (cons/c string? use?) (cons/c string? use?) boolean?)
+  (define (key found) (format "~a ~a ~a" (car found) (use-line (cdr found)) (use-source (cdr found))))
+  (string<? (key a) (key b)))
+
+;; The values of an argument, each with its kind -> the uses that gave it, the last first
+(define/contract (uses-by-value an-index id name)
+  (-> index? string? string? hash?)
   (define one (hash-ref (tags an-index) id #f))
-  (cond
-    [one
-     (define given ; kept, since each letter that is typed asks again
-       (once an-index (list 'values id name)
-             (define positional (positional-names (params-of one)))
-             (for*/fold ([given (hash)]) ([use (uses-of an-index one)])
-               (define arguments (use-arguments (cdr use)))
-               (for/fold ([given given]) ([argument arguments] [its-name (names-of arguments positional)] #:when (string=? its-name name))
-                 (hash-update given (cons (argument-source argument) (argument-kind argument)) add1 0)))))
-     (most-given given typed)]
-    [else '()]))
+  (define positional (if one (positional-names (params-of one)) '()))
+  (for*/fold ([given (hash)]) ([use (if one (uses-of an-index one) '())])
+    (define arguments (use-arguments (cdr use)))
+    (for/fold ([given given]) ([argument arguments] [its-name (names-of arguments positional)] #:when (string=? its-name name))
+      (hash-update given (cons (argument-source argument) (argument-kind argument)) (λ (others) (cons use others)) '()))))
 
 (module+ test
   (require rackunit)
@@ -461,6 +495,7 @@
     (list (for/hash ([(id summary) summaries]) (values id (hash-remove summary 'version)))
           (for/hash ([id (hash-keys summaries)]) (values id (tag-details an-index id)))
           (for/hash ([id (hash-keys summaries)]) (values id (tag-uses an-index id "body" 0)))
+          (for/hash ([id (hash-keys summaries)]) (values id (tag-given an-index id "text" 0)))
           (index-setups an-index)
           (named-templates an-index)
           (code-version an-index)
@@ -523,6 +558,27 @@
    (check-equal? (sources "") '("u" "v"))
    (check-equal? (sources "v") '("v"))
    (check-equal? (tag-values all "#nothing" "url" "") '()))
+
+  (test-case
+   "every value of an argument, a part at a time"
+   (define (given an-index id name [skip 0])
+     (for/list ([value (tag-given an-index id name skip)])
+       (define example (hash-ref value 'example))
+       (list (hash-ref value 'source) (hash-ref value 'truncated) (hash-ref value 'uses) (hash-ref example 'path) (hash-ref example 'line))))
+   (check-equal? (given all "pollen.rkt#link" "url") '(("u" #f 2 "a.html.pm" 2) ("v" #f 1 "a.html.pm" 2)))
+   (check-equal? (given all "pollen.rkt#link" "url" 1) '(("v" #f 1 "a.html.pm" 2)))
+   (check-equal? (given all "pollen.rkt#link" "url" 2) '())
+   (check-equal? (given all "pollen.rkt#link" "no such") '())
+   (check-equal? (given all "#nothing" "url") '())
+   ;; Two that differ only after what is kept of them
+   (define start (make-string 200 #\x))
+   (define many
+     (index-all (hash "a.html.pm" (string-append* "#lang pollen\n◊em{" start "1}\n◊em{" start "2}\n" (for/list ([n 30]) (format "◊em{~a}\n" n))))))
+   (define listed (append* (for/list ([skip '(0 20)]) (given many "#em" "text" skip))))
+   (check-equal? (length listed) 32)
+   (check-equal? (length listed) (hash-ref (car (hash-ref (tag-details many "#em") 'arguments)) 'distinct))
+   (check-equal? (take-right listed 2) (list (list start #t 1 "a.html.pm" 2) (list start #t 1 "a.html.pm" 3)))
+   (check-equal? (tag-values many "#em" "text" "x") '() "one cannot choose what is not all there"))
 
   (test-case
    "files"
