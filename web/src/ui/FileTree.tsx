@@ -54,7 +54,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
   const tree = useRef<HTMLDivElement>(null);
   // It starts at the top each time it is shown again
   useEffect(() => { tree.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, []);
-  useGlide(tree, '.row, h2, .hint');
+  useGlide(tree, '.row, h2, .hint:not(.loading)'); // files that were on their way are not new
   return (
     <div className="tree" ref={tree} {...useDrop(workspace, '')}>
       <Directory workspace={workspace} path="" />

@@ -153,6 +153,7 @@
 (define streams (make-hash))
 
 ;; Writes a SyncEvent for each change. The first one comes at once, even if there is none.
+;; It tells what is known already, and what has changed since then follows.
 (define/contract (project-sync client have view)
   (-> string? (or/c string? #f) view/c (-> output-port? void?))
   (define replaced (make-semaphore 0))
@@ -166,7 +167,7 @@
       (flush-output out))
     (let loop ([state (and have (hash-ref remembered have #f))] [token have] [first? #t])
       (define next (news))
-      (define project (if first? (look (car view) (map car (cadr view))) (latest-look)))
+      (define project (if first? (look-at-once (car view) (map car (cadr view))) (latest-look)))
       (define now (state-of project view))
       (define same? (and state (equal? state now)))
       (define now-token (if same? token (remember now)))
@@ -187,6 +188,9 @@
 
   ;; A client: what it has, and the stream that it reads
   (define (follow client have directories [documents '()])
+    (look) ; so that the first event has every change until now
+    (follow/at-once client have directories documents))
+  (define (follow/at-once client have directories documents)
     (define-values (in out) (make-pipe))
     (thread (λ () ((project-sync client have (list directories documents)) out) (close-output-port out)))
     in)
@@ -247,6 +251,16 @@
      (check-equal? (hash-remove (next (follow "three" (hash-ref first 'token) '("" "dir"))) 'token)
                    (hasheq 'complete #f 'directories (hasheq '|| (hasheq 'b.html.pm (json-null) 'dir (json-null)) 'dir (json-null))))
      (check-true (hash-ref (next (follow "three" "of another run" '(""))) 'complete)))
+
+    (test-case
+     "the first event does not wait for a look, and what it lacks follows"
+     (define token (hash-ref (next (follow "at once" #f '(""))) 'token))
+     (define changed (for/hasheq ([n 50]) (define name (format "new~a" n)) (put name "") (values (string->symbol name) "file")))
+     (define in (follow/at-once "at once" token '("") '()))
+     (check-equal? (let loop ([state (apply-event (hasheq) (next in))])
+                     (if (equal? (hash-ref (hash-ref state 'directories (hasheq)) '|| #f) changed) 'all (loop (apply-event state (next in)))))
+                   'all)
+     (for ([name (hash-keys changed)]) (delete-file (symbol->string name))))
 
     (test-case
      "the stream before ends when the client asks anew"

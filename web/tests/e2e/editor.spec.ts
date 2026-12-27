@@ -900,6 +900,20 @@ test('lets files glide when a folder opens', async ({ app, page }) => {
   await expect.poll(() => app.files.locator('.row').evaluateAll((rows) => rows.flatMap((row) => row.getAnimations()).length)).toBe(0);
 });
 
+test('shows the files at once when the editor opens', async ({ app, page }) => {
+  await page.addInitScript(() => {
+    const animated: string[] = [];
+    Object.assign(window, { animated });
+    Element.prototype.animate = function () {
+      animated.push(this.className);
+      return new Animation();
+    };
+  });
+  await page.reload();
+  await expect(app.file('index.html.pm')).toBeVisible();
+  expect(await page.evaluate(() => ('animated' in window ? window.animated : null))).toEqual([]);
+});
+
 test('shows what is new on the page', async ({ app, page }) => {
   await app.openBeside('index.html.pm');
   await expect(app.rendered.locator('article')).toHaveText('Hello world, see the big example.');
