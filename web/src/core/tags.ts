@@ -1,8 +1,9 @@
 import { argumentsOf, namesOf, type Argument, type Param } from './args';
-import { allCommands, DEFAULT_COMMAND_CHAR, expressions, parse } from './parser';
-import { ancestors, isPage, isTemplateFor, isWithin, joinPath, parentOf, textKind } from './paths';
+import { dialectOf, hasCommands } from './languages';
+import { allCommands, expressions, parse, type Node } from './parser';
+import { ancestors, isDefaultTemplate, isPage, isSource, isTemplateFor, isWithin, outputOf, outputsOf, parentOf } from './paths';
 import { lineAt, read, type Span } from './positions';
-import { isForReaders, labelOf, titleIn } from './titles';
+import { DEFAULT_SETUP, SETUP_FILE, setupIn, setupOf, type Setup } from './setup';
 
 /** Where a tag function is written, and what can be told from that without running it. */
 export interface Definition {
@@ -70,19 +71,27 @@ export interface SourceFacts {
   readonly definitions: readonly Definition[];
   readonly requires: readonly string[];
   readonly uses: readonly (Use & { readonly name: string })[];
-  readonly title: string | null;
+  /** The templates it names in its metas, as the files that Pollen reads: without ".p". */
+  readonly templates: readonly string[];
+  /** Only of a pollen.rkt. */
+  readonly setup: Setup | null;
 }
-
-const SETUP = 'pollen.rkt';
 
 export function analyse(path: string, content: string, commandChar: string): SourceFacts {
   const text = content.replace(/\r\n?/g, '\n');
+  const nothing: SourceFacts = { path, commandChar, definitions: [], requires: [], uses: [], templates: [], setup: null };
   if (path.endsWith('.rkt')) {
     const forms = expressions(text);
-    return { path, commandChar, definitions: definitionsIn(path, text, forms), requires: requiresIn(path, text, forms), uses: [], title: null };
+    return {
+      ...nothing,
+      definitions: definitionsIn(path, text, forms),
+      requires: requiresIn(path, text, forms),
+      setup: isSetup(path) ? setupIn(text) : null,
+    };
   }
-  const parsed = parse(text, commandChar);
-  const uses = allCommands(parsed.nodes).flatMap((command) => {
+  if (!hasCommands(dialectOf(path, text))) return nothing;
+  const { nodes } = parse(text, commandChar);
+  const uses = allCommands(nodes).flatMap((command) => {
     const name = command.head && text.slice(command.head.from, command.head.to);
     if (!name || !/^[^\s()[\]{}"'`,;#|\d][^\s()[\]{}"'`,;|]*$/.test(name)) return []; // Racket code
     if (!command.datums && !command.body) return []; // a variable
@@ -91,7 +100,26 @@ export function analyse(path: string, content: string, commandChar: string): Sou
     }));
     return [{ name, path, from: command.from, source: text.slice(command.from, command.to), args }];
   });
-  return { path, commandChar, definitions: [], requires: [], uses, title: titleIn(path, text, parsed) };
+  return { ...nothing, uses, templates: templatesIn(path, text, nodes) };
+}
+
+function isSetup(path: string): boolean {
+  return path === SETUP_FILE || path.endsWith(`/${SETUP_FILE}`);
+}
+
+/** Those given to ◊(define-meta template "a.html") or ◊define-meta[template]{a.html}, or a list for poly targets. */
+function templatesIn(path: string, text: string, nodes: readonly Node[]): string[] {
+  return nodes.flatMap((node) => {
+    const source = read(text, node);
+    if (node.kind !== 'command' || !/^.\(?define-meta[\s[]+template[\s\]]/u.test(source)) return [];
+    const names = node.body ? [read(text, node.body.content).trim()] : [...source.matchAll(/"([^"\n]+)"/g)].map(([, name]) => name ?? '');
+    return names.flatMap((name) => resolvePath(parentOf(path), name) ?? []).map(templateFile);
+  });
+}
+
+/** The template that Pollen reads, for itself or its source: "t.html" for "t.html.p". */
+function templateFile(path: string): string {
+  return outputOf(path) ?? path;
 }
 
 function definitionsIn(path: string, text: string, forms: readonly Span[]): Definition[] {
@@ -177,17 +205,6 @@ function resolvePath(directory: string, relative: string): string | null {
   return names.join('/');
 }
 
-/** The setting in a pollen.rkt, read without running it. */
-export function commandCharIn(setup: string | undefined): string {
-  return /\(define\s+command-char\s+#\\(\S)/u.exec(setup ?? '')?.[1] ?? DEFAULT_COMMAND_CHAR;
-}
-
-/** The pollen.rkt that Pollen uses for a file: the closest one above it. */
-export function setupOf(path: string, exists: (path: string) => boolean): string | null {
-  const directories = ['', ...ancestors(path)].reverse();
-  return directories.map((directory) => joinPath(directory, SETUP)).find(exists) ?? null;
-}
-
 /** The tags of a whole project: where each is defined, and every way it was used. */
 export class TagIndex {
   /** The most used first. */
@@ -195,10 +212,12 @@ export class TagIndex {
   readonly #sources: ReadonlyMap<string, SourceFacts>;
   readonly #visible = new Map<string | null, ReadonlyMap<string, Definition>>();
   readonly #byId: ReadonlyMap<string, Tag>;
-  #directoriesWithPages: ReadonlySet<string> | undefined;
+  readonly #templates: ReadonlySet<string>;
+  #directoriesWithSources: ReadonlySet<string> | undefined;
 
   constructor(sources: ReadonlyMap<string, SourceFacts>) {
     this.#sources = sources;
+    this.#templates = new Set([...sources.values()].flatMap(({ templates }) => templates));
     const found = new Map<string, { name: string; definition: Definition | null; uses: Use[] }>();
     for (const { path, uses } of sources.values()) {
       const definitions = this.#visibleFrom(path);
@@ -254,26 +273,32 @@ export class TagIndex {
    */
   affects(path: string, document: string): boolean {
     const setup = this.#setupOf(document);
-    return isTemplateFor(path, document) || (setup !== null && this.#reachable(setup).includes(path));
+    const isItsTemplate = this.#sources.get(document)?.templates.includes(templateFile(path)) ?? false;
+    return isItsTemplate || isTemplateFor(path, document) || (setup !== null && this.#reachable(setup).includes(path));
   }
 
-  commandCharOf(path: string): string {
-    return this.#sources.get(path)?.commandChar ?? DEFAULT_COMMAND_CHAR;
+  /** The settings that apply to a file, which need not exist. */
+  setupFor(path: string): Setup {
+    return this.#sources.get(this.#setupOf(path) ?? '')?.setup ?? DEFAULT_SETUP;
   }
 
-  /** What a page calls itself. Null for other files, and without a title. */
-  /** What to call a file. */
-  labelOf(path: string): string {
-    return labelOf(path, this.titleOf(path));
+  outputsOf(path: string): string[] {
+    return outputsOf(path, this.setupFor(path).polyTargets);
   }
 
-  titleOf(path: string): string | null {
-    return this.#sources.get(path)?.title ?? null;
+  /** Whether a file is a template, by its name or because a source names it. */
+  isTemplate(path: string): boolean {
+    return isDefaultTemplate(path) || this.#templates.has(templateFile(path));
   }
 
-  /** The directories with web pages in them, at any depth. */
-  get directoriesWithPages(): ReadonlySet<string> {
-    return (this.#directoriesWithPages ??= new Set([...this.#sources.keys()].filter(isForReaders).flatMap(ancestors)));
+  /** Whether Pollen makes something of a file by itself. It uses templates only for others. */
+  isRendered(path: string): boolean {
+    return isSource(path) && !this.isTemplate(path);
+  }
+
+  /** The directories with sources that are rendered in them, at any depth. */
+  get directoriesWithSources(): ReadonlySet<string> {
+    return (this.#directoriesWithSources ??= new Set([...this.#sources.keys()].filter((path) => this.isRendered(path)).flatMap(ancestors)));
   }
 
   /** A page to show a tag in: `preferred`, or any that can use it. */
@@ -281,13 +306,13 @@ export class TagIndex {
     if (preferred !== undefined && isPage(preferred)) return preferred;
     const pages = [...this.#sources.keys()].filter((path) => isPage(path) && this.lookUp(tag.name, path)?.id === tag.id);
     // Rather markup, where any result works
-    return pages.find((path) => textKind(path) === null) ?? pages[0];
+    return pages.find((path) => path.endsWith('.pm')) ?? pages[0];
   }
 
   /** The directories a definition is available in; "" is the whole project. */
   scopeOf({ path }: Definition): string[] {
     const directories = [...this.#sources.keys()]
-      .filter((setup) => (setup === SETUP || setup.endsWith(`/${SETUP}`)) && this.#reachable(setup).includes(path))
+      .filter((setup) => isSetup(setup) && this.#reachable(setup).includes(path))
       .map(parentOf);
     return directories.filter((directory) => !directories.some((other) =>
       other !== directory && (other === '' || isWithin(directory, other))));

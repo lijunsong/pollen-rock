@@ -1,7 +1,7 @@
 import { getCommand } from '../core/commands';
 import type { DocumentSession } from '../core/document';
+import { distinctNames } from '../core/paths';
 import type { ServerState } from '../core/server';
-import { labelsOf } from '../core/titles';
 import { shownLayout, showsSideBar, type Workspace } from '../core/workspace';
 import { IconButton, ModeButton } from './controls';
 import { useStore } from './useStore';
@@ -10,9 +10,8 @@ import { useStore } from './useStore';
 export function TopBar({ workspace }: { workspace: Workspace }) {
   const state = useStore(workspace.state);
   const { screen, tabs, document, page, isPlain } = state;
-  const { index } = useStore(workspace.library.state);
   const layout = shownLayout(state);
-  const labels = labelsOf(tabs.map(({ path }) => path), (path) => index.titleOf(path));
+  const labels = distinctNames(tabs.map(({ path }) => path));
   const isListShown = showsSideBar(state);
   const isWriting = screen === 'write';
   return (
@@ -59,7 +58,7 @@ function Tab({ workspace, tab, label, isCurrent }: {
 const STATUS: Record<ServerState['status'], string> = {
   connecting: 'Connecting…',
   running: '', // which is no news
-  cleaning: 'Cleaning…',
+  cleaning: 'Resetting the cache…',
   restarting: 'Restarting…',
   stopped: 'Server stopped',
 };

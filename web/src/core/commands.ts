@@ -30,11 +30,11 @@ const always = () => true;
 const list = [
   // The search box shows the first ones before anything is typed
   {
-    id: 'server.cleanAndRestart',
-    title: 'Clean cache and restart',
+    id: 'server.resetAndRestart',
+    title: 'Reset cache and restart',
     group: 'Server',
     isEnabled: isRunning,
-    run: (workspace) => workspace.cleanAndRestart(),
+    run: (workspace) => workspace.resetAndRestart(),
   },
   {
     id: 'project.render',
@@ -55,7 +55,7 @@ const list = [
   },
   {
     id: 'view.page',
-    title: 'Page only',
+    title: 'Output only',
     group: 'View',
     shortcut: 'Mod+E',
     isEnabled: isOnPage,
@@ -80,7 +80,7 @@ const list = [
   },
   {
     id: 'document.build',
-    title: 'Render this page again',
+    title: 'Render again',
     group: 'Document',
     shortcut: 'Mod+Enter',
     isEnabled: hasPage,
@@ -147,7 +147,7 @@ const list = [
   },
   {
     id: 'view.sideBar',
-    title: 'Your files',
+    title: 'Files',
     group: 'View',
     shortcut: 'Mod+B',
     isEnabled: always,
@@ -155,7 +155,7 @@ const list = [
   },
   {
     id: 'view.source',
-    title: 'Show source',
+    title: 'Plain text',
     group: 'View',
     shortcut: 'Mod+Shift+E',
     isEnabled: (workspace) => {
@@ -184,14 +184,14 @@ const list = [
   },
   {
     id: 'view.tags',
-    title: 'My tags',
+    title: 'Tags',
     group: 'View',
     isEnabled: always,
     run: (workspace) => { workspace.showScreen(workspace.state.get().screen === 'tags' ? 'write' : 'tags'); },
   },
   {
     id: 'view.server',
-    title: 'Server and activity',
+    title: 'Project server',
     group: 'View',
     isEnabled: always,
     run: (workspace) => { workspace.showScreen('server'); },
@@ -204,8 +204,8 @@ const list = [
     run: (workspace) => { workspace.openDialog('settings'); },
   },
   {
-    id: 'server.clean',
-    title: 'Clean cache',
+    id: 'server.reset',
+    title: 'Reset cache',
     group: 'Server',
     isEnabled: isRunning,
     run: (workspace) => workspace.server.clean(),

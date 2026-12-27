@@ -20,7 +20,7 @@ export function WriteScreen({ workspace }: { workspace: Workspace }) {
         <section className="editor-pane" aria-label="Editor" ref={text}>
           {document
             ? <DocumentEditor key={document.id} session={document} workspace={workspace} />
-            : <p className="empty">Choose a page to start writing.</p>}
+            : <p className="empty">Choose a file to start writing.</p>}
         </section>
       )}
       {page && layout !== 'text' && <PagePane key={page.id} session={page} workspace={workspace} layout={layout} />}

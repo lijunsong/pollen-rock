@@ -1,6 +1,6 @@
 import { useMemo, useState, type DragEvent } from 'react';
 import { listing, type Listed, type Section } from '../core/listing';
-import { isForReaders } from '../core/titles';
+import { isProse, nameParts } from '../core/paths';
 import type { Workspace } from '../core/workspace';
 import { CommandButton, Menu } from './controls';
 import { Icon } from './icons';
@@ -43,10 +43,10 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
   const { kind, index } = useStore(workspace.library.state);
   const entries = directories.get(path);
   const listed = useMemo(() => entries && listing(path, entries, index), [path, entries, index]);
-  // The titles come from the library. Without them, everything would move a moment later.
+  // What is a source and what an output comes from the library. Without it, everything would move a moment later.
   if (!listed || kind === 'loading') return <p className="hint">Loading…</p>;
   if (entries?.length === 0) return <p className="hint">Empty</p>;
-  const { pages, others } = listed;
+  const { sources, others } = listed;
   const list = (files: readonly Listed[]) => (
     <ul>
       {files.map((entry) => (
@@ -57,7 +57,7 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
       ))}
     </ul>
   );
-  if (path !== '') return <>{list(pages)}{list(others)}</>;
+  if (path !== '') return <>{list(sources)}{list(others)}</>;
   const section = (name: Section, title: string, files: readonly Listed[]) => files.length > 0 && (
     <section>
       <h2>
@@ -68,15 +68,16 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
       {!collapsed.has(name) && list(files)}
     </section>
   );
-  return <>{section('pages', 'Pages', pages)}{section('others', 'Behind the pages', others)}</>;
+  return <>{section('sources', 'Source files', sources)}{section('others', 'Other files', others)}</>;
 }
 
-function Row({ workspace, entry: { path, kind, label } }: { workspace: Workspace; entry: Listed }) {
+function Row({ workspace, entry: { path, kind, name } }: { workspace: Workspace; entry: Listed }) {
   const { expanded, document, selected } = useStore(workspace.state);
   const isDirectory = kind === 'directory';
   const isSelected = selected?.path === path;
   const isOpen = expanded.has(path);
   const drop = useDrop(workspace, path);
+  const [stem, extension] = isDirectory ? [name, ''] : nameParts(name);
   return (
     <div className="row" data-selected={isSelected} {...(isDirectory && drop)}>
       <button
@@ -88,16 +89,16 @@ function Row({ workspace, entry: { path, kind, label } }: { workspace: Workspace
           event.dataTransfer.effectAllowed = 'move';
         }}
         title={path}
-        aria-label={label}
+        aria-label={name}
         aria-expanded={isDirectory ? isOpen : undefined}
         aria-current={!isDirectory && document?.path === path ? 'page' : undefined}
         onClick={() => void (isDirectory ? workspace.toggleDirectory(path) : workspace.open(path))}
       >
-        <Icon name={isDirectory ? (isOpen ? 'folderOpen' : 'folder') : isForReaders(path) ? 'document' : 'code'} />
-        <span className="stem">{label}</span>
+        <Icon name={isDirectory ? (isOpen ? 'folderOpen' : 'folder') : isProse(path) ? 'document' : 'code'} />
+        <span className="stem">{stem}<span className="extension">{extension}</span></span>
       </button>
       {isSelected && (
-        <Menu label={`Actions for ${label}`} summary="⋯">
+        <Menu label={`Actions for ${name}`} summary="⋯">
           <CommandButton id="entry.move" workspace={workspace} />
           <CommandButton id="entry.duplicate" workspace={workspace} />
           <CommandButton id="entry.create" workspace={workspace} label="New file here" />

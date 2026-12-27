@@ -25,6 +25,10 @@ export type Version = string;
  */
 export type DeleteOutput = boolean;
 /**
+ * What a poly source can be rendered to: the extension of the output file, such as html or ltx.
+ */
+export type Target = string;
+/**
  * document.build runs the saved file once while recording its function calls, then renders it. The last event is always exactly one of "done" or "error".
  */
 export type BuildEvent =
@@ -196,6 +200,10 @@ export interface EntryDeleteParams {
 export interface EmptyResult {}
 export interface DocumentBuildParams {
   path: Path;
+  /**
+   * Which of its targets to render a poly source to. null for the first, and for other documents.
+   */
+  target: Target | null;
 }
 export interface StartedEvent {
   seq: Seq;
@@ -209,6 +217,10 @@ export interface ConfigEvent {
    * The character that starts a command in this document.
    */
   commandChar: string;
+  /**
+   * The poly-targets of a poly source, such as post.poly.pm. Empty for other documents, which have one output.
+   */
+  targets: Target[];
 }
 /**
  * A function call written in the document is about to run. Calls inside pollen.rkt and uses of macros are not reported.

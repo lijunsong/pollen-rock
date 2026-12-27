@@ -256,11 +256,22 @@
       }
     },
 
+    "Target": {
+      "description": "What a poly source can be rendered to: the extension of the output file, such as html or ltx.",
+      "type": "string",
+      "pattern": "^[^./\\\\\\s]+$"
+    },
     "DocumentBuildParams": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path"],
-      "properties": { "path": { "$ref": "#/definitions/Path" } }
+      "required": ["path", "target"],
+      "properties": {
+        "path": { "$ref": "#/definitions/Path" },
+        "target": {
+          "description": "Which of its targets to render a poly source to. null for the first, and for other documents.",
+          "anyOf": [{ "$ref": "#/definitions/Target" }, { "type": "null" }]
+        }
+      }
     },
     "Seq": { "description": "1, 2, 3, ... within one stream.", "type": "integer", "minimum": 1 },
     "CallId": { "description": "Identifies one call within one build.", "type": "integer", "minimum": 0 },
@@ -291,11 +302,16 @@
     "ConfigEvent": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["seq", "type", "commandChar"],
+      "required": ["seq", "type", "commandChar", "targets"],
       "properties": {
         "seq": { "$ref": "#/definitions/Seq" },
         "type": { "const": "config" },
-        "commandChar": { "description": "The character that starts a command in this document.", "type": "string", "minLength": 1 }
+        "commandChar": { "description": "The character that starts a command in this document.", "type": "string", "minLength": 1 },
+        "targets": {
+          "description": "The poly-targets of a poly source, such as post.poly.pm. Empty for other documents, which have one output.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/Target" }
+        }
       }
     },
     "CallEvent": {

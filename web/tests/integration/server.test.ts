@@ -24,11 +24,11 @@ beforeAll(async () => {
 });
 afterAll(() => server.stop());
 
-async function build(path: string): Promise<{ trace: Trace; events: BuildEvent[] }> {
+async function build(path: string, target: string | null = null): Promise<{ trace: Trace; events: BuildEvent[] }> {
   const { content } = await api.read(path);
   const builder = new TraceBuilder(content.replaceAll('\r\n', '\n'));
   const events: BuildEvent[] = [];
-  for await (const event of api.build(path, new AbortController().signal)) {
+  for await (const event of api.build(path, target, new AbortController().signal)) {
     events.push(event);
     builder.add(event);
   }
@@ -368,7 +368,7 @@ describe('limits', () => {
 
   it('sends events as they happen', async () => {
     const times: number[] = [];
-    for await (const event of api.build('slow.html.pm', new AbortController().signal)) {
+    for await (const event of api.build('slow.html.pm', null, new AbortController().signal)) {
       if (event.type === 'return') times.push(performance.now());
     }
     expect((times[1] ?? 0) - (times[0] ?? 0)).toBeGreaterThan(900);
@@ -389,7 +389,7 @@ describe('limits', () => {
   it('stops working when the client leaves', async () => {
     const controller = new AbortController();
     const reading = (async () => {
-      for await (const event of api.build('endless.html.pm', controller.signal)) {
+      for await (const event of api.build('endless.html.pm', null, controller.signal)) {
         if (event.type === 'call') controller.abort();
       }
     })();

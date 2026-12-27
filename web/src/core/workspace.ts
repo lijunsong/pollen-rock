@@ -356,7 +356,7 @@ export class Workspace {
       const isNew = paths.includes(tab.path) && (await tab.sync());
       if (isNew) this.activity.add(`Loaded ${tab.path}, which another program changed`);
       // Building writes the output. If that is a template, it must not start a build.
-      const own = [tab.path, outputOf(tab.path)];
+      const own = [tab.path, ...index.outputsOf(tab.path)];
       const isAffected = paths.some((path) => !own.includes(path) && (before.affects(path, tab.path) || index.affects(path, tab.path)));
       // Unsaved changes will be built once they are saved
       if (!isAffected || isNew || tab.isDirty()) continue;
@@ -508,7 +508,7 @@ export class Workspace {
   // ------------------------------------------------------------ server
 
   /** Forgets what Pollen saved and loads all Racket code again, for when a page looks wrong. */
-  async cleanAndRestart(): Promise<void> {
+  async resetAndRestart(): Promise<void> {
     if (await this.server.clean()) await this.restartServer();
   }
 

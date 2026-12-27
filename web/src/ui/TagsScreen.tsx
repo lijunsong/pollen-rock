@@ -64,7 +64,7 @@ export function TagList({ workspace }: { workspace: Workspace }) {
           const scope = definition ? index.scopeOf(definition).filter((directory) => directory !== '') : [];
           return matching.length > 0 && (
             <section key={path}>
-              <h2>{path || 'Plain HTML'}{scope.length > 0 && `, only in ${scope.join(', ')}`}</h2>
+              <h2>{path || 'Without a tag function'}{scope.length > 0 && `, only in ${scope.join(', ')}`}</h2>
               <ul>
                 {matching.map((tag) => (
                   <li key={tag.id}>
@@ -91,7 +91,7 @@ function TagDetails({ tag, index, workspace }: { tag: Tag; index: TagIndex; work
   const { name, definition, uses, forms } = tag;
   const first = forms[0]?.example;
   const pathOf = (use: Use | undefined) => index.pageFor(tag, use?.path);
-  const commandChar = index.commandCharOf(first?.path ?? pathOf(undefined) ?? '');
+  const commandChar = index.setupFor(first?.path ?? pathOf(undefined) ?? '').commandChar;
   const [attempt, setAttempt] = useState<{ source: string; use: Use | undefined }>({
     source: first?.source ?? `${commandChar}${name}{}`, use: first,
   });

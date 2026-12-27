@@ -24,7 +24,7 @@ const create = (kind: NewKind['id'], directory: string, name: string) => {
   const found = NEW_KINDS.find(({ id }) => id === kind);
   if (!found) throw new Error(kind);
   void run('entry.create');
-  return workspace.create(newEntry(found, directory, name));
+  return workspace.create(newEntry(found, directory, name, workspace.library.state.get().index));
 };
 const openText = () => state().document?.state.get().text;
 
@@ -236,16 +236,16 @@ describe('creating', () => {
   });
 
   it('makes a file, shows it in the tree and opens it', async () => {
-    workspace.toggleSection('pages');
+    workspace.toggleSection('sources');
     workspace.toggleSection('others');
     workspace.toggleSection('others');
-    expect([...state().collapsed]).toEqual(['pages']);
-    await create('page', 'notes/old', 'new');
+    expect([...state().collapsed]).toEqual(['sources']);
+    await create('markup', 'notes/old', 'new');
     expect(state().dialog).toBeNull();
     expect(tree()).toContain('notes/old/new.html.pm');
     expect(state().collapsed.size).toBe(0);
     expect(openText()).toBe('#lang pollen\n\n');
-    await create('page', '', 'plain.txt');
+    await create('static', '', 'plain.txt');
     expect(openText()).toBe('');
   });
 
@@ -256,15 +256,15 @@ describe('creating', () => {
   });
 
   it('keeps asking when that fails', async () => {
-    await create('page', '', 'b.txt');
+    await create('static', '', 'b.txt');
     expect(state().dialog).toMatchObject({ kind: 'new', error: 'b.txt already exists' });
     expect(api.files.get('b.txt')).toBe('bee');
-    await create('page', '', 'c.txt');
+    await create('static', '', 'c.txt');
     expect(state().dialog).toBeNull();
   });
 
   it('makes one file when Enter is pressed twice', async () => {
-    await Promise.all([create('page', '', 'c.txt'), create('page', '', 'c.txt')]);
+    await Promise.all([create('static', '', 'c.txt'), create('static', '', 'c.txt')]);
     expect(state().document?.path).toBe('c.txt');
     expect(state().notice).toBeNull();
   });

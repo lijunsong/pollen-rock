@@ -72,6 +72,7 @@ function Problem({ children }: { children: string | null }) {
 
 function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extract<Dialog, { kind: 'new' }> }) {
   const { directories } = useStore(workspace.state);
+  const { index } = useStore(workspace.library.state);
   const [kind, setKind] = useState(NEW_KINDS[0]);
   const [directory, setDirectory] = useState(dialog.directory);
   const [name, setName] = useState('');
@@ -82,13 +83,13 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
     for (const entry of entries) if (entry.kind === 'directory') known.add(joinPath(parent, entry.name));
   }
   const project = workspace.server.state.get().project || 'Project';
-  const entry = newEntry(kind, directory, name.trim() || 'name');
+  const entry = newEntry(kind, directory, name.trim() || 'name', index);
   const word = kind.id === 'folder' ? 'folder' : 'file';
   return (
     <Modal workspace={workspace} title="New file">
       <form onSubmit={(event) => {
         event.preventDefault();
-        void workspace.create(newEntry(kind, directory, name.trim()));
+        void workspace.create(newEntry(kind, directory, name.trim(), index));
       }}>
         <h2>New file</h2>
         <fieldset className="kinds">
@@ -117,7 +118,7 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
           </label>
         </div>
         {name.trim() !== '' && (
-          <p>Makes {entry.path}{entry.output !== null && <>, which renders to {entry.output}</>}.</p>
+          <p>Makes {entry.path}{entry.outputs.length > 0 && <>, which {kind.id === 'template' ? 'Pollen reads as' : 'renders to'} {entry.outputs.join(', ')}</>}.</p>
         )}
         <Problem>{dialog.error}</Problem>
         <Buttons workspace={workspace} submit={`Create ${word}`} />

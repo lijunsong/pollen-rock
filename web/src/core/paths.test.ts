@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ancestors, isTemplateFor, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
+import { ancestors, distinctNames, isTemplateFor, movedPath, nameOf, nameParts, outputKind, outputOf, outputsOf, parentOf, stem } from './paths';
 
 it('ancestors', () => {
   expect(ancestors('a/b/c.pm')).toEqual(['a', 'a/b']);
@@ -26,9 +26,29 @@ it('stem', () => {
 });
 
 it('outputOf', () => {
-  expect(['a.html.pm', 'd.d/s.css.pp', 'a_html.pmd', 'i.ptree', 'a.html', 'd/.pm'].map(outputOf)).toEqual([
-    'a.html', 'd.d/s.css', 'a.html', null, null, null,
-  ]);
+  // As in the test of `output-of` in rpc/files.rkt, which decides what is deleted with a source
+  const paths = ['a.html.pm', 'd/s.css.pp', 'a_html.pmd', 'i.ptree', 'x.poly.pm', 'x_poly.pp', 'a.html', 'pollen.rkt', 'a.js.p', 'm.scrbl', 'd/.pm'];
+  expect(paths.map(outputOf)).toEqual(['a.html', 'd/s.css', 'a.html', null, null, null, null, null, 'a.js', 'm.html', null]);
+});
+
+it('outputsOf', () => {
+  const outputs = (path: string) => outputsOf(path, ['html', 'ltx']);
+  expect(['d/x.poly.pm', 'x_poly.pp', 'a.html.pm', 'i.ptree'].map(outputs)).toEqual([['d/x.html', 'd/x.ltx'], ['x.html', 'x.ltx'], ['a.html'], []]);
+});
+
+it('outputKind', () => {
+  expect(['a.html', 'a.xhtml', 'a.pdf', 'a.svg', 'a.ltx', 'feed.xml', 'robots', 'html'].map(outputKind))
+    .toEqual(['page', 'page', 'browser', 'browser', 'text', 'text', 'text', 'text']);
+});
+
+it('nameParts', () => {
+  expect(['a.html.pm', 'x.poly.pmd', 's.css.pp', 'index.ptree', 'a.html', '.pm'].map(nameParts))
+    .toEqual([['a.html', '.pm'], ['x.poly', '.pmd'], ['s.css', '.pp'], ['index.ptree', ''], ['a.html', ''], ['.pm', '']]);
+});
+
+it('distinctNames', () => {
+  expect(distinctNames(['index.html.pm', 'a/index.html.pm', 'a/b/index.html.pm', 'c.html.pm']))
+    .toEqual(['index.html.pm (project root)', 'index.html.pm (a)', 'index.html.pm (a/b)', 'c.html.pm']);
 });
 
 it('isTemplateFor', () => {

@@ -30,14 +30,13 @@ export function isWithin(path: string, ancestor: string): boolean {
   return path === ancestor || path.startsWith(`${ancestor}/`);
 }
 
-/** Whether `path` is a template that Pollen could use for `document`. */
-export function isTemplateFor(path: string, document: string): boolean {
-  const directory = parentOf(path);
-  return isPage(document) && nameOf(path).startsWith('template.') && (directory === '' || isWithin(document, directory));
+/** Whether a file is one of Pollen's source files, which it makes others from. */
+export function isSource(path: string): boolean {
+  return /[^/]\.(?:pmd?|pp|p|ptree|scrbl)$/.test(path);
 }
 
-/** Whether a file is written in Pollen or Racket, and so can use or define tags. */
-export function isSource(path: string): boolean {
+/** Whether a file is written in Pollen or Racket, and so can use or define tags. The server sends these. */
+export function mayHaveTags(path: string): boolean {
   return /\.(?:rkt|pmd?|pp|p)$/.test(path);
 }
 
@@ -51,28 +50,61 @@ export function isProse(path: string): boolean {
   return isPage(path) || /\.(?:md|txt)$/.test(path);
 }
 
-export type TextKind = 'markdown' | 'preprocessor';
-
-/**
- * Where Pollen makes one text of everything that commands give. Of Markdown it then
- * makes an X-expression, which is `doc` in the template; other files stay text. Null
- * for markup, where an X-expression from a command goes into `doc` as it is.
- */
-export function textKind(path: string): TextKind | null {
-  return path.endsWith('.pmd') ? 'markdown' : path.endsWith('.pp') ? 'preprocessor' : null;
+/** Whether Pollen finds this template without being told its name. */
+export function isDefaultTemplate(path: string): boolean {
+  return nameOf(path).startsWith('template.');
 }
 
-/** What Pollen renders a source to: "a.html" for "a.html.pm" and "a_html.pm". Null for other files. */
+/** Whether Pollen could use `path`, a template with the usual name, for `document`. */
+export function isTemplateFor(path: string, document: string): boolean {
+  const directory = parentOf(path);
+  return isPage(document) && isDefaultTemplate(path) && (directory === '' || isWithin(document, directory));
+}
+
+/**
+ * The output files of a source, by the rules of Pollen: "a.html" for "a.html.pm" and
+ * "a_html.pm", and one for each target for "a.poly.pm". None for other files.
+ */
+export function outputsOf(path: string, polyTargets: readonly string[]): string[] {
+  const scribble = /^(.*[^/])\.scrbl$/.exec(path)?.[1];
+  if (scribble !== undefined) return [`${scribble}.html`];
+  const name = /^(.*[^/])\.(?:pmd?|pp|p)$/.exec(path)?.[1];
+  if (name === undefined) return [];
+  const output = nameOf(name).includes('.') ? name : name.replace(/_([^_/]+)$/, '.$1');
+  if (!output.endsWith('.poly')) return [output];
+  return polyTargets.map((target) => output.replace(/poly$/, target));
+}
+
+/** The one output file of a source. Null if it has none or, as a poly source, may have several. */
 export function outputOf(path: string): string | null {
-  const output = /^(.*[^/])\.(?:pm|pmd|pp)$/.exec(path)?.[1];
-  if (output === undefined) return null;
-  return nameOf(output).includes('.') ? output : output.replace(/_([^_/]+)$/, '.$1');
+  return outputsOf(path, [])[0] ?? null;
 }
 
 /** Entries without those that Pollen makes from others: they are edited through their source. */
-export function withoutOutputs<E extends { readonly name: string }>(entries: readonly E[]): E[] {
-  const outputs = new Set(entries.map(({ name }) => outputOf(name)));
+export function withoutOutputs<E extends { readonly name: string }>(entries: readonly E[], polyTargets: readonly string[]): E[] {
+  const outputs = new Set(entries.flatMap(({ name }) => outputsOf(name, polyTargets)));
   return entries.filter(({ name }) => !outputs.has(name));
+}
+
+/** How the editor can show an output file: as a page it can look into, as the browser does, or as text. */
+export type OutputKind = 'page' | 'browser' | 'text';
+
+export function outputKind(output: string): OutputKind {
+  if (/\.x?html?$/i.test(output)) return 'page';
+  return /\.(?:pdf|svg|png|jpe?g|gif|webp|avif)$/i.test(output) ? 'browser' : 'text';
+}
+
+/** A file's name in two parts: that of its output, as in Pollen's dashboard, and the source extension. */
+export function nameParts(name: string): readonly [string, string] {
+  const extension = /[^/](\.(?:pmd?|pp|p))$/.exec(name)?.[1] ?? '';
+  return [name.slice(0, name.length - extension.length), extension];
+}
+
+/** The names of files that are shown together. Those with the same name also say where they are. */
+export function distinctNames(paths: readonly string[]): string[] {
+  const names = paths.map(nameOf);
+  return names.map((name, i) =>
+    names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} (${parentOf(paths[i] ?? '') || 'project root'})`);
 }
 
 /** The part of a path that people usually want to change: "a" in "dir/a.html.pm". */

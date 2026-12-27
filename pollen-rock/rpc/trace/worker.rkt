@@ -3,7 +3,7 @@
 ;; Runs one Pollen document and reports what happened, one JSON object per line
 ;; on stdout: the BuildEvents of protocol/schema.json, without "seq".
 ;;
-;;   racket worker.rkt MEGABYTES PATH      (current directory: project root)
+;;   racket worker.rkt MEGABYTES PATH [TARGET]      (current directory: project root)
 ;;
 ;; This is a process of its own because a document can loop forever, exhaust
 ;; memory or call (exit). It is not a sandbox: like any Pollen project, the
@@ -76,9 +76,10 @@
 (define/contract (run-traced source)
   (-> complete-path? void?)
   (define ns (make-base-namespace))
-  ;; share this module's recorder, so that the document reports to us
-  (namespace-attach-module (namespace-anchor->empty-namespace anchor)
-                           (module-path-index-resolve recorder) ns)
+  ;; share this module's recorder, so that the document reports to us, and Pollen's
+  ;; settings, so that it can ask for the target
+  (for ([shared (list (module-path-index-resolve recorder) 'pollen/setup)])
+    (namespace-attach-module (namespace-anchor->empty-namespace anchor) shared ns))
   (parameterize ([current-namespace ns]
                  [current-directory (path-only source)]
                  [current-report report])
@@ -97,24 +98,32 @@
              #:when (and (equal? (srcloc-source l) source) (srcloc-position l)))
     (range (srcloc-position l) (or (srcloc-span l) 0))))
 
-(define/contract (build source)
-  (-> complete-path? void?)
+;; `target`: which of its targets to render a poly source to; #f is the first
+(define/contract (build source target)
+  (-> complete-path? (or/c symbol? #f) void?)
   (send "started" 'version (version-of (file->bytes source)))
-  (parameterize ([current-directory (path-only source)])
-    (send "config" 'commandChar (string (setup:command-char))))
-  (compile-code-for source)
-  (run-traced source)
-  (render-to-file-if-needed source)
-  (send "preview" 'output
-        (path->portable-string
-         (find-relative-path (simplify-path (current-directory)) (->output-path source)))))
+  (define targets (targets-of source))
+  (send "config"
+        'commandChar (string (setup:command-char (path-only source)))
+        'targets (map symbol->string targets))
+  (when (and target (not (memq target targets)))
+    (raise-user-error (format "~a is not one of the poly-targets of this source" target)))
+  (parameterize ([current-poly-target (target-for source target)])
+    (compile-code-for source)
+    (run-traced source)
+    (render-to-file-if-needed source)
+    (send "preview" 'output
+          (path->portable-string
+           (find-relative-path (simplify-path (current-directory)) (->output-path source))))))
 
 (define/contract (path->portable-string p)
   (-> path? string?)
   (apply string-append (add-between (map path->string (explode-path p)) "/")))
 
 (module+ main
-  (define source (simplify-path (path->complete-path (vector-ref (current-command-line-arguments) 1))))
+  (define arguments (cdr (vector->list (current-command-line-arguments))))
+  (define source (simplify-path (path->complete-path (first arguments))))
+  (define target (and (pair? (rest arguments)) (string->symbol (second arguments))))
   (call-in-limits
    (λ ()
      (with-handlers ([(λ (e) (not (exn:break? e)))
@@ -122,6 +131,6 @@
                         (send "error" 'reason "document"
                               'message (raised-message e)
                               'ranges (error-ranges e source)))])
-       (build source)
+       (build source target)
        (send "done"))))
   (exit)) ; even if the document left threads running

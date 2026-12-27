@@ -1,27 +1,23 @@
 import type { Entry } from '../protocol/messages';
 import { joinPath, withoutOutputs } from './paths';
 import type { TagIndex } from './tags';
-import { isForReaders } from './titles';
 
-/** The two parts of the list of files. */
-export type Section = 'pages' | 'others';
+/** The two parts of the list of files: what Pollen renders, and the rest. */
+export type Section = 'sources' | 'others';
 
 export interface Listed extends Entry {
   readonly path: string;
-  readonly label: string;
 }
 
-/** Kept, because making one for each comparison takes longer than all the rest. */
-const byLabel = new Intl.Collator(undefined, { numeric: true });
+/** Numbers in order. Kept, because making one for each comparison takes longer than all the rest. */
+const byName = new Intl.Collator(undefined, { numeric: true });
 
-/** What to list of a directory: what is written, and apart from it what that is made with. */
+/** What to list of a directory. Its order and names are those of the files, which people chose for this. */
 export function listing(directory: string, entries: readonly Entry[], index: TagIndex): Record<Section, Listed[]> {
-  const all = withoutOutputs(entries).map((entry): Listed => {
-    const path = joinPath(directory, entry.name);
-    return { ...entry, path, label: entry.kind === 'directory' ? entry.name : index.labelOf(path) };
-  });
+  const { polyTargets } = index.setupFor(joinPath(directory, 'any'));
+  const all = withoutOutputs(entries, polyTargets).map((entry): Listed => ({ ...entry, path: joinPath(directory, entry.name) }));
   const rank = ({ kind }: Listed) => (kind === 'directory' ? 0 : 1);
-  all.sort((a, b) => rank(a) - rank(b) || byLabel.compare(a.label, b.label));
-  const isPage = ({ path, kind }: Listed) => (kind === 'directory' ? index.directoriesWithPages.has(path) : isForReaders(path));
-  return { pages: all.filter(isPage), others: all.filter((one) => !isPage(one)) };
+  all.sort((a, b) => rank(a) - rank(b) || byName.compare(a.name, b.name));
+  const isSource = ({ path, kind }: Listed) => (kind === 'directory' ? index.directoriesWithSources.has(path) : index.isRendered(path));
+  return { sources: all.filter(isSource), others: all.filter((one) => !isSource(one)) };
 }

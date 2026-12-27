@@ -8,7 +8,7 @@
          racket/path
          racket/string
          (only-in pollen/file
-                  markup-source? markdown-source? preproc-source? pagetree-source?
+                  markup-source? markdown-source? preproc-source? null-source? scribble-source?
                   ->output-path)
          "errors.rkt"
          "version.rkt"
@@ -23,9 +23,11 @@
          buildable?
          project-lock)
 
+;; A pagetree is a source too, but Pollen does not render it. A null source is
+;; copied as it is, so there is nothing to run.
 (define/contract (buildable? path)
   (-> path-string? boolean?)
-  (or (markup-source? path) (markdown-source? path) (preproc-source? path) (pagetree-source? path)))
+  (or (markup-source? path) (markdown-source? path) (preproc-source? path)))
 
 ;; "" is the project itself
 (define/contract (project-list path)
@@ -166,11 +168,9 @@
 ;; would run the project's code in this process.
 (define/contract (output-of path)
   (-> project-path/c (or/c project-path/c #f))
-  (cond
-    [(or (not (buildable? path)) (regexp-match? #rx"[._]poly[.][^.]+$" path)) #f]
-    [else
-     (define output (path->string (->output-path path)))
-     (and (not (string=? output path)) output)])) ; a pagetree is its own output
+  (and (or (buildable? path) (null-source? path) (scribble-source? path))
+       (not (regexp-match? #rx"[._]poly[.][^.]+$" path))
+       (path->string (->output-path path))))
 
 (module+ test
   (require rackunit)
@@ -258,8 +258,8 @@
 
     (test-case
      "the output of a source"
-     (check-equal? (map output-of '("a.html.pm" "d/s.css.pp" "a_html.pmd" "i.ptree" "x.poly.pm" "x_poly.pp" "a.html" "pollen.rkt"))
-                   '("a.html" "d/s.css" "a.html" #f #f #f #f #f)))
+     (check-equal? (map output-of '("a.html.pm" "d/s.css.pp" "a_html.pmd" "i.ptree" "x.poly.pm" "x_poly.pp" "a.html" "pollen.rkt" "a.js.p" "m.scrbl"))
+                   '("a.html" "d/s.css" "a.html" #f #f #f #f #f "a.js" "m.html")))
 
     (test-case
      "deleting outputs"

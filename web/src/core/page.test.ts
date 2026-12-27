@@ -4,11 +4,12 @@ import { DraftRunner, PreviewQueue } from './draft';
 import { FakeApi } from './fakeApi';
 import { find } from './find';
 import { racketTokens, tokensOf } from './highlight';
-import { hostFile, hostText } from './languages';
+import { dialectOf, hostFile, hostText } from './languages';
 import { elementOfSpan, spanOfElement } from './match';
 import { NEW_KINDS, newEntry } from './newFile';
 import { onlyExample, withBase } from './page';
 import { parse } from './parser';
+import { analyse, TagIndex } from './tags';
 import type { Trace } from './trace';
 import { Workspace } from './workspace';
 
@@ -68,7 +69,17 @@ it('adds to the head of a page, wherever that is', () => {
 describe('the language around commands', () => {
   it('is told by the name without what Pollen adds', () => {
     const paths = ['d/a.html.pm', 'index.ptree', 'd/a.css.pp', 'main_js.pp', 'template.html.p', 'a.html.pmd', 'pollen.rkt', 'Makefile.pp'];
-    expect(paths.map(hostFile)).toEqual([null, null, 'a.css', 'main.js', 'template.html', 'a.html.md', 'pollen.rkt', 'Makefile']);
+    expect(paths.map((path) => hostFile(path, dialectOf(path, '#lang pollen'))))
+      .toEqual([null, null, 'a.css', 'main.js', 'template.html', 'a.html.md', 'pollen.rkt', 'Makefile']);
+  });
+
+  it('is told by the first line, if that says more than the name', () => {
+    const dialects = (path: string) =>
+      ['', 'pollen', 'pollen/markup', 'pollen/markdown', 'pollen/pre', 'racket/base', 'scribble/manual'].map((lang) => dialectOf(path, lang && `#lang ${lang}\n\nx`));
+    expect(dialects('a.html.pm')).toEqual(['markup', 'markup', 'markup', 'markdown', 'preprocessor', 'racket', 'racket']);
+    expect(dialects('feed.xml.pp')).toEqual(['preprocessor', 'preprocessor', 'markup', 'markdown', 'preprocessor', 'racket', 'racket']);
+    expect(['template.html', 'cover.html.p', 'index.ptree', 'a.rkt', 'a.html'].map((path) => dialectOf(path, ''))).toEqual(['template', 'template', 'pagetree', 'racket', null]);
+    expect(hostFile('feed.xml.pp', 'racket')).toBe('feed.xml.pp.rkt');
   });
 
   const host = (text: string, isProse = false) => {
@@ -100,14 +111,22 @@ it('colours names, keywords and strings', () => {
   ]);
   expect(colour('◊|a|b ◊|(f "c") ◊d{}|')).toEqual([['◊|a|', 'name'], ['◊', 'name'], ['"c"', 'string'], ['◊d', 'name']]);
   expect(racketTokens('(let ([x "a;b"]) x) ; c')).toHaveLength(3);
+  expect(racketTokens('#| a "b\n(define |# "c"').map(({ kind }) => kind)).toEqual(['comment', 'string']);
 });
 
 it('names new files by what they are for', () => {
-  const paths = NEW_KINDS.map((kind) => newEntry(kind, 'd', 'x').path);
-  expect(paths).toEqual(['d/x.html.pm', 'd/x.html.pmd', 'd/x.css.pp', 'd/x.js.pp', 'd/x.rkt', 'd/x.html.p', 'd/x']);
-  const [page] = NEW_KINDS;
-  expect(page && newEntry(page, '', 'notes.txt')).toEqual({ path: 'notes.txt', text: '', output: null });
-  expect(page && newEntry(page, '', 'x').output).toBe('x.html');
+  const setup = "(module setup racket/base (define command-char #\\@) (define poly-targets '(html pdf)))";
+  const index = new TagIndex(new Map([['at/pollen.rkt', analyse('at/pollen.rkt', setup, '')]]));
+  const all = (name: string) => NEW_KINDS.map((kind) => newEntry(kind, 'd', name, index).path.slice(2));
+  expect(all('x')).toEqual(['x.html.pm', 'x.html.pmd', 'x.pp', 'x.ptree', 'x.html.p', 'x.rkt', 'x', 'x']);
+  expect(all('x.css')).toEqual(['x.css.pm', 'x.css.pmd', 'x.css.pp', 'x.css.ptree', 'x.css.p', 'x.css.rkt', 'x.css', 'x.css']);
+  expect(new Set(all('x_html.pm'))).toEqual(new Set(['x_html.pm'])); // whoever types it all knows what they want
+  const [markup, , , , template] = NEW_KINDS;
+  if (!markup || !template) throw new Error('no kinds');
+  expect(newEntry(markup, 'at', 'x.poly', index)).toEqual({ path: 'at/x.poly.pm', text: '#lang pollen\n\n', outputs: ['at/x.html', 'at/x.pdf'] });
+  expect(newEntry(template, 'at', 'template', index).text).toContain('@(->html doc');
+  expect(newEntry(template, '', 'template', index).text).toContain('◊(->html doc');
+  expect(newEntry(template, '', 'template.ltx', index).text).toBe('');
 });
 
 describe('running drafts', () => {
@@ -169,6 +188,6 @@ describe('finding', () => {
       title !== 'Commands: Rename or move')); // nothing is selected
     expect(titles('note')).toEqual(['Files: notes.txt']);
     expect(titles('project render')).toEqual(['Commands: Render project']);
-    expect(titles('')).toContain('Commands: Clean cache and restart');
+    expect(titles('')).toContain('Commands: Reset cache and restart');
   });
 });

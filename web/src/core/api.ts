@@ -28,8 +28,11 @@ export interface Api {
   move(from: string, to: string, deleteOutput: boolean): Promise<void>;
   /** Deletes a file, or a directory and everything in it, for good. */
   delete(path: string, deleteOutput: boolean): Promise<void>;
-  /** Ends after exactly one "done" or "error" event. Abort the signal to stop the work. */
-  build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent>;
+  /**
+   * Ends after exactly one "done" or "error" event. Abort the signal to stop the work.
+   * `target`: which one to render a poly source to, or null for the first.
+   */
+  build(path: string, target: string | null, signal: AbortSignal): AsyncIterable<BuildEvent>;
   /** Runs text that need not be saved. Writes nothing. */
   preview(params: DocumentPreviewParams): Promise<DocumentPreviewResult>;
   /** Everything written in Pollen or Racket. */
@@ -102,8 +105,8 @@ export class HttpApi implements Api {
     await this.#call('server.restart', {}, 'EmptyResult');
   }
 
-  async *build(path: string, signal: AbortSignal): AsyncGenerator<BuildEvent> {
-    for await (const event of this.#stream('document.build', { path }, 'BuildEvent', signal)) {
+  async *build(path: string, target: string | null, signal: AbortSignal): AsyncGenerator<BuildEvent> {
+    for await (const event of this.#stream('document.build', { path, target }, 'BuildEvent', signal)) {
       yield event;
       if (event.type === 'done' || event.type === 'error') return;
     }

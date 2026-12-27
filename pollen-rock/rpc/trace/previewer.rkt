@@ -16,10 +16,12 @@
          racket/match
          racket/path
          racket/runtime-path
+         racket/string
          pollen/setup
          pollen/file
          (only-in pollen/core select-from-metas)
          (only-in pollen/private/file-utils find-upward-from)
+         (only-in pollen/template ->html)
          "compile.rkt"
          "run.rkt"
          "values.rkt")
@@ -154,16 +156,30 @@
 ;; `root` may have changed it. A single result comes without the list around it.
 (define/contract (find-example doc)
   (-> any/c any/c)
-  (define found
-    (let search ([x doc])
-      (cond
-        [(not (pair? x)) #f]
-        [(marked? x) (cddr x)]
-        [else (or (search (car x)) (search (cdr x)))])))
+  (define found (find-marked doc))
   (cond
     [(not found) (void)] ; `root` dropped it
-    [(= (length found) 1) (car found)]
-    [else found]))
+    [(= (length found) 3) (third found)]
+    [else (cddr found)]))
+
+(define/contract (find-marked x)
+  (-> any/c (or/c list? #f))
+  (cond
+    [(not (pair? x)) #f]
+    [(marked? x) x]
+    [else (or (find-marked (car x)) (find-marked (cdr x)))]))
+
+;; Not every template shows the document, or in a way that we can follow. The example
+;; is then put at the end of the page, where at least its styles apply.
+(define/contract (with-example-shown html doc)
+  (-> string? any/c string?)
+  (define example (find-marked doc))
+  (cond
+    [(or (not example) (string-contains? html (symbol->string marker))) html]
+    [else
+     (define end (regexp-match-positions #rx"(?i:</body *>)" html))
+     (define at (if end (caar end) (string-length html)))
+     (string-append (substring html 0 at) (->html example) (substring html at))]))
 
 (define/contract (render-page text source)
   (-> string? complete-path? (values any/c string?))
@@ -191,7 +207,7 @@
     (define page
       (with-handlers ([(λ (e) (not (exn:break? e))) error-text])
         (define-values (doc html) (render-page text source))
-        (result html (encode (find-example doc)) (json-null))))
+        (result (with-example-shown html doc) (encode (find-example doc)) (json-null))))
     (if (string? page) (failed page) page))
   (define (add-example text [example example])
     (with-example text example source))
@@ -214,7 +230,10 @@
   (-> jsexpr? jsexpr?)
   (call-with-source
    (hash-ref request 'path)
-   (λ (source) (preview (hash-ref request 'text) source (hash-ref request 'example)))))
+   (λ (source)
+     ;; The editor shows a page, whichever target it renders otherwise
+     (parameterize ([current-poly-target (target-for source 'html)])
+       (preview (hash-ref request 'text) source (hash-ref request 'example))))))
 
 (module+ main
   (answer-lines respond))

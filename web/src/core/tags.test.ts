@@ -75,6 +75,23 @@ describe('the index of tags', () => {
     expect(affected('other.rkt')).toEqual([]);
   });
 
+  it('knows templates that a source names, with their own source or without', async () => {
+    api.files
+      .set('sicp/d.html.pm', '◊(define-meta template "../cover.html")').set('cover.html.p', '')
+      .set('e.poly.pm', '◊(define-meta template (list "one.html.p" "two.ltx"))').set('one.html.p', '')
+      .set('f.html.pm', '◊define-meta[template]{three.html}◊define-meta[title]{x.html}').set('x.html.p', '');
+    await library.load();
+    expect(['cover.html.p', 'cover.html', 'one.html.p', 'two.ltx', 'three.html', 'template.html', 'x.html.p', 'f.html.pm'].filter((path) => index().isTemplate(path)))
+      .toEqual(['cover.html.p', 'cover.html', 'one.html.p', 'two.ltx', 'three.html', 'template.html']);
+    expect(['sicp/d.html.pm', 'e.poly.pm', 'f.html.pm'].filter((document) => index().affects('cover.html.p', document))).toEqual(['sicp/d.html.pm']);
+  });
+
+  it('finds no tags in a source that is written in Racket', async () => {
+    api.files.set('feed.xml.pp', '#lang racket/base\n(define s "◊em{x}")');
+    await library.load();
+    expect(tag('em', 'a.html.pm').uses.some(({ path }) => path === 'feed.xml.pp')).toBe(false);
+  });
+
   it('groups uses that differ only in values', () => {
     expect(tag('link', 'a.html.pm').forms.map(({ uses, key }) => [key, uses.length])).toEqual([
       ['string body', 2], ['#:class string body', 1],
@@ -102,7 +119,7 @@ describe('the index of tags', () => {
     api.files.set('at/p.html.pm', '@em{x}');
     api.files.set('at/s.css.pp', '@em{x}');
     await library.load();
-    expect(['at/p.html.pm', 'a.html.pm'].map((path) => index().commandCharOf(path))).toEqual(['@', '◊']);
+    expect(['at/p.html.pm', 'a.html.pm'].map((path) => index().setupFor(path).commandChar)).toEqual(['@', '◊']);
     const shout = tag('shout', 'at/p.html.pm');
     expect([undefined, 'at/s.css.pp', 'other.html.pm'].map((path) => index().pageFor(shout, path)))
       .toEqual(['at/p.html.pm', 'at/p.html.pm', 'other.html.pm']);

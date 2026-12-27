@@ -42,7 +42,7 @@ export function syntaxOf(nodes: readonly Node[]): Span[] {
   });
 }
 
-const RACKET = /("(?:\\[^]|[^"\\])*"?)|(;[^\n]*)|(#:[^\s()[\]{}"]+|(?<=\()(?:define[^\s()[\]{}"]*|let\*?|lambda|λ|if|cond|when|unless|for[^\s()[\]{}"]*|require|provide|module\+?)(?=[\s)]))/g;
+const RACKET = /("(?:\\[^]|[^"\\])*"?)|(;[^\n]*|#\|[^]*?(?:\|#|$))|(#:[^\s()[\]{}"]+|(?<=\()(?:define[^\s()[\]{}"]*|let\*?|lambda|λ|if|cond|when|unless|for[^\s()[\]{}"]*|require|provide|module\+?)(?=[\s)]))/g;
 
 /** What to colour in Racket code. */
 export function racketTokens(text: string, { from, to }: Span = { from: 0, to: text.length }): Token[] {

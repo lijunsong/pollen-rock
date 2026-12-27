@@ -4,14 +4,14 @@ import type {
 } from '../protocol/messages';
 import type { Api } from './api';
 import { ApiError } from './errors';
-import { ancestors, isSource, isWithin, movedPath, nameOf, outputOf, parentOf } from './paths';
+import { ancestors, isWithin, mayHaveTags, movedPath, nameOf, outputOf, parentOf } from './paths';
 
 /** A server in memory, for tests that control timing or failures. Versions are the text itself. */
 export class FakeApi implements Api {
   readonly files = new Map<string, string>();
   readonly directories = new Set<string>();
   readonly writes: string[] = [];
-  readonly builds: { path: string; signal: AbortSignal }[] = [];
+  readonly builds: { path: string; target: string | null; signal: AbortSignal }[] = [];
   events: (version: string) => AsyncIterable<BuildEvent> = async function* (version) {
     await Promise.resolve();
     yield { seq: 1, type: 'started', version };
@@ -105,8 +105,8 @@ export class FakeApi implements Api {
     }
   }
 
-  build(path: string, signal: AbortSignal): AsyncIterable<BuildEvent> {
-    this.builds.push({ path, signal });
+  build(path: string, target: string | null, signal: AbortSignal): AsyncIterable<BuildEvent> {
+    this.builds.push({ path, target, signal });
     return this.events(this.files.get(path) ?? '');
   }
 
@@ -117,7 +117,7 @@ export class FakeApi implements Api {
 
   sources(): Promise<ProjectSourcesResult> {
     return Promise.resolve({
-      files: [...this.files].filter(([path]) => isSource(path)).map(([path, content]) => ({ path, content })),
+      files: [...this.files].filter(([path]) => mayHaveTags(path)).map(([path, content]) => ({ path, content })),
     });
   }
 

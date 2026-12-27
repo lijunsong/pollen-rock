@@ -20,6 +20,38 @@ async function open(path = 'a.html.pm') {
   return session;
 }
 
+describe('targets', () => {
+  const targets = ['html', 'ltx', 'epub'];
+  beforeEach(() => {
+    api.files.set('p.poly.pm', 'x').set('p.ltx', '\\section{x}');
+    api.events = async function* () {
+      await Promise.resolve();
+      yield { seq: 1, type: 'config', commandChar: '◊', targets };
+      yield { seq: 2, type: 'preview', output: `p.${api.builds.at(-1)?.target ?? 'html'}` };
+      yield { seq: 3, type: 'done' };
+    };
+  });
+
+  it('renders a poly source to the target that was chosen, also after the next change', async () => {
+    const session = await open('p.poly.pm');
+    expect(session.state.get()).toMatchObject({ targets, target: null, preview: { output: 'p.html', kind: 'page' } });
+    session.setTarget('ltx');
+    expect(session.state.get().preview).toBeNull();
+    await settle();
+    expect(session.state.get().preview).toMatchObject({ output: 'p.ltx', kind: 'text', text: '\\section{x}' });
+    session.edit('y');
+    await settle();
+    expect(api.builds.map(({ target }) => target)).toEqual([null, 'ltx', 'ltx']);
+  });
+
+  it('says so when an output is no text', async () => {
+    const session = await open('p.poly.pm');
+    session.setTarget('epub');
+    await settle(); // the server refuses to read it
+    expect(session.state.get().preview).toMatchObject({ output: 'p.epub', kind: 'text', text: null });
+  });
+});
+
 describe('saving', () => {
   it('waits for a pause in typing, then saves once and builds', async () => {
     const session = await open();
@@ -34,7 +66,7 @@ describe('saving', () => {
     expect(api.writes).toEqual(['three']);
     expect(session.state.get().save.kind).toBe('saved');
     expect(api.builds).toHaveLength(2);
-    expect(session.state.get().preview).toEqual({ output: 'a.html', revision: 2 });
+    expect(session.state.get().preview).toEqual({ output: 'a.html', kind: 'page', text: null, revision: 2 });
   });
 
   it('also saves what is typed while a save is under way', async () => {
@@ -193,7 +225,7 @@ describe('building', () => {
     void session.build();
     await settle();
     expect(api.builds.map(({ signal }) => signal.aborted)).toEqual([true, false]);
-    expect(session.state.get().preview).toEqual({ output: '2.html', revision: 1 });
+    expect(session.state.get().preview).toMatchObject({ output: '2.html', revision: 1 });
   });
 
   it('shows calls while the document is still running', async () => {
