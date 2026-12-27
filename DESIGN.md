@@ -186,7 +186,9 @@ made by a macro, or imported from a package, is known only by its uses.
 
 ## The server's own functions
 
-**Reset cache** removes what Pollen has saved, as `raco pollen reset` does. **Restart**
+**Reset cache** removes what Pollen has saved, as `raco pollen reset` does. A build can
+save something there meanwhile, which makes that fail, so then it tries again for a few
+seconds. Then the page is run again. **Restart**
 replaces the process by a new one with the same number and arguments (`execv`), so
 that whatever started it, a terminal or a script, still controls it. It does not
 work on Windows. **Render project** continues after a page that fails, hangs or
