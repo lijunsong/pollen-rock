@@ -309,115 +309,143 @@ test('keeps undo and place in files that stay open', async ({ app }) => {
   await expect(app.editor).toHaveText('Just text.');
 });
 
-test('shows every way a tag is written, next to its result', async ({ app, server }) => {
-  await app.showTags();
-  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^link/ }).click();
-  await expect(app.page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('◊link');
-  await expect(app.page.getByRole('main')).toContainText('1 use in 1 file');
-  const results = app.page.locator('iframe[title="Result"]');
-  await expect(results.first().contentFrame().locator('[data-pollen-rock-example] a.fancy')).toBeVisible();
+test('shows a use of a tag next to its result, where one can try a change', async ({ app, server }) => {
+  await app.openTag('link');
+  const main = app.page.getByRole('main');
+  await expect(main.getByRole('heading', { level: 1 })).toHaveText('◊link');
+  await expect(main.getByRole('heading', { name: '1 use in 1 file' })).toBeVisible();
+  const source = main.getByRole('textbox', { name: 'Source' });
+  await expect(source).toHaveValue(/fancy/); // the first in the list, which nobody had to pick
+  await expect(main.getByRole('button', { name: /fancy/ })).toHaveAttribute('aria-pressed', 'true');
+  const example = app.page.locator('iframe[title="Result"]').contentFrame().locator('[data-pollen-rock-example]');
+  await expect(example.locator('a.fancy')).toBeVisible();
 
-  // Only offered when it would change something
-  const attempt = app.page.getByRole('textbox', { name: 'Try it' });
-  const tryThis = app.page.getByRole('button', { name: 'Try this' });
-  await expect(tryThis).toHaveCount(0);
-  await attempt.fill('◊link["x"]{other}');
-  await tryThis.click();
-  await expect(attempt).toBeFocused();
-  await expect(attempt).toHaveValue(/fancy/);
-  await expect(tryThis).toHaveCount(0);
-  await attempt.fill('◊link["x"]{mine}');
-  await expect(results.first().contentFrame().locator('[data-pollen-rock-example] a.plain')).toHaveText('mine');
-  await expect(results.first().contentFrame().locator('article')).not.toContainText('Hello');
-  await app.page.getByRole('button', { name: 'X-expression' }).click();
-  await expect(app.page.getByRole('main')).toContainText('(a ((href "x") (class "plain")) "mine")');
-  await attempt.fill('◊link{}');
-  await expect(app.page.getByRole('main').getByRole('alert')).toContainText('arity mismatch');
+  const back = main.getByRole('button', { name: 'Put it back' });
+  await expect(back).toHaveCount(0);
+  await source.fill('◊link["x"]{mine}');
+  await expect(example.locator('a.plain')).toHaveText('mine');
+  await expect(main).toContainText('Changed here only.');
+  await main.getByRole('button', { name: 'X-expression' }).click();
+  await expect(main).toContainText('(a ((href "x") (class "plain")) "mine")');
+  await source.fill('◊link{}');
+  await expect(main.getByRole('alert')).toContainText('arity mismatch');
+  await back.click();
+  await expect(source).toHaveValue(/fancy/);
+  await expect(main).toContainText('(class "fancy")');
+  await expect(back).toHaveCount(0);
   expect(await readFile(join(server.root, 'index.html.pm'), 'utf8')).not.toContain('mine');
 
-  await app.page.getByRole('button', { name: /^pollen.rkt, line/ }).click();
+  await main.getByRole('button', { name: /^pollen.rkt, line/ }).click();
   await expect(app.editor).toContainText('small project for the tests');
 });
 
-test('lists every use of a tag when asked, and goes to each', async ({ app, server }) => {
+test('lists every use of a tag by file, and goes to each', async ({ app, server }) => {
   const notes = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `◊note{number ${String(from + i)}}\n`).join('');
-  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes(0, 22)}`);
-  await writeFile(join(server.root, 'notes', 'more.html.pm'), `#lang pollen\n\n${notes(22, 25)}◊note{number 3}\n`);
+  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes(0, 122)}`);
+  await writeFile(join(server.root, 'notes', 'more.html.pm'), `#lang pollen\n\n${notes(122, 125)}◊note{number 3}\n`);
   await app.lookAgain();
   await app.file('notes').click();
   await expect(app.file('more.html.pm')).toBeVisible();
   await app.openTag('note');
   const main = app.page.getByRole('main');
-  const all = main.getByRole('button', { name: 'Show all 28' }); // with the two of features.html.pm
-  await expect(all).toHaveAttribute('aria-expanded', 'false');
-  await all.click();
-  await expect(main.getByRole('listitem')).toHaveCount(20);
-  await main.getByRole('button', { name: 'Show more' }).click();
-  await expect(main.getByRole('listitem')).toHaveCount(28);
-  await expect(main.getByRole('button', { name: 'Show more' })).toHaveCount(0);
-  expect(await main.getByRole('heading', { level: 3 }).allTextContents()).toEqual(['features.html.pm', 'many.html.pm', 'notes/more.html.pm']);
+  const uses = main.getByRole('row').filter({ has: app.page.getByRole('button', { name: /^◊note/ }) });
+  await expect(main.getByRole('heading', { name: '128 uses in 3 files' })).toBeVisible(); // with the two of features.html.pm
+  await expect(uses).toHaveCount(8);
+  await main.getByRole('button', { name: 'Show 100 more uses' }).click();
+  await expect(uses).toHaveCount(108);
+  await main.getByRole('button', { name: 'Show all 128 uses' }).click();
+  await expect(uses).toHaveCount(128);
+  await expect(main.getByRole('button', { name: /^Show (all|100)/ })).toHaveCount(0);
+  // Each file has its name once
+  expect(await main.getByRole('button', { name: /\.pm$/ }).allTextContents()).toEqual(['features.html.pm', 'many.html.pm', 'notes/more.html.pm']);
 
-  const third = main.getByRole('listitem').filter({ hasText: 'number 3}' });
-  await third.first().getByRole('button', { name: 'Try this' }).click();
-  await expect(app.page.getByRole('textbox', { name: 'Try it' })).toHaveValue('◊note{number 3}');
-  await expect(third.getByRole('button', { name: 'Try this' })).toHaveCount(0);
+  const source = main.getByRole('textbox', { name: 'Source' });
+  await source.fill('◊note{mine}');
+  await uses.filter({ hasText: 'number 122' }).click();
+  await expect(source).toHaveValue('◊note{number 122}');
+  await main.getByRole('button', { name: '◊note{number 3}' }).last().press('Enter');
+  await expect(source).toHaveValue('◊note{number 3}');
+  await expect(main.getByRole('button', { pressed: true, name: /^◊note/ })).toHaveCount(1); // and not the same text in another file
+  await main.getByRole('button', { name: 'Show fewer' }).click();
+  await expect(uses).toHaveCount(8);
+  await expect(source).toHaveValue('◊note{number 3}');
 
-  await main.getByRole('region', { name: 'notes/more.html.pm' }).getByRole('button', { name: 'line 6' }).click();
+  await main.getByRole('button', { name: 'Show 100 more uses' }).click();
+  await main.getByRole('button', { name: 'Show all 128 uses' }).click();
+  await main.getByRole('button', { name: 'notes/more.html.pm, line 5', exact: true }).click();
   await expect(app.tab('more.html.pm')).toHaveAttribute('aria-pressed', 'true');
   await expect(app.editor).toBeFocused();
   await app.page.keyboard.type('Here'); // in place of what it went to
-  await expect(app.editor).toContainText('◊note{number 24}Here');
-
-  await app.openTag('note');
-  await main.getByRole('button', { name: /^Show all/ }).click();
-  await main.getByRole('button', { name: 'Show less' }).click();
-  await expect(main.getByRole('listitem')).toHaveCount(0);
+  await expect(app.editor).toContainText('◊note{number 123}Here');
 });
 
-test('tells the values of a tag from how often each was given', async ({ app, server }) => {
-  await writeFile(join(server.root, 'values.html.pm'), '#lang pollen\n\n◊note{2}◊note{2}◊note{}◊note{}◊note{}');
+test('groups the uses of a tag by the arguments they give, in the same columns', async ({ app, server }) => {
+  await writeFile(join(server.root, 'links.html.pm'), '#lang pollen\n\n◊link["a"]{one}\n◊link["b"]{two}\n◊link["c"]\n');
   await app.lookAgain();
-  await app.showTags();
-  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^note/ }).click();
-  await expect(app.page.getByRole('row')).toContainText('empty ×3');
-  await expect(app.page.getByRole('row')).toContainText('2 ×2');
+  await app.openTag('link');
+  const main = app.page.getByRole('main');
+  const headings = main.getByRole('columnheader');
+  await expect(headings).toHaveText(['url', 'text', 'File', 'Line']);
+  await expect(main.getByRole('rowheader')).toHaveText(['With url and text 2 uses', 'With url, #:class "fancy" and text 1 use', 'With url only 1 use']);
+  await expect(main.getByRole('row').filter({ hasText: '"c"' }).getByRole('cell')).toHaveText(['"c"', '', 'links.html.pm', '5']);
+
+  await main.getByRole('group', { name: 'List them by' }).getByRole('button', { name: 'file' }).click();
+  await expect(headings).toHaveText(['File', 'Line', 'url', 'text']);
+  await expect(main.getByRole('rowheader')).toHaveCount(0);
 });
 
-test('lists every value of an argument when asked, also long ones', async ({ app, server }) => {
+test('lists every value of an argument, with all its places', async ({ app, server }) => {
   const notes = Array.from({ length: 30 }, (_, i) => `◊note{value ${String(i)}}\n`).join('');
-  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes}◊note{${'long '.repeat(60)}}\n◊note{value 7}\n`);
+  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes}◊note{${'long '.repeat(60)}}\n${'◊note{value 7}\n'.repeat(4)}◊note{}\n`);
   await app.lookAgain();
   await app.openTag('note');
-  const row = app.page.getByRole('row');
-  await expect(row).toContainText('value 7 ×2');
-  await row.getByRole('button', { name: 'and 29 others' }).click(); // with "a" and "b" of features.html.pm
-  const values = row.getByRole('listitem');
-  await expect(values).toHaveCount(20);
-  await row.getByRole('button', { name: 'Show more' }).click();
-  await expect(values).toHaveCount(33);
-  await expect(values.first()).toContainText('value 7 ×2');
-  await expect(values.filter({ hasText: 'long long' })).toContainText('…');
-  await row.getByRole('button', { name: 'Show less' }).click();
-  await expect(values).toHaveCount(0);
+  const main = app.page.getByRole('main');
+  await main.getByRole('group', { name: 'List them by' }).getByRole('button', { name: 'text' }).click();
+  const values = main.getByRole('row').filter({ has: app.page.getByRole('button', { name: /^◊note/ }) });
+  await expect(values).toHaveCount(8);
+  await expect(values.first()).toContainText('value 7×5');
+  await expect(values.nth(1)).toContainText('empty');
+  await main.getByRole('button', { name: 'Show all 34 values' }).click(); // with "a" and "b" of features.html.pm
+  await expect(values).toHaveCount(34);
+  await expect(values.filter({ hasText: 'long long' })).toHaveCount(1);
 
-  await row.getByRole('button', { name: 'and 29 others' }).click();
-  await values.first().getByRole('button', { name: 'many.html.pm' }).click();
+  const lines = values.first().getByRole('button', { name: /, line/ });
+  await expect(lines).toHaveText(['10', '34', '35']);
+  await values.first().getByRole('button', { name: 'Show all 5 uses' }).click();
+  await expect(lines).toHaveText(['10', '34', '35', '36', '37']);
+  await lines.first().click();
   await expect(app.editor).toBeFocused();
   await app.page.keyboard.type('Here');
   await expect(app.editor).toContainText('◊note{value 6}Here◊note{value 8}');
 });
 
+test('keeps the use at hand in the same place, whatever is picked', async ({ app, server }) => {
+  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${'◊tall{line}\n'.repeat(40)}◊tall{${'◊em{high}\n\n'.repeat(40)}}\n`);
+  await app.lookAgain();
+  await app.openTag('tall');
+  const main = app.page.getByRole('main');
+  await main.getByRole('button', { name: 'Show all 41 uses' }).click();
+  const last = main.getByRole('button', { name: /^◊tall\{◊em/ });
+  await last.scrollIntoViewIfNeeded();
+  const before = await last.boundingBox();
+  await last.click();
+  await expect(app.page.locator('iframe[title="Result"]').contentFrame().locator('[data-pollen-rock-example]')).toContainText('high');
+  expect(await last.boundingBox()).toEqual(before);
+  expect((await main.getByRole('region', { name: 'The use you picked' }).boundingBox())?.y).toBe((await app.page.locator('.tag').boundingBox())?.y); // no row above it
+  await expect(main.getByRole('textbox', { name: 'Source' })).toBeInViewport();
+});
+
 test('says so when a tag shows nothing where it is written', async ({ app, server }) => {
   await writeFile(join(server.root, 'title.html.pm'), '#lang pollen\n\n◊title{Hidden}');
   await app.lookAgain();
-  await app.showTags();
-  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^title/ }).click();
+  await app.openTag('title');
   const nothing = app.page.getByText('Shows nothing where it is written.');
-  await expect(nothing).toHaveCount(2); // in "Try it", and as it was written
-  await app.page.getByRole('textbox', { name: 'Try it' }).fill('◊em{seen}');
-  await expect(nothing).toHaveCount(1);
+  await expect(nothing).toBeVisible();
   await app.page.getByRole('button', { name: 'HTML', exact: true }).click();
   await expect(app.page.getByRole('main')).toContainText('<title>Hidden</title>');
+  await app.page.getByRole('button', { name: 'On the page' }).click();
+  await app.page.getByRole('textbox', { name: 'Source' }).fill('◊em{seen}');
+  await expect(nothing).toHaveCount(0);
 });
 
 test('resets the cache and restarts the server', async ({ app }) => {
@@ -846,7 +874,7 @@ test('has one thing at a time on a narrow screen', async ({ app }) => {
   await app.sideBar.click();
   await app.showTags();
   await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^link/ }).click();
-  await expect(app.page.getByRole('textbox', { name: 'Try it' })).toBeVisible();
+  await expect(app.page.getByRole('textbox', { name: 'Source' })).toBeInViewport();
   expect(await fits()).toBe(true);
   await app.page.getByRole('button', { name: 'All tags' }).click();
   await app.project('Project server');

@@ -46,6 +46,19 @@
   (-> any/c exact-nonnegative-integer?)
   (if (exact-nonnegative-integer? v) v (fail 'bad_request "expected a number from 0: ~s" v)))
 
+(define/contract (check-take v)
+  (-> any/c take/c)
+  (if (take/c v) v (fail 'bad_request "expected a number that is not too large: ~s" v)))
+
+;; OfForm or OfValue in protocol/schema.json
+(define/contract (check-only v)
+  (-> any/c only/c)
+  (define keys (and (hash? v) (list->set (hash-keys v))))
+  (cond [(not v) #f]
+        [(equal? keys (set 'form)) (list 'form (check-string (hash-ref v 'form)))]
+        [(equal? keys (set 'argument 'source)) (list 'value (check-string (hash-ref v 'argument)) (check-string (hash-ref v 'source)))]
+        [else (fail 'bad_request "expected a form, a value or null: ~s" v)]))
+
 (define/contract (check-string-or-null v)
   (-> any/c (or/c string? #f))
   (and v (check-string v))) ; JSON null arrives as #f
@@ -95,13 +108,13 @@
   (hasheq 'tags (for*/hasheq ([id ids] [details (in-value (tag-details index id))] #:when details)
                   (values (string->symbol id) details))))
 
-(define/contract (uses-read id form skip)
-  (-> string? string? exact-nonnegative-integer? jsexpr?)
-  (hasheq 'uses (tag-uses (project-index (picture)) id form skip)))
+(define/contract (uses-read id only skip take)
+  (-> string? only/c exact-nonnegative-integer? take/c jsexpr?)
+  (hasheq 'uses (tag-uses (project-index (picture)) id only skip take)))
 
-(define/contract (given-read id argument skip)
-  (-> string? string? exact-nonnegative-integer? jsexpr?)
-  (hasheq 'values (tag-given (project-index (picture)) id argument skip)))
+(define/contract (given-read id argument skip take)
+  (-> string? string? exact-nonnegative-integer? take/c jsexpr?)
+  (hasheq 'values (tag-given (project-index (picture)) id argument skip take)))
 
 (define/contract (values-read id argument typed)
   (-> string? string? string? jsexpr?)
@@ -119,8 +132,8 @@
         "project.render" `(,project-render (start . ,check-boolean))
         "server.restart" `(,server-restart)
         "tags.read" `(,tags-read (ids . ,(check-list check-string)))
-        "tags.uses" `(,uses-read (id . ,check-string) (form . ,check-string) (skip . ,check-natural))
-        "tags.given" `(,given-read (id . ,check-string) (argument . ,check-string) (skip . ,check-natural))
+        "tags.uses" `(,uses-read (id . ,check-string) (only . ,check-only) (skip . ,check-natural) (take . ,check-take))
+        "tags.given" `(,given-read (id . ,check-string) (argument . ,check-string) (skip . ,check-natural) (take . ,check-take))
         "tags.values" `(,values-read (id . ,check-string) (argument . ,check-string) (typed . ,check-string))
         "file.read" `(,file-read (path . ,check-path) (known . ,check-string-or-null))
         "file.write" `(,file-write (path . ,check-path)
@@ -205,9 +218,14 @@
   (check-false (failure "project.find" (hasheq 'query "" 'kind "file")))
   (for ([params (list (hasheq) (hasheq 'query "") (hasheq 'query "" 'kind "file" 'extra 1) (hasheq 'query 1 'kind "file") (hasheq 'query "" 'kind #f) '() "x")])
     (check-true (bad? "project.find" params) (format "~s" params)))
-  (for ([skip '(-1 1.5 "1" #f)])
-    (check-true (bad? "tags.uses" (hasheq 'id "#em" 'form "body" 'skip skip)) (format "~s" skip))
-    (check-true (bad? "tags.given" (hasheq 'id "#em" 'argument "text" 'skip skip)) (format "~s" skip)))
+  (define uses (hasheq 'id "#em" 'only (hasheq 'form "body") 'skip 0 'take 20))
+  (define given (hasheq 'id "#em" 'argument "text" 'skip 0 'take 20))
+  (for ([(key bad) (hash 'skip '(-1 1.5 "1" #f) 'take '(0 101 1.5 "1" #f))])
+    (for ([value bad])
+      (check-true (bad? "tags.uses" (hash-set uses key value)) (format "~s ~s" key value))
+      (check-true (bad? "tags.given" (hash-set given key value)) (format "~s ~s" key value))))
+  (for ([only (list "body" (hasheq) (hasheq 'form 1) (hasheq 'form "body" 'more 1) (hasheq 'argument "text"))])
+    (check-true (bad? "tags.uses" (hash-set uses 'only only)) (format "~s" only)))
   (for ([path '("" "../x" "/etc/hosts" "dir/../../x" "dir//x" "a\\b")])
     (check-true (bad? "file.read" (hasheq 'path path 'known #f)) path)
     (check-true (bad? "directory.create" (hasheq 'path path)) path)

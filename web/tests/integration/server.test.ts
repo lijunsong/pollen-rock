@@ -441,16 +441,19 @@ describe('tags', () => {
   it('are listed with every use, by file and line', async () => {
     const form = (await api.tags(['pollen.rkt#note']))['pollen.rkt#note']?.forms[0];
     expect(form).toMatchObject({ key: 'body', uses: 2 });
-    const uses = await api.uses('pollen.rkt#note', 'body', 0);
+    const uses = await api.uses('pollen.rkt#note', { form: 'body' }, 0, 20);
     expect(uses).toEqual(['◊note{a}', '◊note{b}'].map((source) => ({ path: 'features.html.pm', line: 6, source })));
-    expect(await api.uses('pollen.rkt#note', 'body', 1)).toEqual(uses.slice(1));
-    expect(await api.uses('pollen.rkt#note', 'body', 2)).toEqual([]);
+    expect(await api.uses('pollen.rkt#note', null, 0, 20)).toEqual(uses);
+    expect(await api.uses('pollen.rkt#note', { argument: 'text', source: 'b' }, 0, 20)).toEqual(uses.slice(1));
+    expect(await api.uses('pollen.rkt#note', null, 0, 1)).toEqual(uses.slice(0, 1));
+    expect(await api.uses('pollen.rkt#note', null, 1, 1)).toEqual(uses.slice(1));
+    expect(await api.uses('pollen.rkt#note', null, 2, 1)).toEqual([]);
   });
 
   it('are listed with every value that they were given', async () => {
-    const note = (source: string) => ({ source, truncated: false, uses: 1, example: { path: 'features.html.pm', line: 6, source: `◊note{${source}}` } });
-    expect(await api.given('pollen.rkt#note', 'text', 0)).toEqual([note('a'), note('b')]);
-    expect(await api.given('pollen.rkt#note', 'text', 1)).toEqual([note('b')]);
+    const note = (source: string) => ({ source, uses: 1, first: [{ path: 'features.html.pm', line: 6, source: `◊note{${source}}` }] });
+    expect(await api.given('pollen.rkt#note', 'text', 0, 20)).toEqual([note('a'), note('b')]);
+    expect(await api.given('pollen.rkt#note', 'text', 1, 20)).toEqual([note('b')]);
   });
 
   it('and files are found by name', async () => {

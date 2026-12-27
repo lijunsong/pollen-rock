@@ -334,46 +334,79 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 [aria-label='Tags'] .entry .stem { font-weight: 600; }
 .tags { flex: 1; min-height: 0; display: grid; }
 .count { color: var(--soft); font-variant-numeric: tabular-nums; }
-.tag { overflow: auto; padding: 16px 40px 64px; animation: rise var(--settle); }
+.tag { overflow: auto; padding: 0 40px 64px; animation: rise var(--settle); }
+.tag > header { padding-top: 16px; } /* not on what scrolls, or the list would show above the bench */
 .tag > * { max-width: 1060px; }
-.tag > header > * { display: inline-block; margin-right: 20px; }
 .tag h1 { font-size: 1.875rem; font-weight: 700; letter-spacing: -.01em; }
-.tag header p { color: var(--soft); }
-.tag header .link { margin-left: 20px; font-weight: 600; }
-.tag .note { display: block; margin-top: 4px; color: var(--ink); font-size: 1rem; }
-.tag > h2, .row-head h2 { font-size: 1rem; font-weight: 600; }
-.tag > h2 { margin: 36px 0 12px; }
-.row-head { display: flex; align-items: center; justify-content: space-between; margin: 28px 0 8px; }
-.example { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px 32px; margin-bottom: 26px; }
-.example pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-.example > div > pre { max-height: 14em; overflow: auto; }
-.example p { margin-top: 6px; color: var(--soft); font-size: var(--small); }
-.example p .link { margin-left: 14px; }
-/* All uses of one form, under the example and as wide as that and its result */
-.uses { grid-column: 1 / -1; padding: 4px 16px 14px; border-radius: var(--round); background: var(--side); animation: rise var(--settle); }
-.uses h3 { margin: 12px 0 4px; font-size: var(--small); font-weight: 600; overflow-wrap: anywhere; }
-.uses li { display: flex; align-items: baseline; gap: 16px; padding: 4px 0; font-size: var(--small); }
-.uses li pre { flex: 1; min-width: 0; }
-.uses li .link { flex: none; }
-.uses li .link:first-child { min-width: 4.5rem; font-variant-numeric: tabular-nums; }
-.example textarea { border-color: var(--soft); line-height: 1.6; resize: vertical; }
-iframe.result { display: block; width: 100%; max-height: 480px; border: 0; background: #fff; color-scheme: light; transition: opacity var(--settle); }
-iframe.result[data-ready='false'] { opacity: 0; }
-pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
-.tag table { border-spacing: 0; font-size: var(--small); }
-.tag th, .tag td { padding: 5px 24px 5px 0; text-align: left; vertical-align: baseline; }
-.tag th { font-weight: 450; }
-.tag td { color: var(--soft); }
-.tag .value { display: inline-block; margin: 2px 16px 2px 0; }
-.tag .value code { padding: 2px 7px; border-radius: var(--round-small); background: var(--side); }
-.tag td li { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
-.tag td li .value { min-width: 0; margin: 3px 0; }
-.tag td li code { display: inline-block; max-width: 100%; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.tag td li .link { flex: none; max-width: 45%; margin-top: 5px; overflow-wrap: anywhere; }
-.tag td ul { margin-bottom: 8px; }
-.tag td p { display: inline-block; margin-right: 14px; }
-.tag td p .link { margin-left: 14px; }
-.definition { overflow: auto; line-height: 1.6; }
+.tag h2 { font-size: 1.125rem; font-weight: 600; }
+.tag p { color: var(--soft); }
+.tag .note { margin-top: 4px; color: var(--ink); font-size: 1rem; }
+.tag > header > p { margin-top: 12px; }
+.definition { overflow: auto; margin: 6px 0 4px; line-height: 1.6; }
+/* What is picked in the list shows here, so it stays in sight while one goes through the list. It and what is under it
+   are as wide as the text and 16px more on both sides, so that what is in them is in line with the text. */
+.bench {
+  position: sticky; z-index: 1; top: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px;
+  max-width: 1092px !important; margin: 28px -16px 0; padding: 12px 16px 14px; background: var(--ground);
+}
+.bench header { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 8px; }
+.bench :is(label, h2) { font-size: 1em; font-weight: 600; }
+.bench .choice { margin-left: auto; font-size: var(--small); }
+.bench .choice > ::before { background: var(--raise); }
+.bench .choice button { padding: 5px 9px; }
+.bench .place { display: flex; min-width: 0; font-size: var(--small); }
+.place > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place > :last-child { flex: none; white-space: pre; }
+.bench p { min-height: 1.45em; margin-top: 6px; font-size: var(--small); }
+.bench .hint { padding: 0; }
+.bench ~ h2 { margin-top: 28px; }
+/* As high as each other and always the same, or the list would jump */
+.bench :is(textarea, .output) { display: block; height: 154px; line-height: 1.6; }
+.bench textarea { border-color: var(--note); resize: none; }
+.output { overflow: auto; padding: 9px 11px; border-radius: var(--round-small); background: var(--raise); }
+.output:has(iframe):not(:has(p)) { padding: 0; background: #fff; } /* an example has space around it */
+.output p { margin: 0; }
+.output pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.output iframe { display: block; width: 100%; border: 0; background: #fff; color-scheme: light; transition: opacity var(--settle); }
+.output iframe[data-ready='false'] { opacity: 0; }
+
+.uses-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 28px; margin: 28px 0 8px; }
+.uses-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; color: var(--soft); }
+.uses-head .choice { display: flex; flex-wrap: wrap; }
+.uses-head [aria-pressed='true'] { color: var(--ink); }
+.uses-head + p { margin-bottom: 8px; }
+.uses { width: calc(100% + 32px); max-width: 1092px !important; margin: 0 -16px; border-collapse: collapse; table-layout: fixed; }
+.uses :is(th, td) { overflow: hidden; padding: 6px 24px 6px 0; line-height: 22px; text-align: left; vertical-align: top; text-overflow: ellipsis; white-space: nowrap; }
+.uses :is(th, td):first-child { padding-left: 16px; }
+.uses :is(th, td):last-child { padding-right: 16px; }
+.uses thead { border-bottom: 1px solid var(--ink); font-size: var(--small); }
+.uses thead th { padding-block: 4px; font-weight: 600; }
+/* The same in every group, so that a column can be read from top to bottom. What is left is for the file. */
+.uses [scope='col'] { width: 40%; }
+.uses[data-columns='2'] [scope='col']:nth-child(2) { width: 26%; }
+.uses[data-columns='3'] [scope='col'] { width: 26%; }
+.uses[data-by='file'] [scope='col'] { width: auto; }
+.uses[data-by='file'] [scope='col']:first-child { width: 31%; }
+.uses [scope='col'].line { width: 5.25rem; }
+.uses .line { text-align: right; font-variant-numeric: tabular-nums; }
+.uses[data-by='value'] [scope='col']:first-child { width: 60%; }
+.uses .group th { padding-top: 14px; font-weight: 600; }
+.uses tbody ~ tbody .group th { padding-top: 22px; }
+.uses .group .count { font-weight: 450; }
+.use { border-top: 1px solid var(--line); cursor: pointer; }
+.use[data-same-file='true'], .uses thead + tbody > .use:first-child { border-top: 0; }
+.use:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.use[data-picked='true'] { background: var(--dust); }
+.use:has(.pick:focus-visible) { outline: 2px solid var(--leaf); outline-offset: -2px; }
+.use .pick { display: block; overflow: hidden; width: 100%; min-height: 22px; padding: 0; outline: none; background: none !important; text-align: left; text-overflow: ellipsis; scale: none !important; }
+.use .given { display: flex; gap: 12px; }
+.use .given .pick { width: auto; }
+.use em { color: var(--note); }
+.use .file .link { display: block; overflow: hidden; max-width: 100%; font-size: var(--small); line-height: inherit; text-decoration: none; text-overflow: ellipsis; }
+.use .file .link:hover, .use .file p .link { text-decoration: underline; }
+.uses .more td { padding-block: 0; }
+.uses p > .link { margin-right: 20px; }
+.uses .more p { padding: 8px 0; }
 
 /* ------------------------------------------------------------ server */
 
@@ -481,15 +514,26 @@ dialog form > footer button { font-weight: 600; }
   [data-layout='page'] .page { padding: 0; }
   [data-layout='page'] .sheet { border-radius: 0; }
   .toolbar > div { display: none; }
-  .tag { padding: 12px 16px 48px; }
-  .example { grid-template-columns: minmax(0, 1fr); }
-  .tag tr { display: flex; flex-wrap: wrap; }
-  .tag td:last-child { flex: 1 0 100%; min-width: 0; padding-right: 0; }
-  .tag td li { display: block; margin-bottom: 8px; }
-  .tag td li .value { display: block; }
-  .tag td li .link { max-width: none; margin-top: 0; }
-  .uses li { flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
-  .uses li pre { order: 1; flex-basis: 100%; }
+  .tag { display: flex; flex-direction: column; padding: 0 16px; }
+  .tag > * { flex: none; }
+  /* Below the list, where the thumb and the keyboard are, and low enough to leave most of the screen to the list */
+  .bench { order: 1; top: auto; bottom: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 16px; padding: 8px 16px 12px; }
+  .bench header { margin-bottom: 4px; }
+  .bench :is(textarea, .output) { height: 78px; }
+  .bench .hint { display: none; }
+  /* A row has the arguments below each other, with their names, since there are no headings */
+  .uses, .uses tbody { display: block; }
+  .uses thead { display: none; }
+  .uses tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 4px 16px; }
+  .uses :is(th, td) { grid-column: 1 / -1; padding: 3px 0 !important; }
+  .uses .file { grid-column: 1; }
+  .uses .line { grid-column: 2; padding-left: 12px !important; }
+  .uses[data-by='file'] :is(.file, .line) { grid-row: 1; }
+  .use[data-same-file='true'] td:not(.file, .line) { grid-column: 1; grid-row: 1; }
+  .use[data-same-file='true'] .file { display: none; }
+  .uses:not([data-columns='1']) td[data-name] { display: flex; gap: 10px; }
+  .uses:not([data-columns='1']) td[data-name]::before { content: attr(data-name); flex: none; color: var(--soft); font-size: var(--small); }
+  .uses td[data-given='false'] { display: none !important; }
   .server { display: block; }
   .server > article { padding: 16px; }
   .activity { margin: 0 8px 16px; }

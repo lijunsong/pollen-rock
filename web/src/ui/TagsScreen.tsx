@@ -1,15 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { DocumentPreviewResult, Form, GivenArgument, TagDetails, Value } from '../protocol/messages';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DocumentPreviewResult, TagDetails, Use, Value } from '../protocol/messages';
 import { DraftRunner } from '../core/draft';
 import { EXAMPLE, onlyExample, withBase } from '../core/page';
-import { byPath, type Listing, type ListingState } from '../core/listing';
-import { joinPath, nameOf } from '../core/paths';
+import { joinPath } from '../core/paths';
 import type { Tag } from '../core/tags';
 import { formatValue, toHtml } from '../core/values';
-import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
 import { Choice, DefinitionLink, Source } from './controls';
-import { bringInSight } from './motion';
+import { Uses } from './Uses';
 import { useStore } from './useStore';
 
 type View = 'page' | 'html' | 'xexpr';
@@ -90,230 +88,105 @@ export function TagList({ workspace }: { workspace: Workspace }) {
   );
 }
 
-/** What to run, and the file it is from. The server shows it in a page that can use it. */
-type Attempted = Pick<Form, 'source' | 'path'>;
+/** What is at hand. `line` is null if it is written nowhere, because the tag is not used yet. */
+type Picked = Omit<Use, 'line'> & { readonly line: number | null };
 
 function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails; workspace: Workspace }) {
-  const [view, setView] = useState<View>('page');
   const { index } = useStore(workspace.library.state);
   const { name, uses } = tag;
-  const { definition, forms, files } = details;
-  const [first] = forms;
-  const usualPath = first?.path ?? joinPath(tag.scopes[0] ?? '', 'pollen.rkt');
+  const { definition } = details;
+  const usualPath = details.forms[0]?.path ?? joinPath(tag.scopes[0] ?? '', 'pollen.rkt');
   const { commandChar } = index.setupFor(usualPath);
-  const [attempt, setAttempt] = useState<Attempted>({ source: first?.source ?? `${commandChar}${name}{}`, path: usualPath });
-  const field = useRef<HTMLTextAreaElement>(null);
-  const tryThis = (chosen: Attempted) => {
-    setAttempt(chosen);
-    // Which may be out of sight, and is found more easily when one sees the way there
-    field.current?.focus({ preventScroll: true });
-    if (field.current) bringInSight(field.current, 'center');
-  };
+  const [picked, setPicked] = useState<Use | null>(null);
+  /** The first in the list, until one is picked. */
+  const [first, setFirst] = useState<Use | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  const pick = useCallback((use: Use) => { setPicked(use); setTyped(null); }, []);
+  const shown = picked ?? first;
+  const none: Picked = { path: usualPath, line: null, source: `${commandChar}${name}{}` };
   return (
     <article className="tag">
       <header>
         <h1>{commandChar}{name}</h1>
-        <p>
-          {uses === 0 ? 'Not used yet' : `${count(uses, 'use')} in ${count(files, 'file')}`}
-          <DefinitionLink tag={tag} definition={definition} workspace={workspace} />
-        </p>
         {definition?.note != null && <p className="note">{definition.note}</p>}
+        {tag.path === null
+          ? <p>No tag function. It makes an element with this name.</p>
+          : <p>Defined in <DefinitionLink tag={tag} definition={definition} workspace={workspace} /></p>}
+        {definition && <DefinitionSource source={definition.source} />}
       </header>
-
-      <div className="row-head">
-        <h2><label htmlFor="attempt">Try it</label></h2>
-        <Choice label="How to show results" options={VIEWS} value={view} onChange={setView} />
-      </div>
-      <Attempt field={field} attempt={attempt} setAttempt={setAttempt} view={view} workspace={workspace} />
-
-      {forms.length > 0 && <h2>{forms.length === 1 ? 'The way you have written it' : `The ${words(forms.length)} ways you have written it`}</h2>}
-      {forms.map((form) => (
-        <FormExample
-          key={form.key} tag={tag} form={form} commandChar={commandChar} view={view} attempted={attempt.source} onTry={tryThis} workspace={workspace}
+      {(shown ?? uses === 0) && (
+        <Bench
+          picked={shown ?? none} typed={typed} workspace={workspace}
+          // From now on it is this one, also if another comes to be the first
+          onType={(text) => { setPicked(shown); setTyped(text); }}
         />
-      ))}
-
-      <Given tag={tag} given={details.arguments} workspace={workspace} />
-
-      {definition && (
-        <>
-          <h2>How it is defined</h2>
-          <pre className="definition"><Source commandChar={null}>{definition.source}</Source></pre>
-        </>
       )}
+      {uses === 0
+        ? <h2>Not used yet</h2>
+        : <Uses tag={tag} details={details} picked={shown} onPick={pick} onFirst={setFirst} workspace={workspace} />}
     </article>
   );
 }
 
-/** One way to write the tag, by an example. All other uses like it are there for those who want to see them. */
-function FormExample({ tag: { id, version }, form: { key, uses, path, source }, commandChar, view, attempted, onTry, workspace }: {
-  tag: Tag;
-  form: Form;
-  commandChar: string;
-  view: View;
-  /** What is in "Try it". */
-  attempted: string;
-  onTry: (chosen: Attempted) => void;
+/** What fits is all there. Of more, one sees how it starts. */
+const MOST_LINES = 6;
+
+function DefinitionSource({ source }: { source: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const lines = source.split('\n');
+  const isLong = lines.length > MOST_LINES;
+  return (
+    <>
+      <pre className="definition"><Source commandChar={null}>{isLong && !isOpen ? lines.slice(0, MOST_LINES - 1).join('\n') : source}</Source></pre>
+      {isLong && (
+        <button type="button" className="link" aria-expanded={isOpen} onClick={() => { setIsOpen(!isOpen); }}>
+          {isOpen ? 'Show less' : `Show all ${lines.length.toLocaleString()} lines`}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** The use at hand and what it gives. Always at the same place and of the same size, so that the list stays where it is. */
+function Bench({ picked: { path, line, source }, typed, onType, workspace }: {
+  picked: Picked;
+  /** Null as long as nobody has changed it. */
+  typed: string | null;
+  onType: (text: string | null) => void;
   workspace: Workspace;
 }) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [view, setView] = useState<View>('page');
+  const attempt = typed ?? source;
   return (
-    <div className="example">
+    <section className="bench" aria-label="The use you picked">
       <div>
-        <pre><Source commandChar={commandChar}>{source}</Source></pre>
-        <p>
-          {uses === 1 ? 'once' : `${uses.toLocaleString()} times`}
-          <button
-            type="button" className="link" title={path}
-            onClick={() => void workspace.open(path, { line: 1, words: source })}
-          >
-            {nameOf(path)}
-          </button>
-          {source !== attempted && <button type="button" className="link" onClick={() => { onTry({ source, path }); }}>Try this</button>}
-          {uses > 1 && (
-            <button type="button" className="link" aria-expanded={isOpen} onClick={() => { setIsOpen(!isOpen); }}>
-              {isOpen ? 'Show less' : `Show all ${uses.toLocaleString()}`}
+        <header>
+          <label htmlFor="attempt">Source</label>
+          {line !== null && (
+            <button type="button" className="link place" onClick={() => void workspace.open(path, { line, words: source })}>
+              <span>{path}</span><span>, line {line.toLocaleString()}</span>
             </button>
           )}
-        </p>
+        </header>
+        <textarea id="attempt" spellCheck={false} value={attempt} onChange={(event) => { onType(event.target.value); }} />
+        {attempt === source
+          ? <p className="hint">Type to try a change.{line !== null && ' The file stays as it is.'}</p>
+          : (
+            <p>
+              {line !== null && 'Changed here only. The file is as it was. '}
+              <button type="button" className="link" onClick={() => { onType(null); }}>Put it back</button>
+            </p>
+          )}
       </div>
-      <DraftResult source={source} view={view} path={path} workspace={workspace} />
-      {/* After a change to the uses, the ones that we have may be wrong */}
-      {isOpen && <Uses key={version} id={id} form={key} total={uses} commandChar={commandChar} attempted={attempted} onTry={onTry} workspace={workspace} />}
-    </div>
+      <div>
+        <header>
+          <h2>Result</h2>
+          <Choice label="How to show the result" options={VIEWS} value={view} onChange={setView} />
+        </header>
+        <div className="output"><DraftResult source={attempt} view={view} path={path} workspace={workspace} /></div>
+      </div>
+    </section>
   );
-}
-
-/** Where a tag was used in one form, by file. Only the sources: to run them all would take long, and "Try this" runs one. */
-function Uses({ id, form, total, commandChar, attempted, onTry, workspace }: {
-  id: string;
-  form: string;
-  total: number;
-  commandChar: string;
-  attempted: string;
-  onTry: (chosen: Attempted) => void;
-  workspace: Workspace;
-}) {
-  const [listing] = useState(() => workspace.library.usesOf(id, form));
-  const { items } = useListing(listing);
-  return (
-    <div className="uses">
-      {[...byPath(items)].map(([path, uses]) => (
-        <section key={path} aria-label={path}>
-          <h3>{path}</h3>
-          <ul>
-            {uses.map(({ line, source }, i) => (
-              <li key={i}>
-                <button type="button" className="link" onClick={() => void workspace.open(path, { line, words: source })}>line {line.toLocaleString()}</button>
-                <pre><Source commandChar={commandChar}>{source}</Source></pre>
-                {source !== attempted && <button type="button" className="link" onClick={() => { onTry({ source, path }); }}>Try this</button>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      <More listing={listing} total={total} />
-    </div>
-  );
-}
-
-/** What there is of a listing. The first few come by themselves. */
-function useListing<T>(listing: Listing<T>): ListingState<T> {
-  useEffect(() => { void listing.more(); }, [listing]);
-  return useStore(listing.state);
-}
-
-/** Gets the next few, if there are more. */
-function More<T>({ listing, total }: { listing: Listing<T>; total: number }) {
-  const { items, status, isWhole } = useStore(listing.state);
-  if (status === 'loading') return <p className="loading" role="status">Loading…</p>;
-  if (status === 'ready' && (isWhole || items.length >= total)) return null;
-  return (
-    <p>
-      {status === 'failed' ? 'The server did not answer.' : `${items.length.toLocaleString()} of ${total.toLocaleString()}`}
-      <button type="button" className="link" onClick={() => void listing.more()}>{status === 'failed' ? 'Try again' : 'Show more'}</button>
-    </p>
-  );
-}
-
-/** The arguments, and what each has been given. Not made again for each letter typed in "Try it". */
-const Given = memo(function Given({ tag, given, workspace }: { tag: Tag; given: TagDetails['arguments']; workspace: Workspace }) {
-  if (given.length === 0 || tag.uses === 0) return null;
-  return (
-    <>
-      <h2>What it has been given</h2>
-      <table>
-        <tbody>{given.map((argument) => <GivenRow key={argument.name} tag={tag} argument={argument} workspace={workspace} />)}</tbody>
-      </table>
-    </>
-  );
-});
-
-function GivenRow({ tag, argument: { name, optional, uses, distinct, values }, workspace }: {
-  tag: Tag;
-  argument: GivenArgument;
-  workspace: Workspace;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const shown = values.slice(0, 4);
-  const others = distinct - shown.length;
-  return (
-    <tr>
-      <th scope="row"><code>{name}</code></th>
-      <td>{optional ? `in ${uses.toLocaleString()} of ${count(tag.uses, 'use')}` : 'always'}</td>
-      <td>
-        {isOpen
-          ? <AllGiven key={tag.version} id={tag.id} argument={name} total={distinct} workspace={workspace} />
-          : shown.map(({ source, uses: times }) => (
-            <span key={source} className="value"><GivenSource source={shorten(source)} times={times} /></span>
-          ))}
-        {others > 0 && (
-          <button type="button" className="link" aria-expanded={isOpen} onClick={() => { setIsOpen(!isOpen); }}>
-            {isOpen ? 'Show less' : shown.length === 0 ? `Show ${count(others, 'value')}` : `and ${count(others, 'other')}`}
-          </button>
-        )}
-      </td>
-    </tr>
-  );
-}
-
-/** Everything that an argument was given, and where. */
-function AllGiven({ id, argument, total, workspace }: { id: string; argument: string; total: number; workspace: Workspace }) {
-  const [listing] = useState(() => workspace.library.givenTo(id, argument));
-  const { items } = useListing(listing);
-  return (
-    <>
-      <ul aria-label={`All values of ${argument}`}>
-        {items.map(({ source, truncated, uses, example: { path, line, source: words } }, i) => (
-          <li key={i}>
-            <span className="value"><GivenSource source={truncated ? `${source}…` : source} times={uses} /></span>
-            <button type="button" className="link" title={`${path}, line ${line.toLocaleString()}`} onClick={() => void workspace.open(path, { line, words })}>
-              {nameOf(path)}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <More listing={listing} total={total} />
-    </>
-  );
-}
-
-function GivenSource({ source, times }: { source: string; times: number }) {
-  return (
-    <>
-      {source.trim() === '' ? <em>empty</em> : <code className="pr-string">{source.trim()}</code>}
-      {times > 1 && ` ×${times.toLocaleString()}`}
-    </>
-  );
-}
-
-function words(n: number): string {
-  return ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] ?? String(n);
-}
-
-function shorten(text: string): string {
-  const line = text.trim().replace(/\s+/g, ' ');
-  return line.length > 48 ? `${line.slice(0, 47)}…` : line;
 }
 
 function useDraft(workspace: Workspace, path: string, source: string): DocumentPreviewResult | null {
@@ -326,24 +199,6 @@ function useDraft(workspace: Workspace, path: string, source: string): DocumentP
   }, [runner, path, source, code]);
   useEffect(() => () => { runner.reset(); }, [runner]);
   return useStore(runner.state)?.result ?? null;
-}
-
-function Attempt({ field, attempt, setAttempt, view, workspace }: {
-  field: RefObject<HTMLTextAreaElement | null>;
-  attempt: Attempted;
-  setAttempt: (attempt: Attempted) => void;
-  view: View;
-  workspace: Workspace;
-}) {
-  return (
-    <div className="example">
-      <textarea
-        ref={field} id="attempt" spellCheck={false} rows={Math.min(12, Math.max(3, attempt.source.split('\n').length + 1))}
-        value={attempt.source} onChange={(event) => { setAttempt({ ...attempt, source: event.target.value }); }}
-      />
-      <DraftResult source={attempt.source} view={view} path={attempt.path} workspace={workspace} />
-    </div>
-  );
 }
 
 /** What a command from the file at `path` gives. */

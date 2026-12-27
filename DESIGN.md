@@ -249,7 +249,7 @@ Things that went wrong in experiments, and what handles them now:
 
 ## Previews of what is not saved
 
-A suggestion, or what is in "Try it", is shown as it would look on its page.
+A suggestion, or a use on the Tags screen, is shown as it would look on its page.
 `document.preview` takes how the text of a document differs from what is on disk, and an *example*, a command to put in
 it, which is marked with an attribute. The whole document runs, for the same reason
 as in tracing, but nothing is written.
@@ -304,8 +304,9 @@ Pollen itself uses. It was in the browser before, which therefore needed every s
   with one that was made from nothing.
 
 - Details have one example of each form, and never all uses, of which there can be thousands.
-  Who wants to see those gets 20 at a time (`tags.uses`), with their files and lines. The same
-  goes for the values that an argument was given (`tags.given`).
+  Who wants to see those gets the first few, and then at most 100 at a time (`tags.uses`), with
+  their files and lines: all, those of a form, or those that gave a value to an argument. The same
+  goes for the values that an argument was given (`tags.given`), each with its first three uses.
 - Of a value longer than 200 characters, the index has the start and a digest. It is listed, but
   not suggested while someone types, since they could not choose all of it.
 - Each line written above a use moves it. That alone does not give a tag another version, or
@@ -514,17 +515,24 @@ and Forward to the others: `?file=notes/a.html.pm&view=both`, `?screen=tags&tag=
 
 **Show the data, next to what explains it.**
 
-- A tag is shown by its results. One row for each *different* form, with how often it
-  occurs: forty rows that look the same say less than one row and a "40". Those who want to
-  see the forty can unfold them, by file, and go to each. They are only sources: to show what
-  each gives would run its whole page, and "Try this" does that for one.
-- On the Tags screen, a source and its result are side by side. Seeing the
-  results as HTML or X-expression is one switch for all of them, so that they can be
-  compared.
-- Label arguments where they are, with the values really used. A value looks like code
-  and how often it occurs like a count (`×12`), or a number next to a number cannot be
-  told apart. A blank value is called "empty". The four most common are enough to see what
-  an argument is for. "and 27 others" unfolds all, each with a file that has it.
+- The Tags screen reads from top to bottom as one asks: what is this tag (its definition), what
+  does it do (one use, with its result), and where is it used (a table of all uses).
+- The uses are one table, as a list of the calls of a function would be. Each argument has a
+  column, whose heading is its name in the definition, and a cell is blank if it was not given.
+  "List them by" changes the order of the rows: by which arguments are given, by file, or by
+  the values of one argument. So there is one list to learn, and not one for each question.
+- No column for what is the same in every use, which a sentence says once, nor for an argument
+  that only one use has, which the heading above that use says (`tableOf` in `core/uses.ts`).
+- A row does not unfold. It did, with its result and buttons inside, and that broke the columns
+  and mixed what is about one use with what is about all. A click on a row picks it instead, and
+  the source and result of what is picked are always at the same place, with the same height, so
+  the list never moves. There one can also type, to try a change. Nothing else runs: to show what
+  each use gives would run each of its pages.
+- What is picked stays in sight while the list scrolls: above it, or on a narrow screen below.
+- A few rows of each kind are enough to see what a tag is for. "Show all 47 uses" says what one
+  gets.
+- A value looks like code and how often it occurs like a count (`×12`), or a number next to a
+  number cannot be told apart. A blank value is called "empty".
 - Offer an action only where it changes something, and say so when a result has nothing
   to see: many projects move `◊title` or `◊tags` from the text to a heading.
 - Surfaces differ by a little grey, not by borders and boxes, and have no hue: green on
