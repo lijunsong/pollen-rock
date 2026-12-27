@@ -447,6 +447,12 @@ describe('tags', () => {
     expect(await api.uses('pollen.rkt#note', 'body', 2)).toEqual([]);
   });
 
+  it('are listed with every value that they were given', async () => {
+    const note = (source: string) => ({ source, truncated: false, uses: 1, example: { path: 'features.html.pm', line: 6, source: `◊note{${source}}` } });
+    expect(await api.given('pollen.rkt#note', 'text', 0)).toEqual([note('a'), note('b')]);
+    expect(await api.given('pollen.rkt#note', 'text', 1)).toEqual([note('b')]);
+  });
+
   it('and files are found by name', async () => {
     expect(await api.find('index', 'file')).toEqual(['index.html.pm']); // but not index.html, which is made from it
     expect(await api.find('', 'directory')).toEqual(expect.arrayContaining(['at', 'notes']));

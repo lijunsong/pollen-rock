@@ -1,5 +1,5 @@
 import type {
-  Build, DocumentPreviewParams, DocumentPreviewResult, Edit, FileReadResult, FileWriteResult, FinishedBuild, ProjectSyncParams,
+  Build, DocumentPreviewParams, DocumentPreviewResult, Edit, FileReadResult, FileWriteResult, FinishedBuild, GivenValue, ProjectSyncParams,
   Rendering, Role, SyncEvent, TagDetails, TagSummary, Use, UsedValue,
 } from '../protocol/messages';
 import type { Api } from './api';
@@ -124,6 +124,10 @@ export class FakeApi implements Api {
   }
 
   uses(): Promise<readonly Use[]> {
+    return Promise.resolve([]);
+  }
+
+  given(): Promise<readonly GivenValue[]> {
     return Promise.resolve([]);
   }
 

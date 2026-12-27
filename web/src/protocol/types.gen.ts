@@ -52,6 +52,8 @@ export interface Protocol {
   TagsReadResult: TagsReadResult;
   TagsUsesParams: TagsUsesParams;
   TagsUsesResult: TagsUsesResult;
+  TagsGivenParams: TagsGivenParams;
+  TagsGivenResult: TagsGivenResult;
   TagsValuesParams: TagsValuesParams;
   TagsValuesResult: TagsValuesResult;
   FileReadParams: FileReadParams;
@@ -423,7 +425,7 @@ export interface GivenArgument {
    */
   distinct: number;
   /**
-   * The most common first, and not all of many. Use tags.values to look among all.
+   * The most common first, and neither all of many nor long ones. tags.given has all.
    */
   values: UsedValue[];
 }
@@ -463,6 +465,41 @@ export interface Use {
    */
   source: string;
 }
+export interface TagsGivenParams {
+  id: string;
+  /**
+   * The "name" of a GivenArgument.
+   */
+  argument: string;
+  /**
+   * How many the client has already.
+   */
+  skip: number;
+}
+/**
+ * The next few of all values that it was given, the most common first. None if there are no more.
+ */
+export interface TagsGivenResult {
+  values: GivenValue[];
+}
+export interface GivenValue {
+  /**
+   * Without quotes or braces.
+   */
+  source: string;
+  /**
+   * Whether this is only the start of a long value.
+   */
+  truncated: boolean;
+  uses: number;
+  /**
+   * The first use that gave it.
+   */
+  example: Use;
+}
+/**
+ * For suggestions while someone types: the most common values that can be used again.
+ */
 export interface TagsValuesParams {
   id: string;
   argument: string;

@@ -383,6 +383,30 @@ test('tells the values of a tag from how often each was given', async ({ app, se
   await expect(app.page.getByRole('row')).toContainText('2 ×2');
 });
 
+test('lists every value of an argument when asked, also long ones', async ({ app, server }) => {
+  const notes = Array.from({ length: 30 }, (_, i) => `◊note{value ${String(i)}}\n`).join('');
+  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes}◊note{${'long '.repeat(60)}}\n◊note{value 7}\n`);
+  await app.lookAgain();
+  await app.openTag('note');
+  const row = app.page.getByRole('row');
+  await expect(row).toContainText('value 7 ×2');
+  await row.getByRole('button', { name: 'and 29 others' }).click(); // with "a" and "b" of features.html.pm
+  const values = row.getByRole('listitem');
+  await expect(values).toHaveCount(20);
+  await row.getByRole('button', { name: 'Show more' }).click();
+  await expect(values).toHaveCount(33);
+  await expect(values.first()).toContainText('value 7 ×2');
+  await expect(values.filter({ hasText: 'long long' })).toContainText('…');
+  await row.getByRole('button', { name: 'Show less' }).click();
+  await expect(values).toHaveCount(0);
+
+  await row.getByRole('button', { name: 'and 29 others' }).click();
+  await values.first().getByRole('button', { name: 'many.html.pm' }).click();
+  await expect(app.editor).toBeFocused();
+  await app.page.keyboard.type('Here');
+  await expect(app.editor).toContainText('◊note{value 6}Here◊note{value 8}');
+});
+
 test('says so when a tag shows nothing where it is written', async ({ app, server }) => {
   await writeFile(join(server.root, 'title.html.pm'), '#lang pollen\n\n◊title{Hidden}');
   await app.lookAgain();

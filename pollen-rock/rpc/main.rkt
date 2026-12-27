@@ -99,6 +99,10 @@
   (-> string? string? exact-nonnegative-integer? jsexpr?)
   (hasheq 'uses (tag-uses (project-index (picture)) id form skip)))
 
+(define/contract (given-read id argument skip)
+  (-> string? string? exact-nonnegative-integer? jsexpr?)
+  (hasheq 'values (tag-given (project-index (picture)) id argument skip)))
+
 (define/contract (values-read id argument typed)
   (-> string? string? string? jsexpr?)
   (hasheq 'values (tag-values (project-index (picture)) id argument typed)))
@@ -116,6 +120,7 @@
         "server.restart" `(,server-restart)
         "tags.read" `(,tags-read (ids . ,(check-list check-string)))
         "tags.uses" `(,uses-read (id . ,check-string) (form . ,check-string) (skip . ,check-natural))
+        "tags.given" `(,given-read (id . ,check-string) (argument . ,check-string) (skip . ,check-natural))
         "tags.values" `(,values-read (id . ,check-string) (argument . ,check-string) (typed . ,check-string))
         "file.read" `(,file-read (path . ,check-path) (known . ,check-string-or-null))
         "file.write" `(,file-write (path . ,check-path)
@@ -201,7 +206,8 @@
   (for ([params (list (hasheq) (hasheq 'query "") (hasheq 'query "" 'kind "file" 'extra 1) (hasheq 'query 1 'kind "file") (hasheq 'query "" 'kind #f) '() "x")])
     (check-true (bad? "project.find" params) (format "~s" params)))
   (for ([skip '(-1 1.5 "1" #f)])
-    (check-true (bad? "tags.uses" (hasheq 'id "#em" 'form "body" 'skip skip)) (format "~s" skip)))
+    (check-true (bad? "tags.uses" (hasheq 'id "#em" 'form "body" 'skip skip)) (format "~s" skip))
+    (check-true (bad? "tags.given" (hasheq 'id "#em" 'argument "text" 'skip skip)) (format "~s" skip)))
   (for ([path '("" "../x" "/etc/hosts" "dir/../../x" "dir//x" "a\\b")])
     (check-true (bad? "file.read" (hasheq 'path path 'known #f)) path)
     (check-true (bad? "directory.create" (hasheq 'path path)) path)

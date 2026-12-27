@@ -302,7 +302,10 @@ Pollen itself uses. It was in the browser before, which therefore needed every s
   with one that was made from nothing.
 
 - Details have one example of each form, and never all uses, of which there can be thousands.
-  Who wants to see those gets 20 at a time (`tags.uses`), with their files and lines.
+  Who wants to see those gets 20 at a time (`tags.uses`), with their files and lines. The same
+  goes for the values that an argument was given (`tags.given`).
+- Of a value longer than 200 characters, the index has the start and a digest. It is listed, but
+  not suggested while someone types, since they could not choose all of it.
 - Each line written above a use moves it. That alone does not give a tag another version, or
   each save would send the details of most tags again.
 
@@ -505,7 +508,8 @@ What we tried, and why it is gone:
   compared.
 - Label arguments where they are, with the values really used. A value looks like code
   and how often it occurs like a count (`×12`), or a number next to a number cannot be
-  told apart. A blank value is called "empty".
+  told apart. A blank value is called "empty". The four most common are enough to see what
+  an argument is for. "and 27 others" unfolds all, each with a file that has it.
 - Offer an action only where it changes something, and say so when a result has nothing
   to see: many projects move `◊title` or `◊tags` from the text to a heading.
 - Surfaces differ by a little grey, not by borders and boxes, and have no hue: green on
