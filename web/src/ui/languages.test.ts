@@ -1,6 +1,7 @@
 import { highlightTree, tagHighlighter, tags } from '@lezer/highlight';
 import { TreeFragment, type Tree } from '@lezer/common';
 import { describe, expect, it } from 'vitest';
+import { dialectOf } from '../core/languages';
 import { languageAround, languageSupport } from './languages';
 
 const highlighter = tagHighlighter([
@@ -15,7 +16,7 @@ const highlighter = tagHighlighter([
 ]);
 
 async function parserFor(path: string, commandChar = '◊') {
-  const support = await languageSupport(path, commandChar);
+  const support = await languageSupport(path, dialectOf(path, ''), commandChar);
   if (!support) throw new Error(`no language for ${path}`);
   return support.language.parser;
 }
@@ -29,7 +30,7 @@ async function coloursOf(path: string, text: string, commandChar?: string): Prom
 
 it('knows any language by the name of the file', () => {
   const paths = ['a.html.pm', 'a.css.pp', 'a_py.pp', 'pollen.rkt', 'a.html.pmd', 'a.yaml.pp', 'Dockerfile.pp', 'a.R', 'A.PY', 'LICENSE', 'a.xyz.pp'];
-  expect(paths.map((path) => languageAround(path)?.name ?? null)).toEqual([
+  expect(paths.map((path) => languageAround(path, dialectOf(path, ''))?.name ?? null)).toEqual([
     null, 'CSS', 'Python', 'Racket', 'Markdown', 'YAML', 'Dockerfile', 'R', 'Python', null, null,
   ]);
 });

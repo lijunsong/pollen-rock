@@ -2,6 +2,7 @@ import type { FileReadResult } from '../protocol/messages';
 import type { Api } from './api';
 import { isConflict, isNotFound, messageOf } from './errors';
 import { commandFrom, DEFAULT_COMMAND_CHAR, parse, type Command } from './parser';
+import { outputKind, type OutputKind } from './paths';
 import { applyChange, difference, type Change, type Span } from './positions';
 import { Store } from './store';
 import { TraceBuilder, type Trace } from './trace';
@@ -25,6 +26,10 @@ export interface DocumentState {
   /** Whether this is a Pollen document, which can be run and previewed. */
   readonly buildable: boolean;
   readonly commandChar: string;
+  /** The poly-targets of a poly source. Empty for others. */
+  readonly targets: readonly string[];
+  /** The one that is rendered. Null for the first. */
+  readonly target: string | null;
   readonly trace: Trace | null;
   readonly preview: Preview | null;
   /** Where the command whose details are shown starts. It moves along when text before it changes. */
@@ -35,6 +40,9 @@ export interface DocumentState {
 
 export interface Preview {
   readonly output: string;
+  readonly kind: OutputKind;
+  /** What is in it, if it can only be shown as text. Null if it is not text either. */
+  readonly text: string | null;
   /** Goes up each time the output was rendered again. */
   readonly revision: number;
 }
@@ -57,6 +65,7 @@ export class DocumentSession {
   #saving: Promise<boolean> | null = null;
   #build: AbortController | null = null;
   #closed = false;
+  #revision = 0;
 
   constructor(
     path: string,
@@ -72,6 +81,8 @@ export class DocumentSession {
       save: { kind: 'saved' },
       buildable: false,
       commandChar: DEFAULT_COMMAND_CHAR,
+      targets: [],
+      target: null,
       trace: null,
       preview: null,
       selected: null,
@@ -229,8 +240,14 @@ export class DocumentSession {
     if (this.state.get().phase !== 'ready') return this.load();
     // The new name can make it a Pollen document, or no longer one
     const { buildable } = await this.api.read(path).catch(() => this.state.get());
-    this.state.update({ buildable, trace: null, preview: null });
+    this.state.update({ buildable, trace: null, preview: null, targets: [], target: null });
     await this.#saving;
+    void this.build();
+  }
+
+  /** Renders a poly source to another of its targets. */
+  setTarget(target: string): void {
+    this.state.update({ target, trace: null, preview: null });
     void this.build();
   }
 
@@ -267,17 +284,19 @@ export class DocumentSession {
     };
 
     try {
-      for await (const event of this.api.build(this.path, controller.signal)) {
+      for await (const event of this.api.build(this.path, this.state.get().target, controller.signal)) {
         if (!current()) return;
         if (event.type === 'started' && event.version !== version) {
           builder.fail('document', 'The file was changed by another program.');
           break;
         }
         builder.add(event);
-        if (event.type === 'config') this.state.update({ commandChar: event.commandChar });
+        if (event.type === 'config') this.state.update({ commandChar: event.commandChar, targets: event.targets });
         if (event.type === 'preview') {
-          const revision = (this.state.get().preview?.revision ?? 0) + 1;
-          this.state.update({ preview: { output: event.output, revision } });
+          const kind = outputKind(event.output);
+          const text = kind === 'text' ? await this.#textOf(event.output) : null;
+          if (!current()) return;
+          this.state.update({ preview: { output: event.output, kind, text, revision: ++this.#revision } });
         }
         // Documents can make thousands of calls; don't redraw for each.
         refresh ??= setTimeout(publish, TRACE_REFRESH_DELAY);
@@ -287,6 +306,14 @@ export class DocumentSession {
     }
     publish();
     if (current()) this.onBuilt(this, builder.snapshot());
+  }
+
+  async #textOf(output: string): Promise<string | null> {
+    try {
+      return (await this.api.read(output)).content;
+    } catch {
+      return null; // an e-book, for example
+    }
   }
 
   close(): void {

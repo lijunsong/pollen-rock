@@ -1,9 +1,10 @@
 import type { ChangedEvent } from '../protocol/messages';
 import type { Api } from './api';
 import { isNotFound, messageOf } from './errors';
-import { isSource } from './paths';
+import { mayHaveTags } from './paths';
+import { DEFAULT_SETUP, setupIn, setupOf } from './setup';
 import { Store } from './store';
-import { analyse, commandCharIn, setupOf, TagIndex, type SourceFacts } from './tags';
+import { analyse, TagIndex, type SourceFacts } from './tags';
 
 export type LibraryState =
   | { readonly kind: 'loading'; readonly index: TagIndex }
@@ -43,8 +44,8 @@ export class TagLibrary {
   }
 
   async follow({ added, removed, modified }: Pick<ChangedEvent, 'added' | 'removed' | 'modified'>): Promise<void> {
-    const changed = [...added, ...modified].filter(isSource);
-    const gone = removed.filter(isSource);
+    const changed = [...added, ...modified].filter(mayHaveTags);
+    const gone = removed.filter(mayHaveTags);
     if (changed.length + gone.length === 0) return;
     if (changed.length > FEW) return this.load();
     for (const path of gone) this.#contents.delete(path);
@@ -66,7 +67,8 @@ export class TagLibrary {
     let isNew = this.state.get().kind !== 'ready' || before.size !== this.#contents.size;
     for (const [path, content] of this.#contents) {
       const setup = setupOf(path, (candidate) => this.#contents.has(candidate));
-      const commandChar = chars.get(setup) ?? commandCharIn(setup === null ? undefined : this.#contents.get(setup));
+      const commandChar = chars.get(setup)
+        ?? (setup === null ? DEFAULT_SETUP : setupIn(this.#contents.get(setup) ?? '')).commandChar;
       chars.set(setup, commandChar);
       let known = before.get(path);
       if (known?.content !== content || known.facts.commandChar !== commandChar) {

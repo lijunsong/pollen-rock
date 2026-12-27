@@ -1,19 +1,68 @@
 import type { Command, Node } from './parser';
-import { nameOf, outputOf } from './paths';
+import { isDefaultTemplate, nameOf, outputsOf } from './paths';
 
-/** Whether ◊ starts a command in this file. */
-export function hasCommands(path: string): boolean {
-  return /\.(?:pmd?|pp|p|ptree)$/.test(path);
+/** What a file is written in: one of Pollen's dialects, the text of a template, Racket code, or null for anything else. */
+export type Dialect = 'markup' | 'markdown' | 'preprocessor' | 'pagetree' | 'template' | 'racket' | null;
+
+const BY_EXTENSION: ReadonlyMap<string, Dialect> = new Map([
+  ['pm', 'markup'], ['pmd', 'markdown'], ['pp', 'preprocessor'], ['ptree', 'pagetree'], ['p', 'template'],
+  ['rkt', 'racket'], ['scrbl', 'racket'],
+]);
+
+const BY_LANG: ReadonlyMap<string, Dialect> = new Map([
+  ['pollen/markup', 'markup'], ['pollen/markdown', 'markdown'], ['pollen/pre', 'preprocessor'], ['pollen/ptree', 'pagetree'],
+]);
+
+/**
+ * The first line of a source decides, as in Pollen: "feed.xml.pp" can be written in plain
+ * Racket. Only "#lang pollen" leaves it to the extension.
+ */
+export function dialectOf(path: string, text: string): Dialect {
+  const extension = path.slice(path.lastIndexOf('.') + 1);
+  const usual = BY_EXTENSION.get(extension) ?? (isDefaultTemplate(path) ? 'template' : null);
+  if (usual === null || usual === 'racket' || usual === 'template') return usual;
+  const lang = /^\s*#lang\s+(\S+)/.exec(text)?.[1];
+  if (lang === undefined || lang === 'pollen') return usual;
+  return BY_LANG.get(lang) ?? 'racket';
+}
+
+/** Whether the command character starts a command in it. */
+export function hasCommands(dialect: Dialect): boolean {
+  return dialect !== null && dialect !== 'racket';
+}
+
+/**
+ * Where Pollen makes one text of everything that commands give. Of Markdown it then
+ * makes an X-expression, which is `doc` in the template; other files stay text. In
+ * markup, an X-expression from a command goes into `doc` as it is.
+ */
+export type TextDialect = 'markdown' | 'preprocessor';
+
+export function isTextDialect(dialect: Dialect): dialect is TextDialect {
+  return dialect === 'markdown' || dialect === 'preprocessor';
 }
 
 /**
  * Tags can be written in any kind of file. This is the name of the file around
  * them, which tells its language: "a.py" for "a.py.pp". Null if that is Pollen.
  */
-export function hostFile(path: string): string | null {
-  if (/\.(?:pm|ptree)$/.test(path)) return null;
-  if (path.endsWith('.pmd')) return nameOf(path).replace(/pmd$/, 'md');
-  return nameOf(outputOf(path) ?? path.replace(/\.p$/, ''));
+export function hostFile(path: string, dialect: Dialect): string | null {
+  const name = nameOf(path);
+  switch (dialect) {
+    case 'markup':
+    case 'pagetree':
+      return null;
+    case 'markdown':
+      return name.replace(/\.pmd?$/, '.md');
+    case 'racket':
+      return name.endsWith('.scrbl') ? name : name.replace(/(?:\.rkt)?$/, '.rkt');
+    case 'preprocessor':
+    case 'template':
+    case null:
+      return nameOf(outputsOf(path, ['html'])[0] ?? path);
+    default:
+      return dialect satisfies never;
+  }
 }
 
 /** Commands that leave nothing in the text. */

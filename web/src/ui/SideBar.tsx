@@ -23,7 +23,7 @@ export function SideBar({ workspace }: { workspace: Workspace }) {
           )}
         >
           <CommandButton id="project.render" workspace={workspace} />
-          <CommandButton id="server.cleanAndRestart" workspace={workspace} />
+          <CommandButton id="server.resetAndRestart" workspace={workspace} />
           <CommandButton id="view.server" workspace={workspace} />
         </Menu>
         <IconButton id="find" workspace={workspace} icon="find" />

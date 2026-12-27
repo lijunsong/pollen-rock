@@ -13,7 +13,7 @@ import { argumentsOf } from '../core/args';
 import { currentTrace, type DocumentSession } from '../core/document';
 import { draftOf, firstChoice, helpAt, nextStop, type Help, type Suggestion } from '../core/help';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
-import { hasCommands } from '../core/languages';
+import { dialectOf, hasCommands, type Dialect } from '../core/languages';
 import { lookFor, type Look } from '../core/looks';
 import { allCommands, commandFrom, commandsAt, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, read, type Span } from '../core/positions';
@@ -27,6 +27,7 @@ import { drawSource } from './source';
 /** Facts about the document that the editor cannot work out from its text. */
 interface Context {
   readonly path: string;
+  readonly dialect: Dialect;
   readonly commandChar: string;
   /** Mistakes found by running the document; dropped once the text changes. */
   readonly errors: readonly Span[];
@@ -41,7 +42,7 @@ interface Context {
 const setContext = StateEffect.define<Context>();
 
 const contextField = StateField.define<Context>({
-  create: () => ({ path: '', commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()), looks: new Map(), isPlain: false }),
+  create: () => ({ path: '', dialect: null, commandChar: '', errors: [], selected: null, index: new TagIndex(new Map()), looks: new Map(), isPlain: false }),
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(setContext)) return effect.value;
     if (!transaction.docChanged) return value;
@@ -56,9 +57,9 @@ const parseField = StateField.define<ParseResult>({
   create: () => NOTHING,
   update(value, transaction) {
     const before = transaction.startState.field(contextField);
-    const { path, commandChar } = transaction.state.field(contextField);
-    if (!transaction.docChanged && before.commandChar === commandChar && before.path === path) return value;
-    return hasCommands(path) ? parse(transaction.newDoc.toString(), commandChar) : NOTHING;
+    const { dialect, commandChar } = transaction.state.field(contextField);
+    if (!transaction.docChanged && before.commandChar === commandChar && before.dialect === dialect) return value;
+    return hasCommands(dialect) ? parse(transaction.newDoc.toString(), commandChar) : NOTHING;
   },
 });
 
@@ -83,11 +84,11 @@ const marks = EditorView.decorations.compute([parseField, definitionsField, cont
     if (span.from < to) found.push(Decoration.mark({ class: name }).range(span.from, to));
   };
   const text = state.doc.toString();
-  const { errors, selected, path, index, looks } = state.field(contextField);
+  const { errors, selected, path, dialect, index, looks } = state.field(contextField);
   const parsed = state.field(parseField);
   for (const span of syntaxOf(parsed.nodes)) mark(span, 'pr-code');
-  if (hasCommands(path)) for (const token of tokensOf(text, parsed.nodes)) mark(token, `pr-${token.kind}`);
-  else if (path.endsWith('.rkt')) for (const token of racketTokens(text)) mark(token, `pr-${token.kind}`);
+  if (hasCommands(dialect)) for (const token of tokensOf(text, parsed.nodes)) mark(token, `pr-${token.kind}`);
+  else if (dialect === 'racket') for (const token of racketTokens(text)) mark(token, `pr-${token.kind}`);
 
   const known = new Map<string, Look | null>(); // looked up once, not for each of thousands
   const lookOf = (name: string) => {
@@ -125,8 +126,8 @@ const editing = EditorView.decorations.compute([parseField, 'selection'], (state
 const appearance = EditorView.editorAttributes.compute([contextField], (state) =>
   isDrawnAsProse(state.field(contextField)) ? { class: 'prose' } : {});
 
-function isDrawnAsProse({ path, isPlain }: Context): boolean {
-  return !isPlain && isProse(path);
+function isDrawnAsProse({ path, dialect, isPlain }: Context): boolean {
+  return !isPlain && isProse(path) && dialect !== 'racket';
 }
 
 /** The first line, which says that this is Pollen. Needed, but not worth reading. */
@@ -220,14 +221,14 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
   });
 
   let languageKey = '';
-  const followLanguage = ({ path, commandChar }: Context) => {
-    const key = JSON.stringify([path, commandChar]);
+  const followLanguage = ({ path, dialect, commandChar }: Context) => {
+    const key = JSON.stringify([path, dialect, commandChar]);
     if (key === languageKey) return;
     languageKey = key;
     const apply = (support: Extension | null) => {
       if (key === languageKey) view.dispatch({ effects: language.reconfigure(support ?? []) });
     };
-    const support = languageSupport(path, commandChar);
+    const support = languageSupport(path, dialect, commandChar);
     if (support instanceof Promise) void support.then(apply, () => { apply(null); }); // still a text to edit
     else apply(support);
   };
@@ -248,6 +249,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
     if (change) view.dispatch({ changes: change }); // the file was loaded again, or a detail was changed
     const context: Context = {
       path: state.path,
+      dialect: dialectOf(state.path, state.text),
       commandChar: state.commandChar,
       errors: currentTrace(state)?.error?.spans ?? [],
       selected: state.selected,
@@ -316,8 +318,8 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
 /** Typing @ gives the command character, which few keyboards have; @@ gives @. */
 function typeCommandChar(workspace: Workspace): Extension {
   return EditorView.inputHandler.of((view, from, to, text) => {
-    const { path, commandChar } = view.state.field(contextField);
-    if (text !== '@' || !hasCommands(path) || commandChar === '@' || !workspace.settings.get().typeWithAt) return false;
+    const { dialect, commandChar } = view.state.field(contextField);
+    if (text !== '@' || !hasCommands(dialect) || commandChar === '@' || !workspace.settings.get().typeWithAt) return false;
     const before = view.state.sliceDoc(from - commandChar.length, from);
     const change =
       from === to && before === commandChar
@@ -381,7 +383,7 @@ interface Offered {
 function suggestions(session: DocumentSession, workspace: Workspace): Extension {
   const offered = new WeakMap<Completion, Offered>();
   const source = ({ state }: CompletionContext): CompletionResult | null => {
-    if (!hasCommands(state.field(contextField).path)) return null;
+    if (!hasCommands(state.field(contextField).dialect)) return null;
     const help = helpAt(state.doc.toString(), state.selection.main, state.field(contextField));
     if (!help) return null;
     const groups = [...new Set(help.suggestions.map(({ group }) => group))];
@@ -456,8 +458,8 @@ function choose(view: EditorView, { kind, insert }: Suggestion, { from, to }: Sp
 }
 
 function goToStop(view: EditorView, backwards: boolean): boolean {
-  const { path, commandChar } = view.state.field(contextField);
-  if (!hasCommands(path)) return false;
+  const { dialect, commandChar } = view.state.field(contextField);
+  if (!hasCommands(dialect)) return false;
   const stop = nextStop(view.state.doc.toString(), view.state.selection.main.to, commandChar, backwards);
   if (!stop) return false;
   view.dispatch({ selection: EditorSelection.single(stop.from, stop.to), scrollIntoView: true });
@@ -495,6 +497,7 @@ function drawSuggestion({ kind, label, count: times, here }: Suggestion, command
 function sameContext(a: Context, b: Context): boolean {
   return (
     a.path === b.path &&
+    a.dialect === b.dialect &&
     a.commandChar === b.commandChar &&
     a.selected === b.selected &&
     a.index === b.index &&

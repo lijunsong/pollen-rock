@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { fieldsOf, setField, strayKeywords, argumentsOf, type Field } from '../core/args';
 import { getCommand } from '../core/commands';
 import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
+import { dialectOf, isTextDialect, type TextDialect } from '../core/languages';
 import { parse, type Command } from '../core/parser';
-import { textKind, type TextKind } from '../core/paths';
 import type { Tag } from '../core/tags';
 import { callsOf, type Call, type Trace } from '../core/trace';
 import { formatValue, toHtml } from '../core/values';
@@ -26,7 +26,10 @@ export function CommandCard({ session, workspace }: {
   );
   // Those inside another command give their result to that, whatever it is
   const textFrom = useMemo(
-    () => (parse(text, commandChar).nodes.some(({ from }) => from === selected) ? textKind(path) : null),
+    () => {
+      const dialect = dialectOf(path, text);
+      return isTextDialect(dialect) && parse(text, commandChar).nodes.some(({ from }) => from === selected) ? dialect : null;
+    },
     [path, text, commandChar, selected],
   );
   if (!command?.head) return null;
@@ -80,7 +83,7 @@ function TagLinks({ tag, workspace }: { tag: Tag; workspace: Workspace }) {
 function Calls({ trace, command, textFrom, children }: {
   trace: Trace | null;
   command: Command;
-  textFrom: TextKind | null;
+  textFrom: TextDialect | null;
   children: (call: Call | null) => React.ReactNode;
 }) {
   const [chosen, setChosen] = useState(0);
@@ -125,7 +128,7 @@ function FieldInput({ field, call, onChange }: { field: Field; call: Call | null
   );
 }
 
-function Outcome({ trace, call, textFrom }: { trace: Trace | null; call: Call | null; textFrom: TextKind | null }) {
+function Outcome({ trace, call, textFrom }: { trace: Trace | null; call: Call | null; textFrom: TextDialect | null }) {
   if (!trace || (trace.status === 'running' && !call)) return <p className="gives"><span>gives</span><em>Running…</em></p>;
   if (!call) {
     const why = trace.status === 'failed' ? 'Not run, because the page has a problem.'

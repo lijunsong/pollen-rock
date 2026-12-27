@@ -29,7 +29,7 @@ export class Looks {
     const outcomes = new Map(trace.calls.map(({ span, outcome }) => [span.from, outcome]));
     const known = this.state.get();
     const seen = new Map<string, Look | null>();
-    for (const { from, head, body } of allCommands(parse(trace.text, index.commandCharOf(path)).nodes)) {
+    for (const { from, head, body } of allCommands(parse(trace.text, index.setupFor(path).commandChar).nodes)) {
       const outcome = outcomes.get(from);
       if (!head || !body || outcome?.kind !== 'returned') continue;
       seen.set(index.idFor(trace.text.slice(head.from, head.to), path), lookOf(outcome));

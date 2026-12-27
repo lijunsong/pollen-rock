@@ -1,4 +1,4 @@
-import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test as base, expect, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import { startServer, type TestServer } from '../server';
@@ -18,8 +18,6 @@ const test = base.extend<{ server: TestServer; app: App }>({
     expect(problems).toEqual([]);
   },
 });
-
-const labelOf = (name: string) => name.replace(/\.html\.pmd?$/, '');
 
 class App {
   readonly editor: Locator;
@@ -41,17 +39,16 @@ class App {
     this.saveStatus = page.getByRole('region', { name: 'Editor' }).getByRole('status');
     this.files = page.getByRole('navigation', { name: 'Project files' });
     this.tabs = page.getByRole('group', { name: 'Open documents' });
-    this.sideBar = page.getByRole('button', { name: 'Your files' });
+    this.sideBar = page.getByRole('button', { name: 'Files', exact: true });
     this.suggestions = page.getByRole('listbox', { name: 'Completions' });
   }
 
-  /** Pages are listed by their title or, without one, by their name on the site. */
   file(name: string): Locator {
-    return this.files.getByRole('button', { name: labelOf(name), exact: true });
+    return this.files.getByRole('button', { name, exact: true });
   }
 
   tab(name: string): Locator {
-    return this.tabs.getByRole('button', { name: labelOf(name), exact: true });
+    return this.tabs.getByRole('button', { name, exact: true });
   }
 
   async open(...path: string[]) {
@@ -68,7 +65,7 @@ class App {
     await this.sideBar.click(); // it makes room for the page
   }
 
-  view(name: 'Side by side' | 'Page only'): Locator {
+  view(name: 'Side by side' | 'Output only'): Locator {
     return this.page.getByRole('group', { name: 'View' }).getByRole('button', { name });
   }
 
@@ -79,7 +76,7 @@ class App {
   }
 
   async showTags() {
-    await this.page.getByRole('button', { name: 'My tags' }).click();
+    await this.page.getByRole('button', { name: 'Tags', exact: true }).click();
   }
 
   /** Clicks on a piece of text in the editor. */
@@ -88,7 +85,7 @@ class App {
   }
 
   async action(name: string, action: string) {
-    await this.files.getByLabel(`Actions for ${labelOf(name)}`).click();
+    await this.files.getByLabel(`Actions for ${name}`).click();
     await this.files.getByRole('button', { name: action }).click();
   }
 
@@ -140,7 +137,7 @@ test('selects the command that made what is clicked on the page', async ({ app }
   await app.openBeside('index.html.pm');
   await app.rendered.locator('a').click({ position: { x: 3, y: 5 } });
   await expect(app.card).toHaveAccessibleName('◊link');
-  await app.view('Page only').click();
+  await app.view('Output only').click();
   await expect(app.editor).toHaveCount(0);
   await app.rendered.getByText('world').click();
   await expect(app.card).toHaveAccessibleName('◊em');
@@ -192,7 +189,7 @@ test('writes Markdown with tags', async ({ app, server }) => {
   await writeFile(setup, `${await readFile(setup, 'utf8')}\n(define (key . xs) (format "<kbd>~a</kbd>" (apply string-append xs)))\n`);
   await writeFile(join(server.root, 'keys.html.pmd'), '#lang pollen\n\n## Keys\n\nPress ◊key{Enter} **now**.\n\n- ◊em{a}\n');
   await app.page.reload();
-  await app.openBeside('Keys'); // its first heading
+  await app.openBeside('keys.html.pmd');
   await expect(app.rendered.locator('h2')).toHaveText('Keys');
   await expect(app.editor.locator('.host-strong', { hasText: 'Keys' })).toBeVisible();
 
@@ -242,14 +239,14 @@ test('steps through the calls of a command that runs more than once', async ({ a
 
 test('explains what went wrong, and where', async ({ app }) => {
   await app.openBeside('unclosed.html.pm');
-  await expect(app.page.getByRole('region', { name: 'Page' }).getByRole('alert')).toContainText('missing closing');
+  await expect(app.page.getByRole('region', { name: 'Output' }).getByRole('alert')).toContainText('missing closing');
   await expect(app.editor.locator('.pr-error').first()).toBeVisible();
 
   await app.open('fails.html.pm');
   await app.clickOn('◊boom');
   await expect(app.card.getByRole('alert')).toContainText('went wrong');
 
-  await app.project('Server and activity');
+  await app.project('Project server');
   const activity = app.page.getByRole('region', { name: 'Activity' });
   await expect(activity).toContainText('fails.html.pm: boom: went wrong');
   await activity.getByRole('button', { name: 'Open unclosed.html.pm' }).click();
@@ -274,7 +271,7 @@ test('keeps undo and place in files that stay open', async ({ app }) => {
   await expect(app.editor).toContainText('END');
   await app.page.keyboard.press('ControlOrMeta+z');
   await expect(app.editor).not.toContainText('END');
-  await app.tabs.getByRole('button', { name: 'Close index' }).click();
+  await app.tabs.getByRole('button', { name: 'Close index.html.pm' }).click();
   await expect(app.editor).toHaveText('Just text.');
 });
 
@@ -300,10 +297,10 @@ test('shows every way a tag is written, next to its result', async ({ app, serve
   await expect(app.editor).toContainText('small project for the tests');
 });
 
-test('cleans the cache and restarts the server', async ({ app }) => {
+test('resets the cache and restarts the server', async ({ app }) => {
   await app.openBeside('index.html.pm');
-  await app.project('Server and activity');
-  await app.page.getByRole('main').getByRole('button', { name: 'Clean cache and restart' }).click();
+  await app.project('Project server');
+  await app.page.getByRole('main').getByRole('button', { name: 'Reset cache and restart' }).click();
   const activity = app.page.getByRole('region', { name: 'Activity' });
   await expect(activity).toContainText('Server restarted');
   await expect(app.page.getByRole('heading', { name: 'Server is running' })).toBeVisible();
@@ -315,7 +312,7 @@ test('cleans the cache and restarts the server', async ({ app }) => {
 
 test('renders all pages, and lists those with problems', async ({ app, server }) => {
   for (const name of ['endless', 'hungry', 'slow']) await rm(join(server.root, `${name}.html.pm`));
-  await app.project('Server and activity');
+  await app.project('Project server');
   await app.page.getByRole('main').getByRole('button', { name: 'Render project' }).click();
   const rendering = app.page.getByRole('region', { name: 'Rendering' });
   await expect(rendering.getByRole('status')).toHaveText('3 pages of 9 with problems:');
@@ -333,7 +330,7 @@ test('finds files, tags and commands', async ({ app }) => {
   };
   await find('features');
   await expect(app.editor).toContainText('a local value');
-  await find('only page');
+  await find('only output');
   await expect(app.editor).toHaveCount(0);
   await find('link');
   await expect(app.page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('◊link');
@@ -373,7 +370,7 @@ test('asks what to do when the file changed on disk', async ({ app, server }) =>
 
 test('saves at once with the keyboard', async ({ app, server }) => {
   await app.open('notes', 'plain.txt');
-  await expect(app.page.getByRole('region', { name: 'Page' })).toHaveCount(0); // not a Pollen document
+  await expect(app.page.getByRole('region', { name: 'Output' })).toHaveCount(0); // not a Pollen document
   await app.editor.click();
   await app.page.keyboard.type('Now: ');
   await app.page.keyboard.press('ControlOrMeta+s');
@@ -405,7 +402,7 @@ test('creates a template that works', async ({ app }) => {
   await dialog.getByRole('textbox', { name: 'Name' }).fill('letters');
   await dialog.getByRole('button', { name: 'Create folder' }).click();
   await expect(app.file('letters')).toBeVisible();
-  for (const [kind, name] of [['Template', 'template'], ['Page', 'first']] as const) {
+  for (const [kind, name] of [['Template', 'template'], ['Markup', 'first']] as const) {
     await app.newFile();
     await dialog.getByRole('radio', { name: new RegExp(`^${kind}`) }).check();
     await expect(dialog.getByRole('combobox', { name: 'Folder' })).toHaveValue('letters');
@@ -533,7 +530,7 @@ test('has one thing at a time on a narrow screen', async ({ app }) => {
   await app.clickOn('◊link');
   await expect(app.card.getByLabel('url')).toBeVisible();
   expect(await fits()).toBe(true);
-  await app.view('Page only').click();
+  await app.view('Output only').click();
   await expect(app.rendered.locator('article')).toBeVisible();
   expect(await fits()).toBe(true);
   await app.sideBar.click();
@@ -542,14 +539,14 @@ test('has one thing at a time on a narrow screen', async ({ app }) => {
   await expect(app.page.getByRole('textbox', { name: 'Try it' })).toBeVisible();
   expect(await fits()).toBe(true);
   await app.page.getByRole('button', { name: 'All tags' }).click();
-  await app.project('Server and activity');
-  await expect(app.page.getByRole('main').getByRole('button', { name: 'Clean cache and restart' })).toBeVisible();
+  await app.project('Project server');
+  await expect(app.page.getByRole('main').getByRole('button', { name: 'Reset cache and restart' })).toBeVisible();
   expect(await fits()).toBe(true);
 });
 
 test('writes first, and looks at the page when asked', async ({ app }) => {
   await app.open('index.html.pm');
-  const page = app.page.getByRole('region', { name: 'Page' });
+  const page = app.page.getByRole('region', { name: 'Output' });
   await expect(page).toHaveCount(0);
 
   await app.view('Side by side').click();
@@ -557,13 +554,13 @@ test('writes first, and looks at the page when asked', async ({ app }) => {
   await expect(app.editor).toBeVisible();
   await expect(app.files).toHaveCount(0);
 
-  await app.view('Page only').click();
+  await app.view('Output only').click();
   await expect(app.editor).toHaveCount(0);
   await page.getByRole('button', { name: 'Phone' }).click();
   await expect.poll(async () => (await app.page.locator('.sheet').boundingBox())?.width).toBe(390);
 
   // The one that is on leads back
-  await app.view('Page only').click();
+  await app.view('Output only').click();
   await expect(page).toHaveCount(0);
   await expect(app.files).toBeVisible();
   await expect(app.editor).toBeFocused();
@@ -574,7 +571,7 @@ test('writes first, and looks at the page when asked', async ({ app }) => {
 test('goes from something on the page to its place in the text', async ({ app }) => {
   await app.open('index.html.pm');
   await app.goToEnd();
-  await app.view('Page only').click();
+  await app.view('Output only').click();
   await app.rendered.locator('a').click({ position: { x: 3, y: 5 } });
   await app.card.getByRole('button', { name: 'Edit in the text' }).click();
   await expect(app.editor).toBeFocused();
@@ -591,14 +588,63 @@ test('shows a page and its text together when switching, and says so if it canno
   await app.tab('index.html.pm').click();
   await expect(app.rendered.locator('article')).toContainText('Hello');
   await app.open('pollen.rkt');
-  await expect(app.page.getByText('Page of index')).toBeVisible();
-  await expect(app.view('Page only')).toHaveCount(0);
+  await expect(app.page.getByText('Output of index.html.pm')).toBeVisible();
+  await expect(app.view('Output only')).toHaveCount(0);
 });
 
-test('calls pages by their title', async ({ app, server }) => {
-  await writeFile(join(server.root, 'about.html.pm'), '#lang pollen\n\n◊title{Who I am}\n');
-  await app.files.getByRole('button', { name: 'Who I am', exact: true }).click();
-  await expect(app.tabs.getByRole('button', { name: 'Who I am', exact: true })).toHaveAttribute('aria-pressed', 'true');
+test('shows each output of a poly source, whatever it is', async ({ app, server }) => {
+  const write = (name: string, text: string) => writeFile(join(server.root, 'poly', name), text);
+  await mkdir(join(server.root, 'poly'));
+  await write('pollen.rkt', `#lang racket/base
+(require pollen/setup)
+(provide (all-defined-out))
+(module setup racket/base (provide (all-defined-out)) (define poly-targets '(html ltx)))
+(define (loud . xs) (case (current-poly-target) [(ltx) (string-append "\\\\textbf{" (apply string-append xs) "}")] [else (cons 'strong xs)]))
+`);
+  await write('template.html.p', '<html><body>◊(->html doc)</body></html>');
+  await write('template.ltx.p', '◊(apply string-append (cdr doc))');
+  await write('post.poly.pm', '#lang pollen\n\nA ◊loud{word}');
+  await app.openBeside('poly', 'post.poly.pm');
+  await expect(app.rendered.locator('strong')).toHaveText('word');
+
+  const output = app.page.getByRole('region', { name: 'Output' });
+  const target = output.getByRole('group', { name: 'Target' });
+  await expect(target.getByRole('button', { name: 'html' })).toHaveAttribute('aria-pressed', 'true');
+  await target.getByRole('button', { name: 'ltx' }).click();
+  await expect(output).toContainText('A \\textbf{word}');
+  await app.goToEnd();
+  await app.page.keyboard.type(' more');
+  await expect(output).toContainText('A \\textbf{word} more');
+  await app.clickOn('◊loud');
+  await expect(app.card).toContainText('\\textbf{word}');
+
+  // Its outputs are there, but nobody edits them
+  await access(join(server.root, 'poly/post.html'));
+  await access(join(server.root, 'poly/post.ltx'));
+  await expect(app.file('template.ltx.p')).toBeVisible();
+  await expect(app.file('post.html')).toHaveCount(0);
+  await expect(app.file('post.ltx')).toHaveCount(0);
+});
+
+test('shows a source written in Racket as code, and what it makes as text', async ({ app, server }) => {
+  await writeFile(join(server.root, 'feed.xml.pp'), `#lang racket/base
+(provide doc metas)
+(define metas (hash))
+(define doc "<feed><title>◊em{News}</title></feed>")
+`);
+  await app.openBeside('feed.xml.pp');
+  await expect(app.page.getByRole('region', { name: 'Output' })).toContainText('<feed><title>◊em{News}</title></feed>');
+  await expect(app.editor.locator('.pr-keyword')).toHaveText(['provide', 'define', 'define']);
+  await expect(app.editor.locator('.pr-string')).toHaveText('"<feed><title>◊em{News}</title></feed>"');
+  await expect(app.editor.locator('.pr-open')).toHaveCount(0);
+});
+
+test('edits a pagetree, which has no output', async ({ app, server }) => {
+  await writeFile(join(server.root, 'index.ptree'), '#lang pollen\n\nindex.html\nfeatures.html\n');
+  await app.open('index.ptree');
+  await expect(app.editor).toContainText('features.html');
+  await expect(app.view('Side by side')).toHaveCount(0);
+  await expect(app.page.getByRole('alert')).toHaveCount(0);
 });
 
 test('draws text as what its tags make, and as it is written when asked', async ({ app, server }) => {
@@ -611,7 +657,7 @@ test('draws text as what its tags make, and as it is written when asked', async 
   await expect(app.editor.getByText('words', { exact: true })).toHaveCSS('font-style', 'italic');
   await expect(app.editor).toContainText('◊chapter{One}');
 
-  const source = app.page.getByRole('button', { name: 'Show source' });
+  const source = app.page.getByRole('button', { name: 'Plain text' });
   await source.click();
   await expect(app.editor.locator('.look-h2')).toHaveCount(0);
   await source.click();
@@ -644,10 +690,10 @@ test('steps back while someone types', async ({ app }) => {
 });
 
 test('folds the parts of the file list', async ({ app }) => {
-  const behind = app.files.getByRole('button', { name: 'Behind the pages' });
-  await behind.click();
+  const others = app.files.getByRole('button', { name: 'Other files' });
+  await others.click();
   await expect(app.file('pollen.rkt')).toHaveCount(0);
   await expect(app.file('index.html.pm')).toBeVisible();
-  await behind.click();
+  await others.click();
   await expect(app.file('pollen.rkt')).toBeVisible();
 });

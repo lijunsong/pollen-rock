@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fileUrl, previewUrl } from '../core/api';
-import { currentTrace, selectedCommand, type DocumentSession } from '../core/document';
+import { currentTrace, selectedCommand, type DocumentSession, type Preview } from '../core/document';
 import { elementOfSpan, spanOfElement } from '../core/match';
 import { EXAMPLE, withBase } from '../core/page';
 import { allCommands, parse } from '../core/parser';
+import { nameOf } from '../core/paths';
 import { reportedSpan } from '../core/trace';
 import type { Layout, Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
-import { IconButton } from './controls';
+import { Choice, IconButton } from './controls';
 import { Icon } from './icons';
 import { useStore } from './useStore';
 
@@ -25,7 +26,7 @@ const STYLE = `
   [${SELECTED}]{background-color:#FFDD77!important;color:#1D2A24!important;scroll-margin:80px}
   ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px;scroll-margin:80px}`;
 
-/** The page beside its text, or alone. Then there is room to look at it as on other screens. */
+/** The output of a source beside its text, or alone. Then there is room to look at a page as on other screens. */
 export function PagePane({ session, workspace, layout }: {
   session: DocumentSession;
   workspace: Workspace;
@@ -34,16 +35,17 @@ export function PagePane({ session, workspace, layout }: {
   const state = useStore(session.state);
   const drafts = useStore(workspace.draft.state);
   const { document: open } = useStore(workspace.state);
-  const { index } = useStore(workspace.library.state);
   const [chosen, setChosen] = useState<Width>('fit');
   const [room, setRoom] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
-  const { preview, trace, path, selected } = state;
+  const { preview, trace, path, selected, targets, target } = state;
   const isAlone = layout === 'page';
-  const width = isAlone ? chosen : 'fit';
-  const draft = drafts?.params.path === path ? drafts : null;
+  // Other outputs, such as LaTeX, have no elements to select and no width
+  const isPage = preview?.kind === 'page';
+  const width = isAlone && isPage ? chosen : 'fit';
+  const draft = isPage && drafts?.params.path === path ? drafts : null;
 
   const area = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
@@ -115,12 +117,23 @@ export function PagePane({ session, workspace, layout }: {
     : trace?.error?.message ?? null;
 
   return (
-    <section className="page-pane" aria-label="Page">
-      {session !== open && <p className="whose">Page of {index.labelOf(path)}</p>}
+    <section className="page-pane" aria-label="Output">
+      {(session !== open || targets.length > 1) && (
+        <header>
+          {session !== open && <p title={path}>Output of {nameOf(path)}</p>}
+          {targets.length > 1 && (
+            <Choice
+              label="Target" options={targets.map((value) => ({ value, title: value }))} value={target ?? targets[0] ?? ''}
+              onChange={(value) => { session.setTarget(value); }}
+            />
+          )}
+        </header>
+      )}
       {problem !== null && <pre className="problem" role="alert">{problem}</pre>}
       <div className="page" ref={area}>
         <div className="sheet" data-width={width} style={sheet} onTransitionEnd={placeDetails}>
-          {preview && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.revision)} onLoad={onLoad} />}
+          {isPage && <iframe ref={frame} title="Rendered page" style={size} src={previewUrl(preview.output, preview.revision)} onLoad={onLoad} />}
+          {preview && !isPage && <OtherOutput preview={preview} />}
           {draftHtml !== null && <DraftPage html={withBase(draftHtml, path)} style={size} top={scroll} />}
         </div>
       </div>
@@ -132,7 +145,7 @@ export function PagePane({ session, workspace, layout }: {
       )}
       {isAlone && (
         <div className="toolbar">
-          <div role="group" aria-label="Width of the page">
+          {isPage && <div role="group" aria-label="Width of the page">
             {WIDTHS.map(({ value, title, pixels: wide }) => (
               <button
                 key={value} type="button" aria-label={title} aria-pressed={value === width} data-tip={value === width ? undefined : title}
@@ -142,8 +155,8 @@ export function PagePane({ session, workspace, layout }: {
                 {value === width && <span>{wide === null ? 'Fit' : `${title}, ${String(wide)}`}</span>}
               </button>
             ))}
-          </div>
-          <IconButton id="document.build" workspace={workspace} icon="again" label="Render again" />
+          </div>}
+          <IconButton id="document.build" workspace={workspace} icon="again" />
           {preview && (
             <a
               className="icon-button" href={fileUrl(preview.output)} target="_blank" rel="noreferrer"
@@ -156,6 +169,13 @@ export function PagePane({ session, workspace, layout }: {
       )}
     </section>
   );
+}
+
+/** What is not a web page: shown by the browser if it can, or else as text. */
+function OtherOutput({ preview: { output, kind, text, revision } }: { preview: Preview }) {
+  if (kind === 'browser') return <iframe title="Rendered file" src={previewUrl(output, revision)} />;
+  if (text !== null) return <pre tabIndex={0} aria-label="Rendered text">{text}</pre>;
+  return <p className="empty">{nameOf(output)} was rendered, but cannot be shown here. <a href={fileUrl(output)} download>Download it</a></p>;
 }
 
 const GAP = 10;

@@ -7,7 +7,7 @@ import { useStore } from './useStore';
 const TITLES: Record<ServerState['status'], string> = {
   connecting: 'Connecting to the server…',
   running: 'Server is running',
-  cleaning: 'Cleaning the cache…',
+  cleaning: 'Resetting the cache…',
   restarting: 'Server is restarting…',
   stopped: 'Server has stopped',
 };
@@ -27,10 +27,10 @@ export function ServerScreen({ workspace }: { workspace: Workspace }) {
 
         <h2>A page looks wrong or out of date</h2>
         <p>Clears what Pollen has saved and loads your Racket code again. Your files are not touched.</p>
-        <CommandButton id="server.cleanAndRestart" workspace={workspace} className="primary" />
+        <CommandButton id="server.resetAndRestart" workspace={workspace} className="primary" />
         <p>
           Or do only one:
-          <CommandButton id="server.clean" workspace={workspace} className="link" />
+          <CommandButton id="server.reset" workspace={workspace} className="link" />
           <CommandButton id="server.restart" workspace={workspace} className="link" />
         </p>
 

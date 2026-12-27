@@ -137,6 +137,21 @@
      (delete-file (build-path root path))))
 
   (test-case
+   "a template that looks up the page by name gets the text that is not saved"
+   (put "here.html.pm" (string-append lang "◊(define-meta title \"saved\")◊b{saved}"))
+   (put "looks-up.html" "◊(select 'title here): ◊(map ->html (select* 'b here)) ◊(select-from-metas 'title here) ◊(map ->html (select-from-doc 'root here))")
+   (define (text title) (string-append lang (format "◊(define-meta title \"~a\")◊(define-meta template \"looks-up.html\")◊b{~a}" title title)))
+   (check-preview (preview (text "typed") "◊i{x}" #:path "here.html.pm") "^typed: typed typed <b>typed</b>.*<div data-pollen-rock-example=\"\"><i>x</i></div>" #f)
+   (put "looks-elsewhere.html" "◊(select 'title 'here.html)")
+   (check-preview (preview (string-append lang "◊(define-meta template \"looks-elsewhere.html\")")) "^saved" #f))
+
+  (test-case
+   "an example that the template does not show is put on the page anyway"
+   (put "empty.html" "<body class=\"a\"><p>◊(select 'title metas)</p></body>")
+   (check-preview (preview (string-append lang "◊(define-meta template \"empty.html\")") "◊i{x}")
+                  "<div data-pollen-rock-example=\"\"><i>x</i></div></body>$" #f))
+
+  (test-case
    "each preview starts from the same state"
    (check-preview (preview (string-append lang "◊note[]")) "<sup>1</sup>" #f))
 
@@ -159,6 +174,18 @@
    ;; An element is not made into HTML, and the preview must not hide that
    (check "◊i{x}" "<div data-pollen-rock-example=\"\"><p>[^<]*[(]i [^<]*x[^<]*[)]</p></div>")
    (check-equal? (hash-ref (hash-ref (preview text "◊bold{x}" #:path "p.html.pmd") 'value) 'kind) "list"))
+
+  (test-case
+   "a poly source is shown as a page, whatever its first target is"
+   (make-directory (build-path root "poly"))
+   (put "poly/pollen.rkt" "#lang racket/base
+(require pollen/setup)
+(provide which)
+(module setup racket/base (provide poly-targets) (define poly-targets '(txt html)))
+(define (which) (symbol->string (current-poly-target)))")
+   (put "poly/template.html.p" "<body>◊(->html doc)</body>")
+   (for ([name '("poly/post.poly.pm" "poly/post.html.pm")])
+     (check-preview (preview (string-append lang "◊which[]") #:path name) "<body><root>html" #f)))
 
   (test-case
    "tells a mistake in the example from one in the page"

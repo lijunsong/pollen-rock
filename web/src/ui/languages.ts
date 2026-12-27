@@ -1,7 +1,7 @@
 import { Language, LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language';
 import { languages as known } from '@codemirror/language-data';
 import { Parser, type Input, type PartialParse, type Tree, type TreeFragment } from '@lezer/common';
-import { hasCommands, hostFile, hostText } from '../core/languages';
+import { hasCommands, hostFile, hostText, type Dialect } from '../core/languages';
 import { parse } from '../core/parser';
 
 /** Every language that CodeMirror knows. Each is loaded when a file needs it. */
@@ -21,18 +21,18 @@ const LANGUAGES: readonly LanguageDescription[] = [
 ];
 
 /** The language around the commands of a file, or null if there is none that we know. */
-export function languageAround(path: string): LanguageDescription | null {
-  const file = hostFile(path);
+export function languageAround(path: string, dialect: Dialect): LanguageDescription | null {
+  const file = hostFile(path, dialect);
   if (file === null) return null;
   return LanguageDescription.matchFilename(LANGUAGES, file) ?? LanguageDescription.matchFilename(LANGUAGES, file.toLowerCase());
 }
 
 /** What CodeMirror needs for a file. A promise if its language was not used before. */
-export function languageSupport(path: string, commandChar: string): LanguageSupport | null | Promise<LanguageSupport> {
-  const description = languageAround(path);
+export function languageSupport(path: string, dialect: Dialect, commandChar: string): LanguageSupport | null | Promise<LanguageSupport> {
+  const description = languageAround(path, dialect);
   if (!description) return null;
   const adapt = (support: LanguageSupport) =>
-    hasCommands(path) ? withCommands(support, commandChar, description.name === 'Markdown') : support;
+    hasCommands(dialect) ? withCommands(support, commandChar, description.name === 'Markdown') : support;
   return description.support ? adapt(description.support) : description.load().then(adapt);
 }
 

@@ -33,7 +33,8 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       workspace.ts              what is open and shown; everything the user can change
       tags.ts, library.ts       the index of tag functions and their uses
       help.ts, draft.ts         what to suggest while typing, and running it
-      titles.ts, listing.ts     what files are called, and their order in the side bar
+      setup.ts, languages.ts    a project's settings, and what each file is written in
+      paths.ts, listing.ts      sources and their output files, and what the side bar lists
       looks.ts                  how the text of a tag is drawn while writing
     web/src/ui/               displays the state of core; little logic of its own
     web/fixtures/site/        the Pollen project that the tests use
@@ -83,7 +84,7 @@ are not followed. The editor uses it to
 - show a new version of the open file, keeping cursor and undo, unless there are
   unsaved edits, which then conflict as usual;
 - run an open document again when something it uses changes: its `pollen.rkt`, what
-  that requires, or a `template.*` above it. This is read from the code. Files that
+  that requires, a `template.*` above it, or a template that it names. This is read from the code. Files that
   are read while a document runs, and those in `setup:cache-watchlist`, are not
   noticed;
 - keep the index of tags up to date.
@@ -140,6 +141,10 @@ that only the document and its template run.
   another one, since in Pollen it does not see what the page did to them either.
 - Nothing is read from the saved page, not even which template it uses. Autosave often
   has just written a command that is half typed, and that must not break the preview.
+  Templates often ask for it by name, as in `(select-from-doc 'body here)`, and Pollen
+  would then read the file; `page.rkt` gives them the text that is being edited.
+- A template need not show the document at all. The example is then put at the end of
+  the page, so that at least the page's styles apply to it.
 - When any `.rkt` file of the project changes, or it runs too long (10 seconds) or
   crashes, the next preview gets a new process.
 - One preview runs at a time. `core/draft.ts` waits for its turn in the browser, and
@@ -181,7 +186,7 @@ made by a macro, or imported from a package, is known only by its uses.
 
 ## The server's own functions
 
-**Clean** removes what Pollen has saved, as `raco pollen reset` does. **Restart**
+**Reset cache** removes what Pollen has saved, as `raco pollen reset` does. **Restart**
 replaces the process by a new one with the same number and arguments (`execv`), so
 that whatever started it, a terminal or a script, still controls it. It does not
 work on Windows. **Render project** continues after a page that fails, hangs or
@@ -212,6 +217,36 @@ with `raco pollen`. Do not open projects you do not trust.
 
 The preview has the same origin as the editor, so scripts in the project's pages
 could use the API. They come from the same author as code that already runs here.
+
+## Any Pollen project
+
+The editor should work with every project, not only with those that look like ours. It
+was tried on try-pollen, and its analysis on 22 other projects. What we learned:
+
+- **Files are called by their names.** Listing pages by title was a mistake. Some projects
+  set `title`, others `page-title`, a tag of their own, or nothing. And people number files
+  to put them in order: by title, the 22 chapters of a book were in alphabetical order.
+  The names are in the order of their numbers, with the source extension quiet, as in
+  Pollen's dashboard.
+- **What Pollen lets a project set, we read.** The command character and `poly-targets` are
+  found in the `setup` submodule without running it (`core/setup.ts`). All projects that
+  set them write them out. When a document runs, the server tells the real ones.
+- **An output need not be a web page.** `x.poly.pm` has one for each target, and the output
+  pane lets you choose. Web pages can be clicked and searched for what a command made; a
+  PDF or image is shown as the browser does; all else, such as LaTeX or a feed, is text.
+- **The `#lang` line decides what a source is**, before its extension, as in Pollen. A
+  `feed.xml.pp` can be plain Racket, where `◊` means nothing (`dialectOf`).
+- **Templates can have any name.** Those not called `template.*` are named in the metas of
+  the sources that use them, and are found there.
+- A pagetree is a source, but Pollen does not render it, so it has no output to show.
+
+**We use the words of Pollen's documentation**: source file, output, target, template,
+pagetree, markup, preprocessor, tag function, project server, reset. A word of our own
+would be one more thing to learn, and could not be looked up. If the documentation has no
+word for something, use a plain one.
+
+Not covered: settings that are computed, `external-renderer` in previews, and the order
+of `index.ptree`, which the file list could follow, as the dashboard does.
 
 ## Parsing
 
@@ -262,18 +297,16 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
 is: a heading is large, emphasis is slanted, and the names of tags are small and quiet.
 But every character of the file is there, and typing changes that character. We do not
 edit the rendered page, because a tag can be any function, and nobody can tell what
-source would give a changed result. "Show source" shows the same text plainly.
+source would give a changed result. "Plain text" shows the same text plainly.
 
 - A project names its own tags, so a name does not tell how to draw one. `Looks`
   remembers which HTML element each tag returned when a document ran. A tag that makes
   something else, such as a list of posts, is drawn as ordinary text.
-- Files are listed by their titles. `titleIn` finds these by reading the source, not
-  running it, so a title made by code is not found, and the file's name is used.
 
 **Nobody should have to think about how the editor works.**
 
 - One control for one question. How to show the page has two buttons, "Side by side"
-  and "Page only". The one in use says its name and has a cross: the same click goes
+  and "Output only". The one in use says its name and has a cross: the same click goes
   back to writing.
 - An icon alone only where it is known, or where a picture says it: the view buttons
   are drawings of what they show. Each has a tooltip with its name and shortcut.
@@ -287,9 +320,9 @@ source would give a changed result. "Show source" shows the same text plainly.
   values they have used before, not a signature to fill in.
 - What is rarely needed, such as colours, is in Settings and not in the way. The
   server is mentioned only when it is not running, and saving only when it failed.
-- Files rendered from a source that is there are not in the side bar. Nobody edits
-  them. What is for readers comes first, whatever it becomes: a `.pm` can be a PDF as
-  well as a web page. The rest, such as `pollen.rkt`, is under "Behind the pages".
+- Output files are not in the side bar while their source is there. Nobody edits them.
+  What Pollen renders comes first, under "Source files", with pagetrees. The rest, such
+  as `pollen.rkt` and templates, is under "Other files".
 
 **Show the data, next to what explains it.**
 
@@ -336,6 +369,9 @@ If it needs a path, a choice or a confirmation, add a kind of `Dialog` in
 
 This frontend is a prototype of the whole experience. What is missing:
 
+- After deleting or renaming a poly source, its output files stay. The server cannot know
+  the targets without running the project's code.
+- "Render project" renders poly sources to their first target only, as `raco pollen render` does.
 - Uploading files. `file.write` takes text, and images are not text.
 - `raco pollen publish`. It deletes its destination first, which needs more care than
   a button.
