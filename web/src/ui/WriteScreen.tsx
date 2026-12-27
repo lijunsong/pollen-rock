@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DocumentSession, SaveState } from '../core/document';
 import { shownLayout, showsSideBar, type Workspace } from '../core/workspace';
@@ -6,6 +6,7 @@ import { CommandCard } from './CommandCard';
 import { CommandButton } from './controls';
 import { Editor } from './Editor';
 import { Logo } from './icons';
+import { useSlide } from './motion';
 import { PagePane } from './PagePane';
 import { useStore } from './useStore';
 
@@ -30,40 +31,12 @@ export function WriteScreen({ workspace }: { workspace: Workspace }) {
   );
 }
 
-/**
- * Lets an element glide to its new place when `key` changes, so that the eye can
- * follow the text. It is laid out once, at the end place: animating its width would
- * lay out the whole document again for each frame.
- */
-function useSlide(ref: RefObject<HTMLElement | null>, key: string): void {
-  const last = useRef<number | null>(null);
-  useEffect(() => {
-    const remember = () => { last.current = ref.current && middleOf(ref.current); };
-    window.addEventListener('resize', remember);
-    return () => { window.removeEventListener('resize', remember); };
-  }, [ref]);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    const now = element && middleOf(element);
-    if (now !== null && last.current !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      element?.animate([{ transform: `translateX(${String(last.current - now)}px)` }, { transform: 'none' }], {
-        duration: 320, easing: 'cubic-bezier(.3, .7, .2, 1)', // as --glide in the style sheet
-      });
-    }
-    last.current = now;
-  }, [ref, key]);
-}
-
-function middleOf(element: HTMLElement): number {
-  return element.offsetLeft + element.offsetWidth / 2;
-}
-
 function DocumentEditor({ session, workspace }: { session: DocumentSession; workspace: Workspace }) {
   const { phase, message, path, save, selected } = useStore(session.state);
   // CodeMirror owns this element, inside the text. React fills it.
   const [card, setCard] = useState<HTMLElement | null>(null);
 
-  if (phase === 'loading') return <p className="empty">Loading {path}…</p>;
+  if (phase === 'loading') return <p className="empty loading">Loading {path}…</p>;
   if (phase === 'failed') return <p className="empty" role="alert">{message}</p>;
   return (
     <>

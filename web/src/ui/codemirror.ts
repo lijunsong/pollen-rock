@@ -22,6 +22,7 @@ import { analyse, TagIndex } from '../core/tags';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
 import { languageSupport } from './languages';
+import { move } from './motion';
 import { drawSource } from './source';
 
 /** Facts about the document that the editor cannot work out from its text. */
@@ -199,6 +200,13 @@ const bracketsToClose = (workspace: Workspace): Extension => EditorState.languag
   return [{ closeBrackets: { brackets: inCode ? ['(', '[', '{', '"'] : ['[', '{'] } }];
 });
 
+/** When a command is chosen, its details unfold below it, and the marker is drawn over its name. */
+function unfold(view: EditorView): void {
+  move(view.state.field(cardHost), [{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0)' }]);
+  const name = view.contentDOM.querySelector('.pr-chosen');
+  if (name) move(name, [{ backgroundSize: '0% 100%' }, { backgroundSize: '100% 100%' }]);
+}
+
 interface Kept {
   readonly state: EditorState;
   /** Where it went last. A place to go to can be set while the text is not shown. */
@@ -267,7 +275,9 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
       headings: workspace.headings.state.get(),
       isFocused: isProse(state.path, dialect) && workspace.settings.get().focus,
     };
-    if (!sameContext(view.state.field(contextField), context)) view.dispatch({ effects: setContext.of(context) });
+    const before = view.state.field(contextField);
+    if (!sameContext(before, context)) view.dispatch({ effects: setContext.of(context) });
+    if (context.selected !== null && context.selected !== before.selected) unfold(view);
     followLanguage(context);
     if (state.goal !== goal) {
       goal = state.goal;

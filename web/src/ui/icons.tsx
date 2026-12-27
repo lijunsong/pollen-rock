@@ -22,6 +22,7 @@ const ICONS = {
   tablet: [22, 'M5.500 3h11A1.500 1.500 0 0 1 18 4.500v13a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 4 17.500v-13A1.500 1.500 0 0 1 5.500 3ZM10 16.300h2'],
   desktop: [22, 'M4 4h14a1.500 1.500 0 0 1 1.500 1.500v7A1.500 1.500 0 0 1 18 14H4a1.500 1.500 0 0 1-1.500-1.500v-7A1.500 1.500 0 0 1 4 4ZM7.500 18h7M11 14v4'],
   again: [22, 'M17.500 11a6.500 6.500 0 1 1-2-4.700M17.800 3.500v3.300h-3.300'],
+  check: [18, 'M3.500 11.500l4 4 7-9'],
   open: [22, 'M12.500 4.500h5v5M17.500 4.500l-7.500 7.500M8.500 5.500H6A1.500 1.500 0 0 0 4.500 7v9A1.500 1.500 0 0 0 6 17.500h9a1.500 1.500 0 0 0 1.500-1.500v-2.500'],
 } as const satisfies Record<string, readonly [width: number, path: string]>;
 
@@ -30,8 +31,8 @@ export type IconName = keyof typeof ICONS;
 export function Icon({ name }: { name: IconName }): ReactNode {
   const [width, path] = ICONS[name];
   return (
-    <svg className="icon" viewBox={`0 0 ${String(width)} 22`} width={width} height="22" aria-hidden="true">
-      <path d={path} />
+    <svg className={`icon icon-${name}`} viewBox={`0 0 ${String(width)} 22`} width={width} height="22" aria-hidden="true">
+      <path d={path} pathLength="1" />
     </svg>
   );
 }
@@ -40,9 +41,9 @@ export function Icon({ name }: { name: IconName }): ReactNode {
 export function Logo() {
   return (
     <svg className="nib" viewBox="0 0 128 128" width="112" height="112" aria-hidden="true">
-      <path className="ring" d="M74.4 4.9A60 60 0 1 1 53.6 4.9" />
+      <path className="ring" pathLength="1" d="M74.4 4.9A60 60 0 1 1 53.6 4.9" />
       <path
-        fillRule="evenodd"
+        className="pen" fillRule="evenodd"
         d="M64 3C62 23 50 44 40 60C35 68 35.5 74 39 80C44 91 46 96 46 112H82C82 96 84 91 89 80C92.5 74 93 68 88 60C78 44 66 23 64 3ZM63.25 20L62.5 60.8L56 71L64 83.5L72 71L65.5 60.8L64.75 20Z"
       />
     </svg>

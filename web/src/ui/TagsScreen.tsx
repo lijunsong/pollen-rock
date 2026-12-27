@@ -8,6 +8,7 @@ import { formatValue, toHtml } from '../core/values';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
 import { Choice, DefinitionLink, Source } from './controls';
+import { bringInSight } from './motion';
 import { useStore } from './useStore';
 
 type View = 'page' | 'html' | 'xexpr';
@@ -132,7 +133,9 @@ function TagDetails({ tag, index, workspace }: { tag: Tag; index: TagIndex; work
                   type="button" className="link"
                   onClick={() => {
                     setAttempt({ source: example.source, use: example });
-                    field.current?.focus(); // which may be out of sight
+                    // Which may be out of sight, and is found more easily when one sees the way there
+                    field.current?.focus({ preventScroll: true });
+                    if (field.current) bringInSight(field.current, 'center');
                   }}
                 >
                   Try this
@@ -267,17 +270,20 @@ function ExampleFrame({ html }: { html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(48);
   const [visible, setVisible] = useState(true);
+  const [isReady, setIsReady] = useState(false);
   const observer = useRef<ResizeObserver>(undefined);
   useEffect(() => () => { observer.current?.disconnect(); }, []);
   const result = (
     <iframe
       ref={frame}
       className="result"
+      data-ready={isReady}
       title="Result"
       srcDoc={html}
       // Still laid out when there is nothing to see, since a script or an image may change that
       style={{ height: visible ? height : 0 }}
       onLoad={() => {
+        setIsReady(true);
         const example = frame.current?.contentDocument?.querySelector(EXAMPLE);
         if (!example) return;
         // Styles hide the elements around the example, but cannot hide text

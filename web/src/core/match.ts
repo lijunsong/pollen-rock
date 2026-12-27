@@ -32,6 +32,18 @@ export function elementOfSpan(trace: Trace, elements: readonly PageElement[], sp
   return found[nth] ?? found.at(-1) ?? null;
 }
 
+/**
+ * What is new on a page since it was rendered last, by number. An element counts as
+ * changed if its text did, and so do all that it is in. When most of the page is
+ * another one, nothing in it is worth pointing out.
+ */
+export function newElements(before: readonly PageElement[], now: readonly PageElement[]): number[] {
+  const exact = ({ tag, text }: PageElement) => `${tag} ${text}`;
+  const known = new Set(before.map(exact));
+  const found = now.flatMap((element, i) => (known.has(exact(element)) ? [] : [i]));
+  return found.length > now.length / 2 ? [] : found;
+}
+
 function results(trace: Trace): { readonly key: string; readonly span: Span }[] {
   return trace.calls
     .flatMap(({ outcome, span }) => {

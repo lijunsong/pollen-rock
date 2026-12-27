@@ -4,6 +4,7 @@ import { nameParts } from '../core/paths';
 import type { Workspace } from '../core/workspace';
 import { CommandButton, Menu } from './controls';
 import { Icon } from './icons';
+import { useGlide } from './motion';
 import { useStore } from './useStore';
 
 const TYPE = 'application/x-pollen-rock-path';
@@ -34,6 +35,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
   const tree = useRef<HTMLDivElement>(null);
   // It starts at the top each time it is shown again
   useEffect(() => { tree.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, []);
+  useGlide(tree, '.row, h2, .hint');
   return (
     <div className="tree" ref={tree} {...useDrop(workspace, '')}>
       <Directory workspace={workspace} path="" />
@@ -47,7 +49,7 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
   const entries = directories.get(path);
   const listed = useMemo(() => entries && listing(path, entries, index), [path, entries, index]);
   // What is a source and what an output comes from the library. Without it, everything would move a moment later.
-  if (!listed || kind === 'loading') return <p className="hint">Loading…</p>;
+  if (!listed || kind === 'loading') return <p className="hint loading">Loading…</p>;
   if (entries?.length === 0) return <p className="hint">Empty</p>;
   const { sources, others } = listed;
   const list = (files: readonly Listed[]) => (

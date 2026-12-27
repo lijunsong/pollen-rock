@@ -37,6 +37,7 @@ editor in `editor/` and the `/rest` API. The goals, in order:
       paths.ts, listing.ts      sources and their output files, and what the side bar lists
       headings.ts               which tags make headings, which are bold while writing
     web/src/ui/               displays the state of core; little logic of its own
+      motion.ts                 what glides and slides, besides the style sheet
     web/fixtures/site/        the Pollen project that the tests use
     web/tests/integration/    core and server together, against the real server
     web/tests/e2e/            the whole application, in Chromium, Firefox and WebKit
@@ -377,6 +378,23 @@ What we tried, and why it is gone:
   and labels are lighter than the text, and there are three sizes of corners.
 - Yellow means one thing: the command at hand, its result, and the value being
   edited. It does not mean anything if it is also used elsewhere.
+
+**Motion shows where something came from, or what changed.** Otherwise things stand still.
+
+- What a click does is laid out at once, and only the drawing follows. So nobody waits for
+  a movement, and a second click in the middle of one works. What answers a click takes
+  0.12 seconds, what opens 0.22, and what goes to another place 0.32.
+- What leaves is gone at once. What stays glides to close the gap, which shows it better.
+- Nothing in the text moves while someone types. A test records all movements for that.
+- Files, tabs and icons glide when something is added to them or removed (`useGlide`), and
+  the marker of what is chosen slides from the last one (`useMarker`, in an element with the
+  class `marked`). Both watch the elements, so a list needs one line to take part.
+- When the page was rendered again, the paragraphs that changed fade in. Not in yellow,
+  since they are not the command at hand.
+- Only three things move by themselves: the logo while nothing is open, the dot of a file
+  while it is saved, and the arrow of "Render again" while a page runs.
+- Who asked their system for less motion gets none. The style sheet turns off its own, and
+  the rest goes through `move` and `bringInSight` in `ui/motion.ts`.
 
 ## The built editor
 
