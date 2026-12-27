@@ -106,6 +106,10 @@ class App {
     await list.getByRole('button', { name: new RegExp(`^${name}\\b`) }).click();
   }
 
+  async listUsesBy(name: string) {
+    await this.page.getByRole('group', { name: 'List them by' }).getByRole('button', { name }).click();
+  }
+
   /** Clicks on a piece of text in the editor. */
   async clickOn(text: string, nth = 0) {
     await this.editor.getByText(text, { exact: true }).nth(nth).click();
@@ -389,21 +393,21 @@ test('groups the uses of a tag by the arguments they give, in the same columns',
   await expect(main.getByRole('rowheader')).toHaveText(['With url and text 2 uses', 'With url, #:class "fancy" and text 1 use', 'With url only 1 use']);
   await expect(main.getByRole('row').filter({ hasText: '"c"' }).getByRole('cell')).toHaveText(['"c"', '', 'links.html.pm', '5']);
 
-  await main.getByRole('group', { name: 'List them by' }).getByRole('button', { name: 'file' }).click();
+  await app.listUsesBy('file');
   await expect(headings).toHaveText(['File', 'Line', 'url', 'text']);
   await expect(main.getByRole('rowheader')).toHaveCount(0);
 });
 
 test('lists every value of an argument, with all its places', async ({ app, server }) => {
   const notes = Array.from({ length: 30 }, (_, i) => `◊note{value ${String(i)}}\n`).join('');
-  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes}◊note{${'long '.repeat(60)}}\n${'◊note{value 7}\n'.repeat(4)}◊note{}\n`);
+  await writeFile(join(server.root, 'many.html.pm'), `#lang pollen\n\n${notes}◊note{${'long '.repeat(60)}}\n${'◊note{value 7}\n'.repeat(104)}◊note{}\n`);
   await app.lookAgain();
   await app.openTag('note');
   const main = app.page.getByRole('main');
-  await main.getByRole('group', { name: 'List them by' }).getByRole('button', { name: 'text' }).click();
+  await app.listUsesBy('text');
   const values = main.getByRole('row').filter({ has: app.page.getByRole('button', { name: /^◊note/ }) });
   await expect(values).toHaveCount(8);
-  await expect(values.first()).toContainText('value 7×5');
+  await expect(values.first()).toContainText('value 7×105');
   await expect(values.nth(1)).toContainText('empty');
   await main.getByRole('button', { name: 'Show all 34 values' }).click(); // with "a" and "b" of features.html.pm
   await expect(values).toHaveCount(34);
@@ -411,8 +415,10 @@ test('lists every value of an argument, with all its places', async ({ app, serv
 
   const lines = values.first().getByRole('button', { name: /, line/ });
   await expect(lines).toHaveText(['10', '34', '35']);
-  await values.first().getByRole('button', { name: 'Show all 5 uses' }).click();
-  await expect(lines).toHaveText(['10', '34', '35', '36', '37']);
+  await values.first().getByRole('button', { name: 'Show 100 more uses' }).click();
+  await expect(lines).toHaveCount(103);
+  await values.first().getByRole('button', { name: 'Show all 105 uses' }).click();
+  await expect(lines).toHaveCount(105);
   await lines.first().click();
   await expect(app.editor).toBeFocused();
   await app.page.keyboard.type('Here');
@@ -872,8 +878,7 @@ test('has one thing at a time on a narrow screen', async ({ app }) => {
   await expect(app.rendered.locator('article')).toBeVisible();
   expect(await fits()).toBe(true);
   await app.sideBar.click();
-  await app.showTags();
-  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^link/ }).click();
+  await app.openTag('link');
   await expect(app.page.getByRole('textbox', { name: 'Source' })).toBeInViewport();
   expect(await fits()).toBe(true);
   await app.page.getByRole('button', { name: 'All tags' }).click();

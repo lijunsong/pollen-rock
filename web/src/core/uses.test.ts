@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Form, GivenArgument, Param, TagDetails } from '../protocol/messages';
-import { cellsOf, extentOf, firstOf, isSameUse, tableOf, titleOf, written } from './uses';
+import { cellsOf, firstOf, isSameUse, nextOf, tableOf, titleOf, written } from './uses';
 
 const PARAMS: Param[] = [
   { kind: 'keyword', name: '#:lang', optional: true },
@@ -8,7 +8,7 @@ const PARAMS: Param[] = [
 ];
 
 const inFile = (source: string) => ({ path: 'a.html.pm', line: 3, source });
-const form = (key: string, uses: number): Form => ({ key, uses, path: 'a.html.pm', source: '' });
+const form = (key: string, uses: number): Form => ({ key, uses, arguments: [], source: '', first: [] });
 const given = (name: string, uses: number, distinct = uses): GivenArgument => ({
   name, uses, distinct, optional: true, values: uses > 0 ? [{ source: 'scheme', kind: 'string', uses: 1 }] : [],
 });
@@ -45,20 +45,18 @@ it('orders the uses by arguments first, if there is more than one way', () => {
 
 describe('the title of a form', () => {
   const all = details([given('#:lang', 9, 1), given('#:id', 3), given('#:once', 1), given('path', 9), given('text', 4)]);
-  const title = (key: string, uses = 3, source = '') => titleOf(form(key, uses), all, tableOf(all, 9), source === '' ? undefined : cellsOf(inFile(source), '◊', PARAMS));
+  const title = (names: string[], uses = 3, source = '◊code') =>
+    titleOf({ arguments: names, uses }, all, tableOf(all, 9), cellsOf(inFile(source), '◊', PARAMS));
 
-  it('says which arguments are given, as in the definition', () => {
-    expect(title('#:lang argument')).toBe('With path only');
-    expect(title('body')).toBe('With path only'); // by position, whichever way it is written
-    expect(title('argument body')).toBe('With path and text');
-    expect(title('#:id #:lang argument body')).toBe('With #:id, path and text');
-    expect(title('')).toBe('Without arguments');
-    expect(title('#:lang')).toBe('With #:lang only');
+  it('says which arguments are given, in the order of the definition', () => {
+    expect(title(['#:lang', 'path'])).toBe('With path only');
+    expect(title(['path', 'text', '#:id', '#:lang'])).toBe('With #:id, path and text');
+    expect(title([])).toBe('Without arguments');
+    expect(title(['#:lang'])).toBe('With #:lang only');
   });
 
   it('has the value of an argument without a column', () => {
-    expect(title('#:lang #:once body', 1)).toBe('With #:once and path');
-    expect(title('#:lang #:once body', 1, '◊code[#:lang "scheme" #:once "37"]{a}')).toBe('With #:once "37" and path');
+    expect(title(['#:lang', '#:once', 'path'], 1, '◊code[#:lang "scheme" #:once "37"]{a}')).toBe('With #:once "37" and path');
   });
 });
 
@@ -85,7 +83,5 @@ it('tells uses apart by where they are', () => {
 
 it('shows a few, then up to a hundred more at a time', () => {
   expect([firstOf(3, 8), firstOf(10, 8), firstOf(11, 8)]).toEqual([3, 10, 8]);
-  expect(extentOf(8, 8)).toEqual({ shown: 8, next: null });
-  expect(extentOf(108, 8)).toEqual({ shown: 8, next: { shown: 108, isAll: true } });
-  expect(extentOf(109, 8)).toEqual({ shown: 8, next: { shown: 108, isAll: false } });
+  expect([nextOf(8, 8), nextOf(108, 8), nextOf(109, 8)]).toEqual([null, 108, 108]);
 });

@@ -403,17 +403,32 @@ export interface Param {
   optional: boolean;
 }
 /**
- * Uses that give the same named arguments and as many others, whatever their values. tags.uses has all of them.
+ * Uses that give the same named arguments and as many others, whatever their values.
  */
 export interface Form {
   key: string;
+  /**
+   * The "name" of each GivenArgument that they give.
+   */
+  arguments: string[];
   uses: number;
   /**
-   * The file of the example.
+   * An example of average length. A very long body is cut out.
    */
+  source: string;
+  /**
+   * The first few. tags.uses has all.
+   */
+  first: Use[];
+}
+export interface Use {
   path: Path;
   /**
-   * An example of average length. A very long body is cut out.
+   * Where it starts. The version of a tag stays the same when only this changes.
+   */
+  line: number;
+  /**
+   * A very long body is cut out.
    */
   source: string;
 }
@@ -471,26 +486,15 @@ export interface OfValue {
    */
   argument: string;
   /**
-   * The "source" of a GivenValue.
+   * The "key" of a GivenValue.
    */
-  source: string;
+  value: string;
 }
 /**
  * The next of these uses, by file and in the order of the text. Fewer than wanted if there are no more.
  */
 export interface TagsUsesResult {
   uses: Use[];
-}
-export interface Use {
-  path: Path;
-  /**
-   * Where it starts. The version of a tag stays the same when only this changes.
-   */
-  line: number;
-  /**
-   * A very long body is cut out.
-   */
-  source: string;
 }
 export interface TagsGivenParams {
   id: string;
@@ -511,6 +515,7 @@ export interface TagsGivenResult {
   values: GivenValue[];
 }
 export interface GivenValue {
+  key: string;
   /**
    * Without quotes or braces, and only the start of a long one.
    */

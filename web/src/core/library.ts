@@ -51,9 +51,9 @@ export class TagLibrary {
     this.state.update({ isComplete, index: new TagIndex(tags, setups) });
   }
 
-  /** The uses of a tag. `only`: those with a form, or that gave a value to an argument. */
-  usesOf(id: string, only: TagsUsesParams['only']): Listing<Use> {
-    return new Listing((skip, take) => this.api.uses(id, only, skip, take));
+  /** The uses of a tag. `only`: those with a form, or that gave a value to an argument. `known`: the first few, if we have them. */
+  usesOf(id: string, only: TagsUsesParams['only'], known?: readonly Use[]): Listing<Use> {
+    return new Listing((skip, take) => this.api.uses(id, only, skip, take), known);
   }
 
   /** All values that an argument of a tag was given. */

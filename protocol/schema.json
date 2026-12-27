@@ -362,15 +362,16 @@
       }
     },
     "Form": {
-      "description": "Uses that give the same named arguments and as many others, whatever their values. tags.uses has all of them.",
+      "description": "Uses that give the same named arguments and as many others, whatever their values.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "uses", "path", "source"],
+      "required": ["key", "arguments", "uses", "source", "first"],
       "properties": {
         "key": { "type": "string" },
+        "arguments": { "description": "The \"name\" of each GivenArgument that they give.", "type": "array", "items": { "type": "string" } },
         "uses": { "type": "integer", "minimum": 1 },
-        "path": { "description": "The file of the example.", "allOf": [{ "$ref": "#/definitions/Path" }] },
-        "source": { "description": "An example of average length. A very long body is cut out.", "type": "string" }
+        "source": { "description": "An example of average length. A very long body is cut out.", "type": "string" },
+        "first": { "description": "The first few. tags.uses has all.", "type": "array", "items": { "$ref": "#/definitions/Use" } }
       }
     },
     "GivenArgument": {
@@ -421,10 +422,10 @@
       "description": "The uses that gave a value to an argument.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["argument", "source"],
+      "required": ["argument", "value"],
       "properties": {
         "argument": { "description": "The \"name\" of a GivenArgument.", "type": "string" },
-        "source": { "description": "The \"source\" of a GivenValue.", "type": "string" }
+        "value": { "description": "The \"key\" of a GivenValue.", "type": "string" }
       }
     },
     "TagsUsesResult": {
@@ -465,8 +466,9 @@
     "GivenValue": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "uses", "first"],
+      "required": ["key", "source", "uses", "first"],
       "properties": {
+        "key": { "type": "string" },
         "source": { "description": "Without quotes or braces, and only the start of a long one.", "type": "string" },
         "uses": { "type": "integer", "minimum": 1 },
         "first": { "description": "The first few uses that gave it. tags.uses has all.", "type": "array", "items": { "$ref": "#/definitions/Use" } }

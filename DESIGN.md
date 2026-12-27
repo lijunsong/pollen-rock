@@ -303,10 +303,10 @@ Pollen itself uses. It was in the browser before, which therefore needed every s
 - The index changes a file at a time. A test makes 400 random changes and compares it after each
   with one that was made from nothing.
 
-- Details have one example of each form, and never all uses, of which there can be thousands.
-  Who wants to see those gets the first few, and then at most 100 at a time (`tags.uses`), with
-  their files and lines: all, those of a form, or those that gave a value to an argument. The same
-  goes for the values that an argument was given (`tags.given`), each with its first three uses.
+- Details have the first three uses of each form, so that a tag shows without a request for each
+  form, and never all, of which there can be thousands. Who wants to see those gets at most 100
+  at a time (`tags.uses`): all, those of a form, or those that gave a value to an argument. The
+  same goes for the values that an argument was given (`tags.given`), each with its first three uses.
 - Of a value longer than 200 characters, the index has the start and a digest. It is listed, but
   not suggested while someone types, since they could not choose all of it.
 - Each line written above a use moves it. That alone does not give a tag another version, or

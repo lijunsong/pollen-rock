@@ -13,12 +13,17 @@ export interface Argument {
 
 const BODY = 'text';
 
+/** Whether an argument with this name is given by keyword. */
+export function isNamed(name: string): boolean {
+  return name.startsWith('#:');
+}
+
 export function argumentsOf(text: string, command: Command): Argument[] {
   const found: Argument[] = [];
   let keyword: string | null = null;
   for (const datum of command.datums ?? []) {
     const source = text.slice(datum.from, datum.to);
-    if (source.startsWith('#:')) {
+    if (isNamed(source)) {
       keyword = source;
       continue;
     }

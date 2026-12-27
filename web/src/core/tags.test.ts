@@ -27,8 +27,8 @@ const TAGS = [
       params: [{ kind: 'keyword', name: '#:start', optional: true }, { kind: 'positional', name: 'file', optional: false }],
     },
     forms: [
-      { key: '#:start body', uses: 3, path: 'sicp/c.html.pm', source: '◊code[#:start ";; y"]{2.scm}' },
-      { key: 'body', uses: 1, path: 'sicp/c.html.pm', source: '◊code{3.scm}' },
+      { key: '#:start body', arguments: ['#:start', 'file'], uses: 3, first: [], source: '◊code[#:start ";; y"]{2.scm}' },
+      { key: 'body', arguments: ['file'], uses: 1, first: [], source: '◊code{3.scm}' },
     ],
     arguments: [
       { name: '#:start', optional: true, uses: 3, distinct: 2, values: [{ source: ';; x', kind: 'string', uses: 2 }, { source: ';; y', kind: 'string', uses: 1 }, { source: ' ', kind: 'string', uses: 1 }] },

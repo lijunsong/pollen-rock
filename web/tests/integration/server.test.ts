@@ -433,7 +433,7 @@ describe('tags', () => {
     expect(link).toMatchObject({ name: 'link', path: 'pollen.rkt', scopes: [''] });
     const details = (await api.tags(['pollen.rkt#link', '#nothing']))['pollen.rkt#link'];
     expect(details?.definition?.params.map(({ name }) => name)).toEqual(expect.arrayContaining(['#:class']));
-    expect(details?.forms[0]).toMatchObject({ path: 'index.html.pm' });
+    expect(details?.forms[0]).toMatchObject({ arguments: ['url', '#:class', 'text'], first: [{ path: 'index.html.pm' }] });
     const [argument] = details?.arguments ?? [];
     expect(await api.values('pollen.rkt#link', argument?.name ?? '', 'example.')).toEqual([{ source: 'https://example.org', kind: 'string', uses: 1 }]);
   });
@@ -444,14 +444,14 @@ describe('tags', () => {
     const uses = await api.uses('pollen.rkt#note', { form: 'body' }, 0, 20);
     expect(uses).toEqual(['◊note{a}', '◊note{b}'].map((source) => ({ path: 'features.html.pm', line: 6, source })));
     expect(await api.uses('pollen.rkt#note', null, 0, 20)).toEqual(uses);
-    expect(await api.uses('pollen.rkt#note', { argument: 'text', source: 'b' }, 0, 20)).toEqual(uses.slice(1));
+    expect(await api.uses('pollen.rkt#note', { argument: 'text', value: 'b' }, 0, 20)).toEqual(uses.slice(1));
     expect(await api.uses('pollen.rkt#note', null, 0, 1)).toEqual(uses.slice(0, 1));
     expect(await api.uses('pollen.rkt#note', null, 1, 1)).toEqual(uses.slice(1));
     expect(await api.uses('pollen.rkt#note', null, 2, 1)).toEqual([]);
   });
 
   it('are listed with every value that they were given', async () => {
-    const note = (source: string) => ({ source, uses: 1, first: [{ path: 'features.html.pm', line: 6, source: `◊note{${source}}` }] });
+    const note = (source: string) => ({ key: source, source, uses: 1, first: [{ path: 'features.html.pm', line: 6, source: `◊note{${source}}` }] });
     expect(await api.given('pollen.rkt#note', 'text', 0, 20)).toEqual([note('a'), note('b')]);
     expect(await api.given('pollen.rkt#note', 'text', 1, 20)).toEqual([note('b')]);
   });
