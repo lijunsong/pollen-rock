@@ -279,6 +279,11 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
   if (goal !== before?.goal) goToGoal();
   const sources = [session.state, workspace.library.state, workspace.headings.state, workspace.settings];
   const unsubscribe = sources.map((source) => source.subscribe(followSession));
+  // Letters can get another size without a change to the text
+  const measure = () => { view.requestMeasure(); };
+  unsubscribe.push(workspace.settings.subscribe(measure));
+  document.fonts.addEventListener('loadingdone', measure);
+  unsubscribe.push(() => { document.fonts.removeEventListener('loadingdone', measure); });
 
   return {
     card: view.state.field(cardHost),

@@ -13,10 +13,12 @@
   --pollen: light-dark(#FFD54A, #F0C53A); --dust: light-dark(#FFF3C9, #332E18); --mark: light-dark(#FFE9A3, #5C4E17);
   --onpollen: #1F2120;
   --kw: light-dark(#1D5A97, #92BEEA); --str: light-dark(#87470A, #E7B87C);
-  --text: 'Schibsted Grotesk Variable', system-ui, sans-serif;
-  --typeface: 'IBM Plex Mono', ui-monospace, monospace;
-  --code: 'Fira Code Variable', ui-monospace, monospace;
+  /* App.tsx sets --text, --code and --line-length from the settings. A rem is the size that the browser is set to,
+     usually 16px. Text to write has it, and everything else is a little smaller. */
+  --regular: .9375rem; --small: .875rem; --tiny: .8125rem;
   --round-small: 6px; --round: 10px; --round-large: 16px;
+  /* Room for the characters of a line, in the font of what uses it, and for the space around them */
+  --column: calc(var(--line-length) * 1ch + 56px);
   --glide: .32s cubic-bezier(.3, .7, .2, 1);
 }
 :root[data-colours='light'] { color-scheme: light; }
@@ -24,9 +26,10 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--ground); color: var(--ink); font: 15px/1.45 var(--text); }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* or tablets enlarge some lines and not others */
+body { background: var(--ground); color: var(--ink); font: var(--regular)/1.45 var(--text); }
 button, input, select, textarea { font: inherit; color: inherit; }
-code, pre, textarea { font-family: var(--code); font-size: 13px; font-variant-ligatures: none; }
+code, pre, textarea { font-family: var(--code); font-size: var(--tiny); font-variant-ligatures: none; }
 h1, h2, h3, p, ul, ol, pre { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 :focus-visible { outline: 2px solid var(--leaf); outline-offset: 2px; }
@@ -66,7 +69,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 [data-tip] { position: relative; }
 [data-tip]::after {
   content: attr(data-tip); position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; padding: 5px 9px;
-  border-radius: var(--round-small); background: var(--ink); color: var(--panel); font: 500 12px/1.35 var(--text); white-space: pre;
+  border-radius: var(--round-small); background: var(--ink); color: var(--panel); font: 500 .75rem/1.35 var(--text); white-space: pre;
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .1s .08s, visibility 0s .18s;
 }
 [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .08s; }
@@ -85,13 +88,15 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .tab { flex: none; display: flex; align-items: center; height: 34px; max-width: 260px; border-radius: var(--round); }
 .tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .tab[data-current='true']:not(:only-child) { background: var(--pick); }
-.tab button:first-child { min-width: 0; overflow: hidden; padding: 6px 0 6px 12px; color: var(--soft); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.tab button:first-child { min-width: 0; overflow: hidden; padding: 6px 0 6px 12px; color: var(--soft); font-size: var(--small); text-overflow: ellipsis; white-space: nowrap; }
 .tab button:hover { background: none !important; }
 .tab[data-current='true'] button:first-child { color: var(--ink); font-weight: 500; }
 .tab .close { padding: 4px 9px 4px 6px; color: var(--soft); }
 .tab .close:hover { color: var(--ink); }
-@media (hover: hover) {
+/* With a finger one cannot point at something first, to see what is there */
+@media not (any-pointer: coarse) {
   .tab:is([data-current='false'], :only-child):not(:hover, :focus-within) .close { opacity: 0; }
+  .row:not(:hover, :focus-within, [data-selected='true']) .menu { display: none; }
 }
 .unsaved { flex: none; width: 7px; height: 7px; margin: 0 0 0 8px; border-radius: 50%; background: var(--leaf); }
 .unsaved:is([data-kind='conflict'], [data-kind='failed']) { background: var(--bad); }
@@ -104,12 +109,12 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 6px 8px 6px 16px; border-radius: var(--round); background: color-mix(in srgb, var(--bad) 9%, var(--panel)); color: var(--bad); }
 .notice button { color: var(--ink); font-weight: 600; }
 
-.sidebar { flex: none; display: flex; flex-direction: column; width: 256px; min-height: 0; }
+.sidebar { flex: none; display: flex; flex-direction: column; width: 16rem; min-height: 0; }
 .app > .sidebar { animation: from-left var(--glide); }
 .sidebar > header, .sidebar > footer { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 10px 8px 12px; }
 .sidebar > footer { justify-content: space-between; }
 .sidebar > nav { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.sidebar h2 { padding: 14px 8px 4px; color: var(--note); font-size: 13px; font-weight: 600; }
+.sidebar h2 { padding: 14px 8px 4px; color: var(--note); font-size: var(--tiny); font-weight: 600; }
 .sidebar h2:has(button) { padding: 10px 0 2px; }
 .sidebar h2 button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; }
 .sidebar [aria-expanded] .icon { transition: rotate .15s; }
@@ -121,7 +126,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .row[data-selected='true'], .tree .entry[aria-current] { background: var(--pick); }
 .row .entry:hover { background: none !important; }
 .row:hover:not([data-selected='true'], [data-over]) { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.entry { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--round); font-size: 14px; text-align: left; white-space: nowrap; }
+.entry { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--round); font-size: var(--small); text-align: left; white-space: nowrap; }
 /* Files have room where folders have an arrow */
 .row .entry { padding-left: 24px; }
 .row .entry[aria-expanded] { padding-left: 5px; gap: 7px; }
@@ -138,7 +143,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .menu button { padding: 8px 12px; text-align: left; white-space: nowrap; }
 .project { position: relative; flex: 1; min-width: 0; }
 .project > div { right: auto; left: 0; }
-.project summary { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 8px; border-radius: var(--round); font-size: 16px; font-weight: 700; }
+.project summary { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 8px; border-radius: var(--round); font-size: 1rem; font-weight: 700; }
 .project summary:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .project summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .logo { flex: none; fill: var(--pollen); stroke: var(--ink); stroke-width: 1.5; }
@@ -171,17 +176,21 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .write { flex: 1; display: flex; min-height: 0; overflow: hidden; }
 .editor-pane, .page-pane { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
+/* Beside a page, the text gets what its lines need, and the page what is left. A pane has the font of the text only
+   to measure in it. */
+[data-layout='both'] .editor-pane { flex: 0 1 var(--column); max-width: 60%; font: 1rem var(--code); }
+:where(.editor-pane) > * { font: var(--regular)/1.45 var(--text); }
+
 .editor { flex: 1; min-height: 0; }
 .cm-editor { height: 100%; outline: none !important; }
-.cm-scroller { font-family: var(--code) !important; font-size: 14px; line-height: 1.7 !important; font-variant-ligatures: none; }
+.cm-scroller { font-family: var(--code) !important; font-size: 1rem; line-height: 1.7 !important; font-variant-ligatures: none; }
 .cm-content { padding: 28px 16px 40vh 0 !important; caret-color: var(--ink); }
 .cm-gutters { min-width: 48px; padding-left: 8px; border: 0 !important; background: none !important; color: var(--note) !important; justify-content: flex-end; }
-/* Text to write is all that is in the file, all alike. Only headings are bold, to find one's way. Lines are as
-   wide beside the page as alone: the text never wraps anew. */
+/* Text to write is all that is in the file, all alike. Only headings are bold, to find one's way. */
 .prose .cm-gutters { display: none; }
 .prose .cm-content {
-  flex: none !important; width: min(688px, 100%); margin: 0 auto; padding: 36px 24px 45vh !important;
-  font: 16px/1.75 var(--typeface); font-variant-ligatures: none;
+  flex: none !important; width: min(var(--column), 100%); margin: 0 auto; padding: 36px 24px 45vh !important;
+  line-height: 1.75;
 }
 .prose { --syntax: var(--note); --name: var(--note); --keyword: var(--note); --string: var(--note); }
 .prose .pr-here { --syntax: var(--leaf); --name: var(--leaf); --keyword: var(--kw); --string: var(--str); }
@@ -213,13 +222,13 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .pr-editing { background: var(--mark); }
 .pr-error { text-decoration: underline wavy var(--bad) 1px; text-underline-offset: 3px; }
 
-.card { padding: 12px 14px; border-radius: 0 var(--round) var(--round) var(--round); background: var(--dust); font: 14px/1.45 var(--text); }
+.card { padding: 12px 14px; border-radius: 0 var(--round) var(--round) var(--round); background: var(--dust); font: var(--small)/1.45 var(--text); }
 .card-host { padding: 0 16px 10px 0; }
 .card .fields { display: grid; gap: 6px; }
 .card label { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: baseline; gap: 4px 8px; }
-.card label > span { overflow-wrap: anywhere; font: 13px var(--code); }
-.card label > output { grid-column: 2; color: var(--soft); font: 13px var(--code); overflow-wrap: anywhere; }
-.card input, .card textarea { padding: 5px 9px; border-color: transparent; background: var(--panel); font: 13px/1.5 var(--code); font-variant-ligatures: none; resize: vertical; }
+.card label > span { overflow-wrap: anywhere; font: var(--tiny) var(--code); }
+.card label > output { grid-column: 2; color: var(--soft); font: var(--tiny) var(--code); overflow-wrap: anywhere; }
+.card input, .card textarea { padding: 5px 9px; border-color: transparent; background: var(--panel); font: var(--tiny)/1.5 var(--code); font-variant-ligatures: none; resize: vertical; }
 .gives { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; margin-top: 8px; color: var(--soft); }
 .gives code { color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; max-height: 9em; overflow: auto; white-space: pre-wrap; }
 .card .problem { margin-top: 8px; }
@@ -238,15 +247,15 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .editor .suggestions.cm-tooltip-autocomplete > ul > li { padding: 6px 9px; border-radius: var(--round-small); color: inherit; line-height: 1.5; }
 .editor .suggestions.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--pick); color: inherit; }
 .editor .suggestions .cm-completionLabel { display: none; }
-.editor .suggestions-header { padding: 6px 9px 4px; color: var(--soft); font-size: 14px; }
+.editor .suggestions-header { padding: 6px 9px 4px; color: var(--soft); font-size: var(--small); }
 .editor .suggestions-header strong { color: var(--ink); }
 .suggestion { display: flex; justify-content: space-between; gap: 24px; }
 .suggestion code { display: -webkit-box; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.suggestion > span { flex: none; color: var(--soft); font-size: 14px; }
+.suggestion > span { flex: none; color: var(--soft); font-size: var(--small); }
 
 .page-pane { position: relative; animation: from-right var(--glide); }
 [data-layout='page'] .page-pane { animation-name: appear; }
-.page-pane > header { flex: none; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 16px 0 20px; color: var(--soft); font-size: 14px; }
+.page-pane > header { flex: none; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 16px 0 20px; color: var(--soft); font-size: var(--small); }
 .page-pane > header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-pane > header .choice { margin-left: auto; }
 .page-pane > header [aria-pressed='true'] { color: var(--ink); font-weight: 600; }
@@ -267,7 +276,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .sheet .draft { position: absolute; inset: 0; visibility: hidden; }
 .sheet .draft[data-ready='true'] { visibility: visible; }
 /* Most pages are ready before one would read it */
-.running span { position: absolute; bottom: 28px; left: 50%; padding: 5px 14px; border-radius: 99px; background: var(--ink); color: var(--panel); font-size: 14px; transform: translateX(-50%); animation: appear .2s 1s backwards; }
+.running span { position: absolute; bottom: 28px; left: 50%; padding: 5px 14px; border-radius: 99px; background: var(--ink); color: var(--panel); font-size: var(--small); transform: translateX(-50%); animation: appear .2s 1s backwards; }
 [data-layout='page'] .running span { bottom: 88px; }
 .popover { position: absolute; z-index: 4; width: min(400px, calc(100% - 20px)); overflow: auto; border-radius: var(--round-large); background: var(--dust); box-shadow: 0 10px 34px #1F212040; animation: appear .15s; }
 .popover .card { padding: 16px; }
@@ -291,22 +300,22 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .tag { overflow: auto; padding: 16px 40px 64px; }
 .tag > * { max-width: 1060px; }
 .tag > header > * { display: inline-block; margin-right: 20px; }
-.tag h1 { font-size: 30px; font-weight: 700; letter-spacing: -.01em; }
+.tag h1 { font-size: 1.875rem; font-weight: 700; letter-spacing: -.01em; }
 .tag header p { color: var(--soft); }
 .tag header .link { margin-left: 20px; font-weight: 600; }
-.tag .note { display: block; margin-top: 4px; color: var(--ink); font-size: 16px; }
-.tag > h2, .row-head h2 { font-size: 16px; font-weight: 600; }
+.tag .note { display: block; margin-top: 4px; color: var(--ink); font-size: 1rem; }
+.tag > h2, .row-head h2 { font-size: 1rem; font-weight: 600; }
 .tag > h2 { margin: 36px 0 12px; }
 .row-head { display: flex; align-items: center; justify-content: space-between; margin: 28px 0 8px; }
 .example { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px 32px; margin-bottom: 26px; }
 .example pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .example > div > pre { max-height: 14em; overflow: auto; }
-.example p { margin-top: 6px; color: var(--soft); font-size: 14px; }
+.example p { margin-top: 6px; color: var(--soft); font-size: var(--small); }
 .example p .link { margin-left: 14px; }
 .example textarea { border-color: var(--soft); line-height: 1.6; resize: vertical; }
 iframe.result { display: block; width: 100%; max-height: 480px; border: 0; background: #fff; color-scheme: light; }
 pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
-.tag table { border-spacing: 0; font-size: 14px; }
+.tag table { border-spacing: 0; font-size: var(--small); }
 .tag th, .tag td { padding: 5px 24px 5px 0; text-align: left; vertical-align: baseline; }
 .tag th { font-weight: 450; }
 .tag td { color: var(--soft); }
@@ -319,9 +328,9 @@ pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
 .server { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 7fr); overflow: auto; }
 .server > article { padding: 20px 48px 32px; }
 .server > article > * { max-width: 560px; }
-.server h1 { font-size: 30px; font-weight: 700; letter-spacing: -.01em; }
-.server .note { margin-top: 8px; color: var(--soft); font-size: 16px; }
-.server h2 { font-size: 18px; font-weight: 600; }
+.server h1 { font-size: 1.875rem; font-weight: 700; letter-spacing: -.01em; }
+.server .note { margin-top: 8px; color: var(--soft); font-size: 1rem; }
+.server h2 { font-size: 1.125rem; font-weight: 600; }
 .server article h2 { margin: 40px 0 4px; }
 .server article h2 ~ button { margin: 12px 0; }
 .server article p .link { margin: 0 0 0 16px; }
@@ -329,46 +338,72 @@ pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
 .problems li { margin: 14px 0; }
 .activity { min-height: 0; overflow: auto; margin: 0 16px 16px 0; padding: 24px 28px; border-radius: var(--round-large); background: var(--side); }
 .activity header { display: flex; justify-content: space-between; margin-bottom: 16px; }
-.activity li { display: flex; gap: 14px; margin-bottom: 12px; font-size: 14px; }
+.activity li { display: flex; gap: 14px; margin-bottom: 12px; font-size: var(--small); }
 .activity li > div { min-width: 0; }
 .activity time { flex: none; color: var(--soft); font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------ dialogs */
 
 dialog {
-  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 48px); margin: 92px auto auto; padding: 0; overflow: auto;
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 116px); margin: 92px auto auto; padding: 0; overflow: auto;
   border: 0; border-radius: var(--round); background: var(--panel); color: var(--ink); box-shadow: 0 20px 60px #0005;
 }
 dialog::backdrop { background: rgb(20 20 20 / 40%); }
 dialog form { display: grid; gap: 16px; padding: 28px; }
-dialog h2 { font-size: 21px; font-weight: 700; overflow-wrap: anywhere; }
+dialog h2:focus-visible { outline: none; } /* it cannot be used, only read from */
+dialog h2 { font-size: 1.3125rem; font-weight: 700; overflow-wrap: anywhere; }
 dialog p { color: var(--soft); overflow-wrap: anywhere; }
 dialog p.problem { color: var(--bad); }
+dialog fieldset { display: grid; gap: 14px; margin: 0; padding: 0; border: 0; }
+dialog fieldset + fieldset { margin-top: 12px; }
+dialog legend { margin-bottom: 10px; padding: 0; color: var(--soft); font-weight: 600; }
+.setting { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.setting > input, .setting > p { grid-column: 1 / -1; }
+.setting > p { font-size: var(--small); }
+.setting > input[type='number'] { width: 7rem; }
 dialog label { display: grid; gap: 4px; font-weight: 600; }
 dialog label :is(input, select) { font-weight: 450; }
 dialog label.check { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; font-weight: 450; }
 dialog input[type='checkbox'] { accent-color: var(--leaf); }
-dialog form > footer { display: flex; justify-content: flex-end; gap: 12px; }
+/* Always in sight, however long the rest is */
+dialog form > footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 12px; margin: -12px 0 -28px; padding: 12px 0 28px; background: var(--panel); }
 dialog form > footer button { font-weight: 600; }
-.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
+.kinds { grid-template-columns: 1fr 1fr; gap: 8px; }
 .kinds label { gap: 0; align-content: start; padding: 9px 13px; border: 1px solid var(--line); border-radius: var(--round-small); cursor: pointer; }
 .kinds label:has(:checked) { border-color: var(--leaf); background: var(--pick); }
 .kinds label:has(:focus-visible) { outline: 2px solid var(--leaf); outline-offset: 2px; }
 .kinds input { position: absolute; opacity: 0; }
-.kinds span { color: var(--soft); font-size: 14px; font-weight: 450; }
+.kinds span { color: var(--soft); font-size: var(--small); font-weight: 450; }
 .where { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
 .finder { width: min(620px, calc(100vw - 24px)); }
 .finder[open] { display: flex; flex-direction: column; }
 .finder header { display: flex; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-.finder header input { border: 0; background: none; outline: none; font-size: 18px; }
+.finder header input { border: 0; background: none; outline: none; font-size: 1.125rem; }
 #found { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 12px; }
-#found h3 { padding: 10px 8px 4px; color: var(--soft); font-size: 14px; font-weight: 600; }
+#found h3 { padding: 10px 8px 4px; color: var(--soft); font-size: var(--small); font-weight: 600; }
 #found p { padding: 12px 8px; }
 #found [role='option'] { display: flex; justify-content: space-between; gap: 24px; padding: 8px; border-radius: var(--round-small); cursor: pointer; }
 #found [role='option']:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 #found [aria-selected='true'] { background: var(--pick); }
 #found strong { flex: none; max-width: 70%; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 #found span { overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
+
+/* ------------------------------------------------------------ touch */
+
+/* Any: a tablet with a trackpad is still touched */
+@media (any-pointer: coarse) {
+  button:not(.link, .edge), summary, .tab, .toolbar a, dialog label.check, #found [role='option'] { min-height: 44px; }
+  .icon-button { min-width: 44px; }
+  dialog label.check, #found [role='option'] { align-items: center; }
+  .row .menu summary { padding: 11px 12px; }
+  .edge[data-side='tabs'] { height: 24px; }
+  .edge[data-side='sideBar'] { width: 24px; }
+  /* The size of text that someone chose for the whole device. Of Apple's browsers, only those on a Mac do not get
+     here, where it would be too small. */
+  @supports (font: -apple-system-body) {
+    html { font: -apple-system-body; }
+  }
+}
 
 /* ------------------------------------------------------------ narrow */
 
@@ -377,7 +412,6 @@ dialog form > footer button { font-weight: 600; }
   .app > .sidebar { position: fixed; z-index: 10; inset: 56px 0 0; width: auto; background: var(--side); }
   /* They are in the search box and the settings. What is on can be turned off here. */
   .top > .icon-button:not(:first-child, [aria-pressed='true']) { display: none; }
-  .row .entry, [aria-label='Tags'] .entry { padding-block: 10px; }
   .prose .cm-content { padding-inline: 20px !important; }
   .mode[aria-pressed='true'] { padding-right: 6px; }
   [data-layout='page'] .page { padding: 0; }

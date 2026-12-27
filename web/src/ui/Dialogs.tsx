@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { getCommand } from '../core/commands';
 import { find, type Found } from '../core/find';
 import { NEW_KINDS, newEntry } from '../core/newFile';
 import { joinPath, parentOf, stem } from '../core/paths';
-import { isColours } from '../core/settings';
+import { DEFAULT_SETTINGS, isColours, isLineLength, LINE_LENGTH } from '../core/settings';
 import type { Dialog, Workspace } from '../core/workspace';
 import { useStore } from './useStore';
 
@@ -172,45 +172,136 @@ function DeleteDialog({ workspace, dialog }: { workspace: Workspace; dialog: Ext
 
 function SettingsDialog({ workspace }: { workspace: Workspace }) {
   const { settings } = workspace;
-  const { deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize } = useStore(settings);
+  const {
+    deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize, interfaceFont, editorFont, lineLength,
+  } = useStore(settings);
   return (
     <Modal workspace={workspace} title="Settings">
       <form method="dialog" onSubmit={() => { workspace.closeDialog(); }}>
-        <h2>Settings</h2>
-        <label className="check">
-          <input type="checkbox" checked={focus} onChange={() => { workspace.toggleFocus(); }} />
-          Focus on the paragraph with the cursor, and dim the others
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={maximize} onChange={() => { workspace.toggleMaximize(); }} />
-          Maximize the editing area. Point at the top or left edge for tabs and files
-        </label>
-        <label>
-          Colours
-          <select
-            value={colours}
-            onChange={({ target: { value } }) => { if (isColours(value)) settings.update({ colours: value }); }}
-          >
-            <option value="system">Same as this computer</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={typeWithAt} onChange={({ target }) => { settings.update({ typeWithAt: target.checked }); }} />
-          Typing @ writes ◊, and @@ writes @
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={closeBrackets} onChange={({ target }) => { settings.update({ closeBrackets: target.checked }); }} />
-          Typing an opening brace or bracket also types the closing one
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={deleteOutput} onChange={({ target }) => { settings.update({ deleteOutput: target.checked }); }} />
-          Renaming or deleting a source also deletes the file rendered from it
-        </label>
+        {/* So that a key pressed by mistake does not change the first setting */}
+        <h2 tabIndex={-1} data-first>Settings</h2>
+        <fieldset>
+          <legend>Editor</legend>
+          <FontSetting
+            value={editorFont} usual={DEFAULT_SETTINGS.editorFont}
+            onChange={(value) => { settings.update({ editorFont: value }); }}
+          />
+          <LineLengthSetting value={lineLength} onChange={(value) => { settings.update({ lineLength: value }); }} />
+          <label className="check">
+            <input type="checkbox" checked={focus} onChange={() => { workspace.toggleFocus(); }} />
+            Focus on the paragraph with the cursor, and dim the others
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={maximize} onChange={() => { workspace.toggleMaximize(); }} />
+            Maximize the editing area. Point at the top or left edge for tabs and files
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={typeWithAt} onChange={({ target }) => { settings.update({ typeWithAt: target.checked }); }} />
+            Typing @ writes ◊, and @@ writes @
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={closeBrackets} onChange={({ target }) => { settings.update({ closeBrackets: target.checked }); }} />
+            Typing an opening brace or bracket also types the closing one
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Interface</legend>
+          <FontSetting
+            value={interfaceFont} usual={DEFAULT_SETTINGS.interfaceFont}
+            onChange={(value) => { settings.update({ interfaceFont: value }); }}
+          />
+          <label>
+            Colours
+            <select
+              value={colours}
+              onChange={({ target: { value } }) => { if (isColours(value)) settings.update({ colours: value }); }}
+            >
+              <option value="system">Same as this computer</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Files</legend>
+          <label className="check">
+            <input type="checkbox" checked={deleteOutput} onChange={({ target }) => { settings.update({ deleteOutput: target.checked }); }} />
+            Renaming or deleting a source also deletes the file rendered from it
+          </label>
+        </fieldset>
         <footer><button type="submit" className="primary">Done</button></footer>
       </form>
     </Modal>
+  );
+}
+
+/** A setting that is typed in, and its way back. */
+function Setting<T>({ label, value, usual, onChange, children }: {
+  label: string;
+  value: T;
+  usual: T;
+  onChange: (value: T) => void;
+  children: (id: string) => ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="setting">
+      <label htmlFor={id}>{label}</label>
+      {value !== usual && (
+        <button
+          type="button" className="link" aria-label={`Reset ${label.toLowerCase()}`}
+          onClick={() => {
+            onChange(usual);
+            document.getElementById(id)?.focus(); // this button goes away
+          }}
+        >
+          Reset
+        </button>
+      )}
+      {children(id)}
+    </div>
+  );
+}
+
+function FontSetting({ value, usual, onChange }: {
+  value: string;
+  usual: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Setting label="Font" value={value} usual={usual} onChange={onChange}>
+      {(id) => (
+        <>
+          <input
+            id={id} aria-describedby={`${id} hint`} value={value} placeholder={usual} spellCheck={false} autoComplete="off"
+            onChange={({ target }) => { onChange(target.value); }}
+          />
+          <p id={`${id} hint`}>The first one that this computer has is used</p>
+        </>
+      )}
+    </Setting>
+  );
+}
+
+function LineLengthSetting({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  /** What is typed, while it is: on the way to "100" there is a "10", which nobody wants to see used. */
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <Setting
+      label="Characters in a line" value={value} usual={DEFAULT_SETTINGS.lineLength}
+      onChange={(next) => { setTyped(null); onChange(next); }}
+    >
+      {(id) => (
+        <input
+          id={id} type="number" {...LINE_LENGTH} value={typed ?? value}
+          onChange={({ target }) => {
+            setTyped(target.value);
+            if (isLineLength(target.valueAsNumber)) onChange(target.valueAsNumber);
+          }}
+          onBlur={() => { setTyped(null); }}
+        />
+      )}
+    </Setting>
   );
 }
 

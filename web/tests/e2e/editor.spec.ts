@@ -71,6 +71,10 @@ class App {
     return this.page.getByRole('group', { name: 'View' }).getByRole('button', { name });
   }
 
+  async openSettings() {
+    await this.page.getByRole('button', { name: 'Settings' }).click();
+  }
+
   /** Something in the menu of the whole project. */
   async project(action: string) {
     await this.page.getByLabel(/: the whole project$/).click();
@@ -86,8 +90,13 @@ class App {
     await this.editor.getByText(text, { exact: true }).nth(nth).click();
   }
 
+  actions(name: string): Locator {
+    return this.files.getByLabel(`Actions for ${name}`);
+  }
+
   async action(name: string, action: string) {
-    await this.files.getByLabel(`Actions for ${name}`).click();
+    await this.file(name).hover();
+    await this.actions(name).click();
     await this.files.getByRole('button', { name: action }).click();
   }
 
@@ -494,6 +503,25 @@ test('says why a name does not work, and lets you try again', async ({ app }) =>
   await expect(name).toHaveCount(0);
 });
 
+test('offers what to do with a file without opening it', async ({ app, server }) => {
+  await app.open('index.html.pm');
+  const actions = app.actions('features.html.pm');
+  await expect(actions).toBeHidden();
+  await app.action('features.html.pm', 'Delete');
+  await app.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(app.file('features.html.pm')).toHaveCount(0);
+  await expect(access(join(server.root, 'features.html.pm'))).rejects.toThrow();
+  await expect(app.tab('features.html.pm')).toHaveCount(0);
+  await expect(app.tab('index.html.pm')).toHaveAttribute('aria-pressed', 'true');
+
+  // The same without a mouse
+  const other = app.actions('pollen.rkt');
+  await app.page.mouse.move(700, 500);
+  await expect(other).toBeHidden();
+  await app.file('pollen.rkt').focus();
+  await expect(other).toBeVisible();
+});
+
 test('deletes after asking', async ({ app, server }) => {
   const path = join(server.root, 'index.html.pm');
   const dialog = app.page.getByRole('dialog', { name: 'Confirm deletion' });
@@ -513,13 +541,13 @@ test('deletes after asking', async ({ app, server }) => {
 
 test('remembers settings', async ({ app, server }) => {
   const setting = app.page.getByRole('checkbox', { name: /deletes the file rendered from it/ });
-  await app.page.getByRole('button', { name: 'Settings' }).click();
+  await app.openSettings();
   await expect(setting).toBeChecked();
   await setting.uncheck();
   await app.page.getByLabel('Colours').selectOption('Dark');
   await app.page.reload();
   await expect(app.page.locator('html')).toHaveCSS('color-scheme', 'dark');
-  await app.page.getByRole('button', { name: 'Settings' }).click();
+  await app.openSettings();
   await expect(setting).not.toBeChecked();
   await app.page.getByRole('button', { name: 'Done' }).click();
   await app.openBeside('index.html.pm');
@@ -528,6 +556,43 @@ test('remembers settings', async ({ app, server }) => {
   await app.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(app.editor).toHaveCount(0);
   await access(join(server.root, 'index.html'));
+});
+
+test('sets the fonts and the length of lines', async ({ app, server }) => {
+  const line = 'Eighty characters, as many people wrap their text by hand, have to fit in a line';
+  await writeFile(join(server.root, 'wrapped.html.pm'), `#lang pollen\n\n${line}\n`);
+  await app.page.reload();
+  await app.open('wrapped.html.pm');
+  const text = app.editor.locator('.cm-line', { hasText: 'Eighty' });
+  const rows = () => text.evaluate((element) => Math.round(element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight)));
+  await expect.poll(rows).toBe(1);
+  await app.page.setViewportSize({ width: 1440, height: 800 });
+  await app.view('Side by side').click();
+  await expect(app.output).toBeVisible();
+  await expect.poll(rows).toBe(1);
+  await app.view('Side by side').click();
+
+  await app.openSettings();
+  const editor = app.page.getByRole('group', { name: 'Editor', exact: true });
+  const font = editor.getByRole('textbox', { name: 'Font', exact: true });
+  const lineLength = editor.getByLabel('Characters in a line', { exact: true });
+  await lineLength.fill('79');
+  await expect.poll(rows).toBe(2);
+  await lineLength.fill('9'); // on the way to 90
+  await expect.poll(rows).toBe(2);
+  await font.fill('iA Writer Mono');
+  await expect(text).toHaveCSS('font-family', /^"?iA Writer Mono"?, "?IBM Plex Mono/);
+  const others = app.page.getByRole('group', { name: 'Interface' });
+  await others.getByRole('textbox', { name: 'Font', exact: true }).fill('No such font, Schibsted Grotesk');
+  await expect(app.page.locator('body')).toHaveCSS('font-family', /^"?No such font"?, "?Schibsted Grotesk Variable/);
+
+  await app.page.reload();
+  await app.openSettings();
+  await expect(font).toHaveValue('iA Writer Mono');
+  for (const name of ['font', 'characters in a line']) await editor.getByRole('button', { name: `Reset ${name}`, exact: true }).click();
+  await others.getByRole('button', { name: 'Reset font' }).click();
+  await expect(app.page.getByRole('button', { name: /^Reset/ })).toHaveCount(0);
+  await expect(font).toHaveValue(/^IBM Plex Mono, iA Writer Mono/);
 });
 
 test('follows changes made by other programs', async ({ app, server }) => {

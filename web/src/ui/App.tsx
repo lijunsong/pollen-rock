@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { commandForKey } from '../core/commands';
+import { DEFAULT_SETTINGS, fontFamily, type Settings } from '../core/settings';
 import { isMaximized, shownLayout, showsSideBar, type Screen, type Workspace } from '../core/workspace';
 import { isMac } from './controls';
 import { Dialogs } from './Dialogs';
@@ -19,7 +20,7 @@ export function App({ workspace }: { workspace: Workspace }) {
   const { screen, notice } = state;
   const app = useCalm(workspace);
   const settings = useStore(workspace.settings);
-  const { colours } = settings;
+  useAppearance(settings);
   const hasEdges = isMaximized(state, settings);
 
   useEffect(() => {
@@ -44,11 +45,6 @@ export function App({ workspace }: { workspace: Workspace }) {
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, [workspace]);
-
-  useEffect(() => {
-    if (colours === 'system') delete document.documentElement.dataset['colours'];
-    else document.documentElement.dataset['colours'] = colours;
-  }, [colours]);
 
   useEffect(() => {
     const narrow = matchMedia(NARROW);
@@ -88,6 +84,17 @@ function Main({ workspace, screen }: { workspace: Workspace; screen: Screen }) {
     default:
       return screen satisfies never;
   }
+}
+
+/** Gives the style sheet what someone chose. Before the first paint, so that nothing is seen to change. */
+function useAppearance({ colours, interfaceFont, editorFont, lineLength }: Settings) {
+  useLayoutEffect(() => {
+    const { dataset, style } = document.documentElement;
+    dataset['colours'] = colours;
+    style.setProperty('--text', fontFamily(interfaceFont, DEFAULT_SETTINGS.interfaceFont));
+    style.setProperty('--code', fontFamily(editorFont, DEFAULT_SETTINGS.editorFont));
+    style.setProperty('--line-length', String(lineLength));
+  }, [colours, interfaceFont, editorFont, lineLength]);
 }
 
 /** What steps back while someone types, and comes back when they reach for it. */

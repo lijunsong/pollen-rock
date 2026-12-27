@@ -4,9 +4,11 @@ import { HttpApi } from './core/api';
 import { storedSettings } from './core/settings';
 import { Workspace } from './core/workspace';
 import { App } from './ui/App';
-import '@fontsource-variable/fira-code/wght.css';
+import '@fontsource-variable/ibm-plex-sans/wght.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/600.css';
+import '@fontsource/ia-writer-mono/400.css';
+import '@fontsource/ia-writer-mono/600.css';
 import '@fontsource-variable/schibsted-grotesk/wght.css';
 import './ui/styles.css';
 

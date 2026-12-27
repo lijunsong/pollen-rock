@@ -290,8 +290,10 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
 - What is not text goes away. The side bar makes room when a page is shown, and the
   controls fade while someone types. They come back when someone reaches for them, with
   the mouse where they are or with a shortcut, and not whenever the mouse moves.
-- Text keeps its lines. Its column is as wide beside a page as it is alone, and only
-  slides, so that showing the page does not move the words someone is reading.
+- Text keeps its lines. Many people wrap theirs by hand, and in a narrower column each
+  of those lines breaks twice. So the width is a number of characters, 80 unless someone
+  sets another, and not of pixels. Beside a page the column is as wide as alone, and only
+  slides: the page gets the rest of the window, but no less than two fifths of it.
 - Two more things can go, each on its own, and both are remembered. "Focus on
   paragraph" dims the text around the cursor. "Maximize editing area" takes the side
   bar and the tabs away. They come in front of the text when the mouse goes to the edge
@@ -338,6 +340,15 @@ What we tried, and why it is gone:
   under "A page looks wrong or out of date", not "cache management".
 - Choosing beats remembering. While someone writes a command, offer the ways and
   values they have used before, not a signature to fill in.
+- The interface and the editor each have a font in Settings, which is a list of names, as
+  in CSS and in VS Code. We do not check that they exist: the first that does is used, and
+  the usual ones come after them. The editor brings a second one of each, for those who
+  prefer it. All source text has the editor's font, also code, and
+  the pieces of it that the interface shows.
+- There is no setting for the size of text. Browsers have one, and remember how far each
+  site is zoomed. So sizes are relative to the browser's (`rem`), and never in pixels. On
+  an iPad or iPhone they follow the size chosen for the whole device, and wherever there
+  is a touch screen, files, tabs and buttons are at least 44 pixels high.
 - What is rarely needed, such as colours, is in Settings and not in the way. The
   server is mentioned only when it is not running, and saving only when it failed.
 - Output files are not in the side bar while their source is there. Nobody edits them.

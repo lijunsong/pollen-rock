@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { listing, type Listed, type Section } from '../core/listing';
 import { nameParts } from '../core/paths';
 import type { Workspace } from '../core/workspace';
@@ -42,7 +42,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
 }
 
 function Directory({ workspace, path }: { workspace: Workspace; path: string }) {
-  const { directories, expanded, collapsed } = useStore(workspace.state);
+  const { directories, expanded, collapsed, document, selected } = useStore(workspace.state);
   const { kind, index } = useStore(workspace.library.state);
   const entries = directories.get(path);
   const listed = useMemo(() => entries && listing(path, entries, index), [path, entries, index]);
@@ -54,7 +54,10 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
     <ul>
       {files.map((entry) => (
         <li key={entry.path}>
-          <Row workspace={workspace} entry={entry} />
+          <Row
+            workspace={workspace} entry={entry} isOpen={expanded.has(entry.path)}
+            isCurrent={document?.path === entry.path} isSelected={selected?.path === entry.path}
+          />
           {entry.kind === 'directory' && expanded.has(entry.path) && <Directory workspace={workspace} path={entry.path} />}
         </li>
       ))}
@@ -74,15 +77,20 @@ function Directory({ workspace, path }: { workspace: Workspace; path: string }) 
   return <>{section('sources', 'Source files', sources)}{section('others', 'Other files', others)}</>;
 }
 
-function Row({ workspace, entry: { path, kind, name } }: { workspace: Workspace; entry: Listed }) {
-  const { expanded, document, selected } = useStore(workspace.state);
+/** Drawn again only when something about it changes: there can be hundreds. */
+const Row = memo(function Row({ workspace, entry: { path, kind, name }, isOpen, isCurrent, isSelected }: {
+  workspace: Workspace;
+  entry: Listed;
+  isOpen: boolean;
+  isCurrent: boolean;
+  isSelected: boolean;
+}) {
   const isDirectory = kind === 'directory';
-  const isSelected = selected?.path === path;
-  const isOpen = expanded.has(path);
   const drop = useDrop(workspace, path);
   const [stem, extension] = isDirectory ? [name, ''] : nameParts(name);
   return (
-    <div className="row" data-selected={isSelected} {...(isDirectory && drop)}>
+    // Whatever someone does here is about this entry, also when they open the menu
+    <div className="row" data-selected={isSelected} onClick={() => { workspace.select({ path, kind }); }} {...(isDirectory && drop)}>
       <button
         type="button"
         className="entry"
@@ -94,20 +102,23 @@ function Row({ workspace, entry: { path, kind, name } }: { workspace: Workspace;
         title={path}
         aria-label={name}
         aria-expanded={isDirectory ? isOpen : undefined}
-        aria-current={!isDirectory && document?.path === path ? 'page' : undefined}
+        aria-current={!isDirectory && isCurrent ? 'page' : undefined}
         onClick={() => void (isDirectory ? workspace.toggleDirectory(path) : workspace.open(path))}
       >
         {isDirectory && <Icon name="more" />}
         <span className="stem">{stem}<span className="extension">{extension}</span></span>
       </button>
-      {isSelected && (
-        <Menu label={`Actions for ${name}`} summary="⋯">
-          <CommandButton id="entry.move" workspace={workspace} />
-          <CommandButton id="entry.duplicate" workspace={workspace} />
-          <CommandButton id="entry.create" workspace={workspace} label="New file here" />
-          <CommandButton id="entry.delete" workspace={workspace} />
-        </Menu>
-      )}
+      {/* The commands are about what is selected, so there is nothing to show before */}
+      <Menu label={`Actions for ${name}`} summary="⋯">
+        {isSelected && (
+          <>
+            <CommandButton id="entry.move" workspace={workspace} />
+            <CommandButton id="entry.duplicate" workspace={workspace} />
+            <CommandButton id="entry.create" workspace={workspace} label="New file here" />
+            <CommandButton id="entry.delete" workspace={workspace} />
+          </>
+        )}
+      </Menu>
     </div>
   );
-}
+});
