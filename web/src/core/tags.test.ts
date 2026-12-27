@@ -168,6 +168,12 @@ describe('help while typing', () => {
     expect(help('◊code[#:start "|"]{a}')?.about).toEqual({ name: '#:start', optional: true, distinct: 2, uses: 3 });
   });
 
+  it('leaves out blank values, which would be rows without a word', async () => {
+    api.files.set('sicp/e.html.pm', '◊code[#:start ""]{5.scm} ◊code[#:start " "]{6.scm}');
+    await library.load();
+    expect(labels('◊code[#:start "|"]{a}')).toEqual([';; x', ';; y']);
+  });
+
   it('offers file names, but no prose', () => {
     expect(labels('◊code{1|}')).toEqual(['1.scm']);
     expect(labels('◊link["x"]{lon|}', 'a.html.pm')).toBeUndefined();

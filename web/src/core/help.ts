@@ -100,6 +100,7 @@ function argumentHelp(text: string, selected: Span, { commandChar, index, path }
       .filter(({ kind }) => kind === argument.kind)
       .sort((a, b) => Number(isSelected && b.source === current) - Number(isSelected && a.source === current));
     const suggestions = values
+      .filter(({ source }) => source.trim() !== '') // a row without a word in it
       .filter(({ source }) => isSelected || (source !== current && source.includes(text.slice(argument.span.from, selected.from))))
       .slice(0, MOST_ROWS)
       .map(({ source, count, here }): Suggestion =>

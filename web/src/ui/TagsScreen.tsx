@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { DocumentPreviewResult, Value } from '../protocol/messages';
 import { DraftRunner } from '../core/draft';
 import { EXAMPLE, onlyExample, withBase } from '../core/page';
@@ -95,6 +95,7 @@ function TagDetails({ tag, index, workspace }: { tag: Tag; index: TagIndex; work
   const [attempt, setAttempt] = useState<{ source: string; use: Use | undefined }>({
     source: first?.source ?? `${commandChar}${name}{}`, use: first,
   });
+  const field = useRef<HTMLTextAreaElement>(null);
   const files = new Set(uses.map(({ path }) => path)).size;
   return (
     <article className="tag">
@@ -111,7 +112,7 @@ function TagDetails({ tag, index, workspace }: { tag: Tag; index: TagIndex; work
         <h2><label htmlFor="attempt">Try it</label></h2>
         <Choice label="How to show results" options={VIEWS} value={view} onChange={setView} />
       </div>
-      <Attempt attempt={attempt} setAttempt={setAttempt} view={view} path={pathOf(attempt.use)} workspace={workspace} />
+      <Attempt field={field} attempt={attempt} setAttempt={setAttempt} view={view} path={pathOf(attempt.use)} workspace={workspace} />
 
       {forms.length > 0 && <h2>{forms.length === 1 ? 'The way you have written it' : `The ${words(forms.length)} ways you have written it`}</h2>}
       {forms.map(({ key, uses: { length: times }, example }) => (
@@ -126,7 +127,17 @@ function TagDetails({ tag, index, workspace }: { tag: Tag; index: TagIndex; work
               >
                 {nameOf(example.path)}
               </button>
-              <button type="button" className="link" onClick={() => { setAttempt({ source: example.source, use: example }); }}>Try this</button>
+              {example.source !== attempt.source && (
+                <button
+                  type="button" className="link"
+                  onClick={() => {
+                    setAttempt({ source: example.source, use: example });
+                    field.current?.focus(); // which may be out of sight
+                  }}
+                >
+                  Try this
+                </button>
+              )}
             </p>
           </div>
           <DraftResult source={example.source} view={view} path={pathOf(example)} workspace={workspace} />
@@ -164,7 +175,8 @@ const Given = memo(function Given({ tag }: { tag: Tag }) {
                 <td>
                   {values.slice(0, 4).map(({ source, count: times }) => (
                     <span key={source} className="value">
-                      <code className="pr-string">{shorten(source)}</code>{times > 1 && ` ${times.toLocaleString()}`}
+                      {source.trim() === '' ? <em>empty</em> : <code className="pr-string">{shorten(source)}</code>}
+                      {times > 1 && ` ×${times.toLocaleString()}`}
                     </span>
                   ))}
                   {values.length > 4 && `and ${count(values.length - 4, 'other')}`}
@@ -201,7 +213,8 @@ function useDraft(workspace: Workspace, path: string | undefined, source: string
   return useStore(runner.state)?.result ?? null;
 }
 
-function Attempt({ attempt, setAttempt, view, path, workspace }: {
+function Attempt({ field, attempt, setAttempt, view, path, workspace }: {
+  field: RefObject<HTMLTextAreaElement | null>;
   attempt: { source: string; use: Use | undefined };
   setAttempt: (attempt: { source: string; use: Use | undefined }) => void;
   view: View;
@@ -211,7 +224,7 @@ function Attempt({ attempt, setAttempt, view, path, workspace }: {
   return (
     <div className="example">
       <textarea
-        id="attempt" spellCheck={false} rows={Math.min(12, Math.max(3, attempt.source.split('\n').length + 1))}
+        ref={field} id="attempt" spellCheck={false} rows={Math.min(12, Math.max(3, attempt.source.split('\n').length + 1))}
         value={attempt.source} onChange={(event) => { setAttempt({ ...attempt, source: event.target.value }); }}
       />
       <DraftResult source={attempt.source} view={view} path={path} workspace={workspace} />
@@ -231,9 +244,19 @@ const DraftResult = memo(function DraftResult({ source, view, path, workspace }:
   if (!result) return <p className="result" role="status">Running…</p>;
   const { value, html, error } = result;
   if (!value || html === null) return <pre className="result problem" role="alert">{error}</pre>;
+  if (view === 'html' && isNothing(value)) return <Nothing />;
   if (view !== 'page') return <pre className="result"><code>{describe(value, view)}</code></pre>;
   return <ExampleFrame html={onlyExample(withBase(html, path))} />;
 });
+
+/** A page can take a command out of its text, such as to show it in a heading. */
+function Nothing() {
+  return <p className="result">Shows nothing where it is written.</p>;
+}
+
+function isNothing(value: Value): boolean {
+  return value.kind === 'void' || (value.kind === 'list' && value.items.length === 0);
+}
 
 function describe(value: Value, view: 'html' | 'xexpr'): string {
   return (view === 'html' && toHtml(value)) || formatValue(value);
@@ -243,15 +266,17 @@ function describe(value: Value, view: 'html' | 'xexpr'): string {
 function ExampleFrame({ html }: { html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(48);
+  const [visible, setVisible] = useState(true);
   const observer = useRef<ResizeObserver>(undefined);
   useEffect(() => () => { observer.current?.disconnect(); }, []);
-  return (
+  const result = (
     <iframe
       ref={frame}
       className="result"
       title="Result"
       srcDoc={html}
-      style={{ height }}
+      // Still laid out when there is nothing to see, since a script or an image may change that
+      style={{ height: visible ? height : 0 }}
       onLoad={() => {
         const example = frame.current?.contentDocument?.querySelector(EXAMPLE);
         if (!example) return;
@@ -260,9 +285,15 @@ function ExampleFrame({ html }: { html: string }) {
           for (const node of [...parent.childNodes]) if (node.nodeType === Node.TEXT_NODE) node.remove();
         }
         observer.current?.disconnect();
-        observer.current = new ResizeObserver(() => { setHeight(Math.max(24, Math.ceil(example.scrollHeight))); });
+        const contents = example.ownerDocument.createRange();
+        contents.selectNodeContents(example);
+        observer.current = new ResizeObserver(() => {
+          setHeight(Math.max(24, Math.ceil(example.scrollHeight)));
+          setVisible(contents.getBoundingClientRect().height > 0); // not so for a <title>, or no element at all
+        });
         observer.current.observe(example);
       }}
     />
   );
+  return <div>{!visible && <Nothing />}{result}</div>;
 }

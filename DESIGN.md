@@ -331,7 +331,11 @@ source would give a changed result. "Plain text" shows the same text plainly.
 - On the Tags screen, a source and its result are side by side. Seeing the
   results as HTML or X-expression is one switch for all of them, so that they can be
   compared.
-- Label arguments where they are, with the values really used.
+- Label arguments where they are, with the values really used. A value looks like code
+  and how often it occurs like a count (`×12`), or a number next to a number cannot be
+  told apart. A blank value is called "empty".
+- Offer an action only where it changes something, and say so when a result has nothing
+  to see: many projects move `◊title` or `◊tags` from the text to a heading.
 - Surfaces differ by a little colour, not by borders and boxes. Line numbers are
   quiet. What frames the content must not compete with it.
 - Yellow means one thing: the command at hand, its result, and the value being
