@@ -408,6 +408,8 @@ describe('project.sync', () => {
     expect(first).toMatchObject({ complete: true, server: { project: expect.any(String) as string } });
     expect(await ask(first.token)).toEqual({ token: first.token, complete: false });
     await writeFile(join(server.root, 'missed.txt'), '');
+    // What the server has not noticed yet would follow the first event
+    await until({ directories: [''] }, ({ directories }) => directories.get('')?.has('missed.txt'));
     expect(await ask(first.token)).toEqual({ token: expect.any(String) as string, complete: false, directories: { '': { 'missed.txt': 'file' } } });
     expect((await ask('of another server')).complete).toBe(true);
   });

@@ -75,8 +75,12 @@ another one.
 ## Protocol
 
 `protocol/schema.json` comes first: change it, run `npm run generate`, then
-change both sides. Never edit `types.gen.ts`. `document.build` ends with exactly
-one `done` or `error`, whatever happens. Use `rpc/stream.rkt` for new streams.
+change both sides. Never edit `types.gen.ts`.
+
+- What changes by itself is a part of the state in `rpc/sync.rkt`, not a new stream.
+- What is sent must not grow with the project. Measure it: `node web/scripts/bench.mjs`.
+- What the server keeps in memory is kept with what it was made of (a version or a
+  stamp), and compared before use. Never write such things into the project.
 
 ## Testing
 
@@ -99,7 +103,7 @@ This server edits files and runs code on the user's machine.
   Functions that take a path have `project-path/c` in their contract.
 - Never overwrite or delete a user's file silently. Writes name the version they
   started from, moves refuse to replace, and deleting asks first, because it is
-  permanent. Anything that changes files takes `project-lock` in `rpc/files.rkt`.
+  permanent. Anything that changes files goes through `exclusively` in `rpc/lock.rkt`.
 - The project's code runs only in processes of its own (`rpc/process.rkt`), within
   limits on time and memory, and only when
   - a document is opened or saved, or a file it depends on changes;

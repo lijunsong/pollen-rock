@@ -17,10 +17,15 @@ editor in `editor/` and the `/rest` API. The goals, in order:
     protocol/schema.json      every message; the only definition of the protocol
     pollen-rock/guard.rkt     decides which requests are allowed at all
     pollen-rock/rpc/          the server side
+      sync.rkt                  project.sync: tells each client what is new to it
+      watch.rkt                 what the project looks like now, whoever changes it
+      source.rkt                what one file says about tags
+      index.rkt                 the tags of the whole project
       files.rkt                 reads and changes files and directories
-      watch.rkt                 project.watch: reports changes to files
-      project.rkt               the whole project: its sources, cleaning, rendering; restarting
-      build.rkt                 document.build: runs the worker, forwards its events
+      lock.rkt                  one change at a time
+      project.rkt               the whole project: finding, cleaning, rendering; restarting
+      build.rkt                 runs the documents that clients show, keeps what came of it
+      compress.rkt              gzip, also for a stream
       preview.rkt               document.preview: asks the previewer
       process.rkt               starts and stops the processes that run the project's code
       trace/                    what runs in them
@@ -28,29 +33,80 @@ editor in `editor/` and the `/rest` API. The goals, in order:
         previewer.rkt             renders text that is not saved; stays warm
         renderer.rkt              renders the pages of the project, one by one
         run.rkt                   what these three have in common, such as limits
+    pollen-rock/static.rkt    sends the editor and the pages, once
     web/src/protocol/         generated types, and validation of what arrives
     web/src/core/             all behaviour, without browser or React
       workspace.ts              what is open and shown; everything the user can change
-      tags.ts, library.ts       the index of tag functions and their uses
+      sync.ts, api.ts           what the server knows, over broken connections; its methods
+      document.ts               an open file: saving it, and what came of running it
+      tags.ts, library.ts       the tags, and the details of those that were asked for
       help.ts, draft.ts         what to suggest while typing, and running it
-      setup.ts, languages.ts    a project's settings, and what each file is written in
-      paths.ts, listing.ts      sources and their output files, and what the side bar lists
+      languages.ts, paths.ts    what each file is written in, and its output
       headings.ts               which tags make headings, which are bold while writing
     web/src/ui/               displays the state of core; little logic of its own
       motion.ts                 what glides and slides, besides the style sheet
     web/fixtures/site/        the Pollen project that the tests use
     web/tests/integration/    core and server together, against the real server
     web/tests/e2e/            the whole application, in Chromium, Firefox and WebKit
+    web/scripts/bench.mjs     what each step costs on a slow network, in bytes and time
 
 Lint rules keep React and browser globals out of `core/`.
 
 ## Protocol
 
-Each method is `POST /rpc/<method>` with a JSON body. Plain methods answer with
-one JSON object. Streaming methods answer with one object per line as soon as
-each is ready; empty lines are heartbeats. Closing the request cancels the work.
-`document.build` always ends with `done` or `error`; `project.watch` never ends by
-itself.
+The editor is used on phones, with connections that are slow and break, and on
+projects with tens of thousands of files. So what is sent must depend on what someone
+looks at, and never on the size of the project; and a broken connection must cost
+nothing but the time to make another.
+
+Each method is `POST /rpc/<method>` with a JSON body and answers with one JSON object.
+Only `project.sync` keeps on answering, with one object per line. Everything is
+compressed.
+
+**One stream for all that changes.** The client says in `project.sync` what it looks at:
+the directories that are unfolded and the documents that are open. The server answers with
+all that the client needs to know of these and of the project, as one *state*: entries,
+versions of files, settings, a line for each tag, builds, and the server's own. After that
+it sends only differences.
+
+- Each event has a token, which names the state that it leads to. The server remembers
+  the last 256 states. A client that comes back names the one it has and gets the
+  difference, whatever it missed. If the server does not know the token, the client gets
+  everything. So there is no list of events that could have a gap. A test makes random
+  changes and loses random answers, and compares each client with one that starts anew.
+- A client that looks at something else asks anew with its token. The old stream is ended
+  by the server, so that the connection can be used again.
+- The first event tells what is in memory, without looking at the files again. What has
+  changed since follows. Waiting for that made opening a folder slower than the network
+  did, in a project of 10,000 pages.
+- If nothing happens, the server sends an empty line every 10 seconds. After 25 seconds
+  of silence the client connects again: mobile connections die without a word.
+- Only pages that are visible keep a stream. A page that is hidden loses nothing by that.
+
+**Asking again must be harmless.** Methods that only read are tried again when the
+connection breaks. The others are not, except for saving. `file.write` sends what was
+replaced, not the file, and names the version that it was made from. If the answer to one
+got lost, the next is refused, and the client finds its own text on disk: that was not a
+conflict.
+
+**What the browser keeps.** The files of the editor have their hash in their names, and are
+never asked for again. All others have an `ETag`. The address of a page in the preview has
+its version, so it is loaded again only if it is different.
+
+**What this gave**, with 10,000 pages, a round trip of 150 ms and 1.6 Mbit/s
+(`node web/scripts/bench.mjs`). Before, the browser got all sources and found the tags itself.
+
+| | Before | Now |
+|---|---|---|
+| First visit, until the files are listed | 252 s, 48.7 MB | 1.9 s, 0.3 MB |
+| Another visit | 252 s, 48.7 MB | 0.4 s, 3 KB |
+| Unfolding a directory | 0.24 s, 5 KB | 0.23 s, 2 KB |
+| Coming back after a broken connection | 0.8 s, 293 KB | 0.3 s, 2 KB |
+| Someone else changes a file | 244 s, 46 MB | 2.3 s, less than 0.1 KB |
+| Saving after a word | 1.4 s, 36 KB | 1.5 s, 1.4 KB |
+
+What takes one round trip cannot be faster than that, and most of the time until something
+is saved is the pause of 0.8 seconds in typing.
 
 **Why JSON and not protobuf?** Strictness comes from the schema, not from the
 encoding. TypeScript types are generated from it, the client validates every
@@ -63,7 +119,6 @@ protobuf support, and its values map naturally to JSON.
 
 **Versions.** A file's version is the hash of its contents. `file.write` names
 the version it started from and is refused if the file has changed since.
-Modification times are not used because edits within one second look the same.
 Hashing is cheap: 0.05 ms per save of a 10 KB document, 4 ms for 1 MB. The editor
 saves 0.8 seconds after typing stops, and the build that follows takes about half
 a second, so that is the cost to watch.
@@ -75,30 +130,47 @@ editor asks first. Both can also delete the file rendered from a source
 trash: writing in Pollen is programming, and we expect people to keep their
 projects in git.
 
-**Watching.** `project.watch` compares the whole project with a second ago, every
-second. For 900 files that takes 5 ms, about 0.5% of a processor, and unlike the
-systems' own notifications it works the same everywhere.
+**Watching.** `watch.rkt` keeps one picture of the project for all clients: the state of each
+file, the names in each directory, and the index of tags. It is only in memory. Nothing is
+written to the project, where git would list it.
+
+- It is checked by looking at every file, once a second while someone is connected, and
+  less often if looking takes long: at most 5% of a processor. Asking for the state of
+  10,000 files takes 40 ms, and unlike the systems' own notifications it works the same
+  everywhere, and cannot miss anything.
+- A file is read again when its *stamp* differs: size, inode, and the times of its last
+  modification and of its last change, in nanoseconds. That last one cannot be set, so it also gives
+  away files that got an old time from `git`, `cp -p` or `touch`.
+- Some systems count time in large steps. A file that was read within 2.5 seconds of its last
+  change could change again without another stamp, so it is read again until it is older.
+- What was read is known by the hash of its contents. What was made of it is kept with
+  that, so it cannot be out of date.
+- After the server starts, or when many files change at once, clients see the files at once,
+  and the tags when all are read. With 10,000 pages that is after 0.5 and 7 seconds. Open
+  documents are read first. Files not read yet are listed in the picture (`unread`), so if
+  that look is interrupted, the next one goes on.
+
 Hidden files, `compiled` and `node_modules` are left out, and links to directories
-are not followed. The editor uses it to
-
-- keep the file tree up to date;
-- show a new version of the open file, keeping cursor and undo, unless there are
-  unsaved edits, which then conflict as usual;
-- run an open document again when something it uses changes: its `pollen.rkt`, what
-  that requires, a `template.*` above it, or a template that it names. This is read from the code. Files that
-  are read while a document runs, and those in `setup:cache-watchlist`, are not
-  noticed;
-- keep the index of tags up to date.
-
-It watches only while its page is visible, because browsers allow about six
-connections to a server, and each watching page takes one.
+are not followed, unless someone opens one.
 
 **Positions** count Unicode code points, as Racket does, with a line break as
 one. JavaScript counts differently; `core/positions.ts` converts.
 
+## Builds
+
+Nobody waits for a build. A client says which documents it shows, and their builds are a part
+of the state that `project.sync` tells. So a build goes on while a client is away, two
+clients that show the same document share one, and saving takes one request.
+
+A build is kept with what it was made of: the versions of the document, its `pollen.rkt`,
+what that requires, each `template.*` above it, and the templates that it names. When one of
+these is different, it runs again. This is read from the code. Files that are read while
+a document runs, and those in `setup:cache-watchlist`, are not noticed; "Render again"
+(`document.build`) is for these.
+
 ## Tracing
 
-`document.build` runs the saved document once and records each function call
+A build runs the saved document once and records each function call
 written in it. The worker takes what Pollen's reader produces and replaces the
 module language with `trace/traced-lang.rkt`, which is the same except that
 function application (`#%app`) reports the call. This was chosen because:
@@ -118,8 +190,9 @@ Things that went wrong in experiments, and what handles them now:
 | Problem | Answer |
 |---|---|
 | Endless loops, `(exit)`, running out of memory | The document runs in its own process, with limits on time and memory |
-| Racket's web server kills the thread of a request whose client left, without running its cleanup | A second thread waits for that and stops the process (`build.rkt`) |
-| The web server closes connections that are quiet for 60 seconds | A heartbeat every second, which is also how a departed client is noticed |
+| Racket's web server kills the thread of a request whose client left, without running its cleanup | Nothing that must be finished belongs to a request: changes, builds and looking at the project have threads of their own |
+| The web server closes connections that are quiet for 60 seconds | An empty line every 10 seconds, which is also how a departed client is noticed |
+| Racket and Pollen keep what they made of a file by its time in whole seconds. If they read one that changes again within the same second, they keep the old one | A build waits until the second is over in which another program changed something (`sleep-past-changes`) |
 | A loop recorded 76 MB of calls in 5 seconds | Recording stops after 2,000 calls or 4 MB; the document runs on |
 | Pollen's render cache knows a file by its path and its time in whole seconds. A quick second save previewed the first, and a renamed file previewed the one that had the name before | `file.write` and `entry.move` give the file a time not used before (`touch` in `files.rkt`) |
 
@@ -129,7 +202,7 @@ do its side effects.
 ## Previews of what is not saved
 
 A suggestion, or what is in "Try it", is shown as it would look on its page.
-`document.preview` takes the text of a document and an *example*, a command to put in
+`document.preview` takes how the text of a document differs from what is on disk, and an *example*, a command to put in
 it, which is marked with an attribute. The whole document runs, for the same reason
 as in tracing, but nothing is written.
 
@@ -177,9 +250,14 @@ the page's styles apply to it as they would in place (`onlyExample`).
 ## Tags
 
 The Tags screen and the suggestions come from an index of every tag function and
-every use of one. `project.sources` sends the project's sources, and the browser
-analyses them with the parser it has anyway. `project.watch` keeps it up to date, a
-file at a time, or all at once when many files change.
+every use of one. The server makes it (`source.rkt`, `index.rkt`), with the reader that
+Pollen itself uses. It was in the browser before, which therefore needed every source.
+
+- The client always has a short line for each tag, which is enough to suggest names. It asks
+  for the details of a tag (`tags.read`) when they are needed, and before that for those of
+  the 30 that are most likely. Each has a version, so none is asked for twice.
+- The index changes a file at a time. A test makes 400 random changes and compares it after each
+  with one that was made from nothing.
 
 Uses are grouped into *forms*: which arguments they have, not their values. The
 definitions are found by reading the Racket code, not running it. So a function
@@ -232,7 +310,7 @@ was tried on try-pollen, and its analysis on 22 other projects. What we learned:
   The names are in the order of their numbers, with the source extension quiet, as in
   Pollen's dashboard.
 - **What Pollen lets a project set, we read.** The command character and `poly-targets` are
-  found in the `setup` submodule without running it (`core/setup.ts`). All projects that
+  found in the `setup` submodule without running it (`source.rkt`). All projects that
   set them write them out. When a document runs, the server tells the real ones.
 - **An output need not be a web page.** `x.poly.pm` has one for each target, and the output
   pane lets you choose. Web pages can be clicked and searched for what a command made; a

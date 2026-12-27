@@ -18,19 +18,27 @@
          "version.rkt")
 
 (provide (struct-out project)
+         project-indexing?
          look
          look-soon
+         look-at-once
          latest-look
          sleep-past-changes
          news
          announce)
 
 ;; `stamps`: path -> 'directory, or what identifies the state of a file: any change to it
-;; changes this. `children`: directory -> the names in it. `indexing?`: whether `index`
-;; still lacks files. `fresh`: files that could change again without another stamp.
+;; changes this. `children`: directory -> the names in it. `unread`: files that `index`
+;; lacks, or knows only as they were before. `fresh`: files that could change again
+;; without another stamp. Both are read at the next look, whatever their stamp.
 ;; (Not looking into the hashes, because that would cost more than making them.)
-(struct/contract project ([stamps hash?] [children hash?] [index index?] [indexing? boolean?] [fresh (listof string?)]))
-(define nothing (project (hash) (hash) empty-index #t '()))
+(struct/contract project ([stamps hash?] [children hash?] [index index?] [unread (listof string?)] [fresh (listof string?)]))
+(define nothing (project (hash) (hash) empty-index '() '())) ; before the first look
+
+;; Whether there is more to come
+(define/contract (project-indexing? project)
+  (-> project? boolean?)
+  (or (eq? project nothing) (pair? (project-unread project))))
 
 ;; ---------------------------------------------------------------- news
 
@@ -87,6 +95,22 @@
   (thread-send (watcher-thread watcher) (asking directories files done))
   done)
 
+;; What there is to say of these without waiting for a look at all files, which can be long.
+;; It may be a little out of date, but then there will be news.
+(define/contract (look-at-once directories files)
+  (-> (listof string?) (listof string?) project?)
+  (define done (look-soon directories files))
+  (let loop ()
+    (define next (news))
+    (define project (latest-look))
+    (define known?
+      (and (not (eq? project nothing))
+           (andmap (λ (directory) (hash-has-key? (project-children project) directory)) directories)
+           (andmap (λ (path) (and (index-version (project-index project) path) (not (member path (project-unread project))))) files)))
+    (cond [known? project]
+          [(eq? (sync next (wrap-evt done (λ (_) 'done))) 'done) (latest-look)]
+          [else (loop)])))
+
 ;; As it was at the last look. While someone asks for this, there is a look every second.
 (define/contract (latest-look)
   (-> project?)
@@ -103,21 +127,38 @@
   (let loop ([pause 0] [directories (hash)] [files (hash)])
     (define interested? (< (- (current-inexact-milliseconds) (watcher-asked watcher)) (* 1000 seconds-interested)))
     (sync/timeout (and interested? pause) (thread-receive-evt))
-    (define questions (let more () (define one (thread-try-receive)) (if one (cons one (more)) '())))
-    (define (all known new) (for*/fold ([known known]) ([one questions] [path (new one)]) (hash-set known path #t)))
-    (define all-directories (all directories asking-directories))
-    (define all-files (all files asking-files))
+    (define questions (received))
+    (define all-directories (with-all directories questions asking-directories))
+    (define all-files (with-all files questions asking-files))
+    ;; Those that come during a long look are answered after the next one, but show already
+    ;; which files are the most urgent
+    (define later '())
+    (define (urgent)
+      (define more (received))
+      (set! later (append later more))
+      (append-map asking-files more))
     (define start (current-inexact-milliseconds))
     (with-handlers ([exn:fail? (λ (e) (log-error "looking at the project: ~a" (exn-message e)))]) ; the next look tries again
-      (look-again watcher all-directories all-files))
+      (look-again watcher all-directories all-files urgent))
     (for ([one questions]) (semaphore-post (asking-done one)))
+    (for ([one later]) (thread-send (current-thread) one))
     (loop (max seconds-between-looks (* rest-per-look (/ (- (current-inexact-milliseconds) start) 1000)))
           all-directories all-files)))
 
+(define/contract (received)
+  (-> (listof asking?))
+  (define one (thread-try-receive))
+  (if one (cons one (received)) '()))
+
+(define/contract (with-all known questions paths-of)
+  (-> hash? (listof asking?) (-> asking? (listof string?)) hash?)
+  (for*/fold ([known known]) ([one questions] [path (paths-of one)]) (hash-set known path #t)))
+
 (define many 500) ; reading more files than this takes a moment
 
-(define/contract (look-again watcher directories files)
-  (-> watcher? hash? hash? void?)
+;; `urgent`: gives the files that someone asked for since the last time
+(define/contract (look-again watcher directories files urgent)
+  (-> watcher? hash? hash? (-> (listof string?)) void?)
   (define before (watcher-latest watcher))
   ;; Not in the middle of a change of our own
   (define-values (stamps children) (apply values (exclusively (λ () (survey directories files)))))
@@ -125,12 +166,12 @@
     (set-watcher-latest! watcher next)
     (announce))
   (define (stamp-before path) (hash-ref (project-stamps before) path #f))
-  (define fresh (for/hash ([path (project-fresh before)]) (values path #t)))
+  (define again (for/hash ([path (append (project-unread before) (project-fresh before))]) (values path #t)))
   (define changed
     (append
      (for/list ([(path stamp) (in-hash stamps)]
                 #:when (and (string? stamp) (or (tagged? path) (hash-has-key? files path)))
-                #:unless (and (equal? stamp (stamp-before path)) (index-version (project-index before) path) (not (hash-has-key? fresh path))))
+                #:unless (and (equal? stamp (stamp-before path)) (index-version (project-index before) path) (not (hash-has-key? again path))))
        path)
      (for/list ([path (in-hash-keys (project-stamps before))]
                 #:when (and (not (hash-has-key? stamps path)) (index-version (project-index before) path)))
@@ -142,15 +183,23 @@
     (if content
         (values (version-of content) (with-handlers ([exn:fail:contract? (λ (_) "")]) (bytes->string/utf-8 content)))
         (values #f #f)))
-  (define slow? (> (length changed) many))
-  (define first-index
-    (if slow?
-        ;; What there is can be shown already. The code decides which tags there are.
-        (index-update (project-index before) (filter (λ (path) (regexp-match? #rx"[.]rkt$" path)) changed) read)
-        (project-index before)))
-  (when slow? (publish! (project stamps children first-index #t '())))
-  (define index (index-update first-index changed read))
-  (define after (project stamps children index #f (remove-duplicates still-fresh)))
+  ;; Most can be shown before all is read: the files that there are, those that are open,
+  ;; and what decides how these are rendered
+  (define (first? path)
+    (or (hash-has-key? files path) (regexp-match? #rx"[.]rkt$" path) (default-template? path)))
+  (define index
+    (let loop ([index (project-index before)] [left changed] [now? first?])
+      (cond
+        [(<= (length left) many) (index-update index left read)]
+        [else
+         (define-values (now later) (partition now? left))
+         (define next (index-update index now read))
+         (when (or (eq? now? first?) (pair? now))
+           (publish! (project stamps children next later (remove-duplicates still-fresh))))
+         (define-values (some others) (split-at later (min many (length later))))
+         (define asked (urgent))
+         (loop (index-update next some read) others (λ (path) (member path asked)))])))
+  (define after (project stamps children index '() (remove-duplicates still-fresh)))
   (if (and (not (project-indexing? (watcher-latest watcher)))
            (eq? index (project-index before))
            (equal? stamps (project-stamps before))
@@ -326,6 +375,55 @@
      (define opened (look '("loop/around") '(".hidden")))
      (check-not-false (member "new" (hash-ref (project-children opened) "loop/around")))
      (check-pred string? (index-version (project-index opened) ".hidden")))
+
+    (test-case
+     "an answer at once may be old, but not about what was not known, and news follow"
+     (define before (look))
+     (put "sudden" "")
+     (define next (news))
+     (check-eq? (look-at-once '("") '()) before)
+     (check-not-false (sync/timeout 10 next))
+     (check-true (hash-has-key? (project-stamps (latest-look)) "sudden"))
+     (make-directory "opened")
+     (put "opened/x.html.pm" "")
+     (check-pred string? (index-version (project-index (look-at-once '() '("opened/x.html.pm"))) "opened/x.html.pm"))
+     (delete-directory/files "opened")
+     (delete-file "sudden")
+     (check-false (hash-ref (project-children (look-at-once '("nowhere") '())) "nowhere" #f)))
+
+    (test-case
+     "a long look shows what it has, and what someone asks for comes first"
+     (make-directory "many")
+     (define (page n) (format "many/~a.html.pm" n))
+     (define count (* 4 many))
+     (for ([n count]) (put (page n) "◊old{x}"))
+     (put "many/pollen.rkt" "#lang racket/base\n(define (old . x) 1)")
+     (define one (watcher #f nothing 0))
+     (define (look-here urgent) (look-again one (hash) (hash (page 7) #t) urgent) (watcher-latest one))
+     (define (known? project path) (and (index-version (project-index project) path) (not (member path (project-unread project)))))
+     (define pictures '())
+     (define (collect path) (λ () (set! pictures (append pictures (list (watcher-latest one)))) (list path)))
+     (define whole (look-here (collect (page (sub1 count)))))
+     (check-false (project-indexing? whole))
+     (define first (car pictures))
+     (check-true (project-indexing? first))
+     (check-equal? (project-children first) (project-children whole))
+     (check-not-false (known? first (page 7)))
+     (check-not-false (known? first "many/pollen.rkt"))
+     (check-false (known? first (page (sub1 count))))
+     (check-not-false (known? (cadr pictures) (page (sub1 count))))
+     ;; The same when all are known, but have changed
+     (for ([n count]) (put (page n) "◊new{x}"))
+     (check-exn #rx"broken" (λ () (look-here (λ () (error "broken")))))
+     (define halfway (watcher-latest one))
+     (check-true (project-indexing? halfway))
+     (check-false (known? halfway (page 8)))
+     (check-not-false (known? halfway (page 7)))
+     ;; What was left is read by the next look, although no stamp differs from that picture
+     (define after (tag-summaries (project-index (look-here (λ () '()))) number->string))
+     (check-equal? (hash-ref (hash-ref after "#new") 'uses) count)
+     (check-equal? (hash-ref (hash-ref after "many/pollen.rkt#old") 'uses) 0)
+     (delete-directory/files "many"))
 
     (test-case
      "files that are not text have a version and no tags"
