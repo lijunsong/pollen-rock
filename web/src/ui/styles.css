@@ -77,10 +77,11 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .app[data-layout='page'] { --here: var(--ground); }
 .desk { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--here); }
 .top { flex: none; display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 12px; background: var(--strip); }
-/* Like those of a folder: the one in front is of one piece with what it shows */
+/* Like those of a folder: the one in front is of one piece with what it shows. They start as
+   high as the buttons beside them, and have their text at the same height. */
 .tabs { flex: 1; align-self: end; min-width: 0; display: flex; padding-left: 4px; overflow-x: auto; scrollbar-width: none; }
-.tab { position: relative; flex: none; display: flex; align-items: center; height: 44px; max-width: 260px; border-radius: 11px 11px 0 0; }
-.tab:not([data-current='true'], :has(+ [data-current='true']), :last-child)::after { content: ''; position: absolute; right: 0; width: 1px; height: 18px; background: color-mix(in srgb, var(--ink) 25%, transparent); }
+.tab { position: relative; flex: none; display: flex; align-items: center; height: 48px; max-width: 260px; padding-bottom: 8px; border-radius: 10px 10px 0 0; }
+.tab:not([data-current='true'], :has(+ [data-current='true']), :last-child)::after { content: ''; position: absolute; top: 11px; right: 0; width: 1px; height: 18px; background: color-mix(in srgb, var(--ink) 25%, transparent); }
 .tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .tab[data-current='true'] { background: var(--here); }
 .tab button:first-child { min-width: 0; overflow: hidden; padding: 7px 0 7px 14px; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
@@ -297,7 +298,8 @@ pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
 .tag th, .tag td { padding: 5px 24px 5px 0; text-align: left; vertical-align: baseline; }
 .tag th { font-weight: 450; }
 .tag td { color: var(--soft); }
-.tag .value { margin-right: 18px; }
+.tag .value { display: inline-block; margin: 2px 16px 2px 0; }
+.tag .value code { padding: 2px 7px; border-radius: 5px; background: var(--side); }
 .definition { overflow: auto; line-height: 1.6; }
 
 /* ------------------------------------------------------------ server */

@@ -283,7 +283,15 @@ test('shows every way a tag is written, next to its result', async ({ app, serve
   const results = app.page.locator('iframe[title="Result"]');
   await expect(results.first().contentFrame().locator('[data-pollen-rock-example] a.fancy')).toBeVisible();
 
+  // Only offered when it would change something
   const attempt = app.page.getByRole('textbox', { name: 'Try it' });
+  const tryThis = app.page.getByRole('button', { name: 'Try this' });
+  await expect(tryThis).toHaveCount(0);
+  await attempt.fill('◊link["x"]{other}');
+  await tryThis.click();
+  await expect(attempt).toBeFocused();
+  await expect(attempt).toHaveValue(/fancy/);
+  await expect(tryThis).toHaveCount(0);
   await attempt.fill('◊link["x"]{mine}');
   await expect(results.first().contentFrame().locator('[data-pollen-rock-example] a.plain')).toHaveText('mine');
   await expect(results.first().contentFrame().locator('article')).not.toContainText('Hello');
@@ -295,6 +303,26 @@ test('shows every way a tag is written, next to its result', async ({ app, serve
 
   await app.page.getByRole('button', { name: /^pollen.rkt, line/ }).click();
   await expect(app.editor).toContainText('small project for the tests');
+});
+
+test('tells the values of a tag from how often each was given', async ({ app, server }) => {
+  await writeFile(join(server.root, 'values.html.pm'), '#lang pollen\n\n◊note{2}◊note{2}◊note{}◊note{}◊note{}');
+  await app.showTags();
+  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^note/ }).click();
+  await expect(app.page.getByRole('row')).toContainText('empty ×3');
+  await expect(app.page.getByRole('row')).toContainText('2 ×2');
+});
+
+test('says so when a tag shows nothing where it is written', async ({ app, server }) => {
+  await writeFile(join(server.root, 'title.html.pm'), '#lang pollen\n\n◊title{Hidden}');
+  await app.showTags();
+  await app.page.getByRole('navigation', { name: 'Tags' }).getByRole('button', { name: /^title/ }).click();
+  const nothing = app.page.getByText('Shows nothing where it is written.');
+  await expect(nothing).toHaveCount(2); // in "Try it", and as it was written
+  await app.page.getByRole('textbox', { name: 'Try it' }).fill('◊em{seen}');
+  await expect(nothing).toHaveCount(1);
+  await app.page.getByRole('button', { name: 'HTML', exact: true }).click();
+  await expect(app.page.getByRole('main')).toContainText('<title>Hidden</title>');
 });
 
 test('resets the cache and restarts the server', async ({ app }) => {
