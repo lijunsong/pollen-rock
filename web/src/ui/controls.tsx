@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { getCommand, type CommandId } from '../core/commands';
 import type { Definition } from '../core/tags';
 import type { Workspace } from '../core/workspace';
 import { Icon, type IconName } from './icons';
+import { useMarker } from './motion';
 import { piecesOf } from './source';
 
 // CodeMirror decides by this too: both have to expect the same keys
@@ -119,8 +120,10 @@ export function Choice<T extends string>({ label, options, value, onChange }: {
   value: T;
   onChange: (value: T) => void;
 }) {
+  const choices = useRef<HTMLDivElement>(null);
+  useMarker(choices);
   return (
-    <div className="choice" role="group" aria-label={label}>
+    <div className="choice marked" ref={choices} role="group" aria-label={label}>
       {options.map((option) => (
         <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => { onChange(option.value); }}>
           {option.title}

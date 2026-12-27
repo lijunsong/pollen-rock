@@ -1,9 +1,11 @@
+import { useRef } from 'react';
 import { getCommand } from '../core/commands';
 import type { DocumentSession } from '../core/document';
 import { distinctNames } from '../core/paths';
 import type { ServerState } from '../core/server';
 import { shownLayout, showsSideBar, type Workspace } from '../core/workspace';
 import { IconButton, ModeButton } from './controls';
+import { useGlide, useMarker } from './motion';
 import { useStore } from './useStore';
 
 /** The open documents, and how to look at the one in front. */
@@ -15,13 +17,17 @@ export function TopBar({ workspace }: { workspace: Workspace }) {
   const labels = distinctNames(tabs.map(({ path }) => path));
   const isListShown = showsSideBar(state, settings) || state.peek === 'sideBar';
   const isWriting = screen === 'write';
+  const bar = useRef<HTMLElement>(null);
+  const names = useRef<HTMLDivElement>(null);
+  useGlide(bar, '.tab, .icon-button, .mode');
+  useMarker(names);
   return (
-    <header className="top">
+    <header className="top" ref={bar}>
       <IconButton
         id="view.sideBar" workspace={workspace} isOn={isListShown}
         {...(screen === 'tags' ? { icon: 'tags', label: 'All tags' } : { icon: isListShown ? 'folderOpen' : 'folder' })}
       />
-      <div className="tabs" role="group" aria-label="Open documents">
+      <div className="tabs marked" ref={names} role="group" aria-label="Open documents">
         {tabs.map((tab, i) => (
           <Tab key={tab.id} workspace={workspace} tab={tab} label={labels[i] ?? tab.path} isCurrent={isWriting && tab === document} />
         ))}
@@ -53,7 +59,8 @@ function Tab({ workspace, tab, label, isCurrent }: {
   return (
     <div className="tab" data-current={isCurrent}>
       <button type="button" title={path} aria-pressed={isCurrent} onClick={() => void workspace.open(path)}>{label}</button>
-      {save.kind !== 'saved' && <span className="unsaved" data-kind={save.kind} role="img" aria-label="Not saved yet" />}
+      {/* It stays when all is saved, to shrink to nothing */}
+      <span className="unsaved" data-kind={save.kind} {...(save.kind !== 'saved' && { role: 'img', 'aria-label': 'Not saved yet' })} />
       <button type="button" className="close" aria-label={`Close ${label}`} onClick={() => void workspace.close(tab)}>×</button>
     </div>
   );

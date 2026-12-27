@@ -19,7 +19,9 @@
   --round-small: 6px; --round: 10px; --round-large: 16px;
   /* Room for the characters of a line, in the font of what uses it, and for the space around them */
   --column: calc(var(--line-length) * 1ch + 56px);
-  --glide: .32s cubic-bezier(.3, .7, .2, 1);
+  /* Motion shows where something comes from. What answers a click is quick, what opens settles, and what goes
+     to another place glides. What leaves is gone at once. motion.ts has the same. */
+  --quick: .12s; --settle: .22s cubic-bezier(.2, .8, .2, 1); --glide: .32s cubic-bezier(.3, .7, .2, 1);
 }
 :root[data-colours='light'] { color-scheme: light; }
 :root[data-colours='dark'] { color-scheme: dark; }
@@ -34,7 +36,8 @@ h1, h2, h3, p, ul, ol, pre { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 :focus-visible { outline: 2px solid var(--leaf); outline-offset: 2px; }
 
-button { padding: 6px 12px; border: 0; border-radius: var(--round-small); background: none; cursor: pointer; }
+button { padding: 6px 12px; border: 0; border-radius: var(--round-small); background: none; cursor: pointer; transition: background var(--quick), color var(--quick), scale var(--quick); }
+button:active:not(:disabled, .link, .edge, .entry, [role='tab']) { scale: .96; }
 button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 button:disabled { opacity: .5; cursor: default; }
 button.outlined { border: 1px solid var(--line); background: var(--panel); font-weight: 600; }
@@ -51,6 +54,8 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .problem { color: var(--bad); white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty { margin: 48px 24px; color: var(--soft); }
+/* Most are there before one would read it */
+.loading { animation: appear var(--settle) .4s backwards; }
 .hint { padding: 4px 16px; color: var(--note); }
 
 /* ------------------------------------------------------------ icons */
@@ -63,6 +68,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .icon-button:hover, .icon-button[aria-pressed='true'] { color: var(--ink); }
 .mode { flex: none; display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 9px; border-radius: var(--round); color: var(--soft); font-weight: 500; white-space: nowrap; }
 .mode:hover, .mode[aria-pressed='true'] { color: var(--ink); }
+.mode[aria-pressed='true'] > span { animation: appear var(--settle); }
 .mode[aria-pressed='true'], .top > .icon-button[aria-pressed='true']:not(:first-child) { background: var(--pick); } /* the first is a picture of what is open */
 
 /* What an icon is called. At once, since that is why one points at it. */
@@ -79,7 +85,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 
 /* ------------------------------------------------------------ frame */
 
-.app { --here: var(--panel); position: relative; display: flex; height: 100dvh; background: var(--side); }
+.app { --here: var(--panel); position: relative; display: flex; overflow: clip; height: 100dvh; background: var(--side); }
 .app[data-layout='page'] { --here: var(--ground); }
 .desk { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--here); }
 .top { flex: none; display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 12px; }
@@ -87,7 +93,13 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .tabs { flex: 1; min-width: 0; display: flex; gap: 2px; padding-left: 4px; overflow-x: auto; scrollbar-width: none; }
 .tab { flex: none; display: flex; align-items: center; height: 34px; max-width: 260px; border-radius: var(--round); }
 .tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.tab[data-current='true']:not(:only-child) { background: var(--pick); }
+/* What is chosen has a marker behind it, which slides there from the last one: see useMarker */
+.marked { isolation: isolate; }
+.marked > * { position: relative; }
+.marked > :is([aria-pressed='true'], [aria-selected='true'], [data-current='true'])::before {
+  content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--pick);
+}
+.tab:only-child::before { display: none; }
 .tab button:first-child { min-width: 0; overflow: hidden; padding: 6px 0 6px 12px; color: var(--soft); font-size: var(--small); text-overflow: ellipsis; white-space: nowrap; }
 .tab button:hover { background: none !important; }
 .tab[data-current='true'] button:first-child { color: var(--ink); font-weight: 500; }
@@ -98,15 +110,18 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
   .tab:is([data-current='false'], :only-child):not(:hover, :focus-within) .close { opacity: 0; }
   .row:not(:hover, :focus-within, [data-selected='true']) .menu { display: none; }
 }
-.unsaved { flex: none; width: 7px; height: 7px; margin: 0 0 0 8px; border-radius: 50%; background: var(--leaf); }
+/* Grows when there is something to save, beats while it is saved, and then it is gone. It has its place before the
+   name, so that no tab moves for it. */
+.unsaved { position: absolute; top: calc(50% - 3px); left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--leaf); transition: scale var(--settle); }
+.unsaved[data-kind='saved'] { scale: 0; }
+.unsaved[data-kind='saving'] { animation: beat .5s ease-in-out infinite alternate; }
 .unsaved:is([data-kind='conflict'], [data-kind='failed']) { background: var(--bad); }
 .modes { display: flex; gap: 4px; }
 .choice { display: flex; gap: 2px; }
-.choice [aria-pressed='true'] { background: var(--pick); }
 .server-status { flex: none; padding: 0 12px; color: var(--soft); font-weight: 600; }
 .server-status:empty { display: none; }
 .server-status[data-status='stopped'] { color: var(--bad); }
-.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 6px 8px 6px 16px; border-radius: var(--round); background: color-mix(in srgb, var(--bad) 9%, var(--panel)); color: var(--bad); }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 6px 8px 6px 16px; border-radius: var(--round); background: color-mix(in srgb, var(--bad) 9%, var(--panel)); color: var(--bad); animation: from-top var(--settle); }
 .notice button { color: var(--ink); font-weight: 600; }
 
 .sidebar { flex: none; display: flex; flex-direction: column; width: 16rem; min-height: 0; }
@@ -122,7 +137,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .tree { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 16px 12px; border-radius: var(--round); }
 .tree[data-over], .row[data-over] { background: var(--pick); }
 .tree ul ul { padding-left: 18px; }
-.row { position: relative; display: flex; align-items: center; border-radius: var(--round); }
+.row { position: relative; display: flex; align-items: center; border-radius: var(--round); transition: background var(--quick); }
 .row[data-selected='true'], .tree .entry[aria-current] { background: var(--pick); }
 .row .entry:hover { background: none !important; }
 .row:hover:not([data-selected='true'], [data-over]) { background: color-mix(in srgb, var(--ink) 5%, transparent); }
@@ -140,9 +155,12 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
   position: absolute; z-index: 5; right: 0; top: 100%; display: grid; padding: 6px;
   border-radius: var(--round); background: var(--raise); box-shadow: 0 6px 24px #0003;
 }
+/* On the menu that opens, since browsers do not agree on when something hidden in it starts */
+.menu[open] > div { transform-origin: top right; animation: open var(--settle); }
 .menu button { padding: 8px 12px; text-align: left; white-space: nowrap; }
 .project { position: relative; flex: 1; min-width: 0; }
 .project > div { right: auto; left: 0; }
+.project[open] > div { transform-origin: top left; }
 .project summary { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 8px; border-radius: var(--round); font-size: 1rem; font-weight: 700; }
 .project summary:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .project summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -164,15 +182,22 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .edge:hover::after { background: var(--ink); }
 .edge[data-side='tabs']::after { top: 6px; left: calc(50% - 28px); width: 56px; height: 4px; }
 .edge[data-side='sideBar']::after { top: calc(50% - 28px); left: 4px; width: 4px; height: 56px; }
-.over { position: absolute; z-index: 9; box-shadow: 0 6px 34px #0004; animation: appear .15s; }
+.over { position: absolute; z-index: 9; box-shadow: 0 6px 34px #0004; animation: from-top var(--settle); }
 .over[data-side='tabs'] { inset: 0 0 auto; background: var(--here); }
-.over[data-side='sideBar'] { inset: 0 auto 0 0; display: flex; max-width: 85vw; background: var(--side); }
+.over[data-side='sideBar'] { inset: 0 auto 0 0; display: flex; max-width: 85vw; background: var(--side); animation-name: from-left; }
 .floating { position: absolute; z-index: 7; top: 14px; right: 8px; }
 
 @keyframes from-left { from { opacity: 0; transform: translateX(-40px); } }
 @keyframes from-right { from { opacity: 0; transform: translateX(60px); } }
 @keyframes appear { from { opacity: 0; } }
-@keyframes breathe { from { opacity: .3; } }
+@keyframes from-top { from { opacity: 0; transform: translateY(-14px); } }
+@keyframes rise { from { opacity: 0; translate: 0 12px; } }
+@keyframes open { from { opacity: 0; scale: .95; } }
+@keyframes beat { to { scale: .5; } }
+@keyframes turn { to { rotate: 1turn; } }
+@keyframes nudge { 25% { translate: -5px; } 60% { translate: 4px; } 85% { translate: -2px; } }
+@keyframes draw { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
+@keyframes breathe { to { opacity: .3; } }
 
 /* ------------------------------------------------------------ writing */
 
@@ -181,15 +206,18 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 
 /* Nothing is open yet */
 .start { flex: 1; display: grid; place-content: center; justify-items: center; gap: 24px; padding: 24px; color: var(--soft); text-align: center; }
-.nib { fill: currentColor; animation: breathe 2.5s ease-in-out infinite alternate; }
-.nib .ring { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
+/* The circle is drawn, the pen comes to where it ends, and then they wait together */
+.nib { fill: currentColor; animation: breathe 2.5s 1.6s ease-in-out infinite alternate; }
+.nib .pen { animation: rise .5s .7s cubic-bezier(.2, .8, .2, 1) backwards; }
+.start p { animation: appear .5s .9s backwards; }
+.nib .ring { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; animation: draw 1s cubic-bezier(.6, 0, .3, 1); }
 
 /* Beside a page, the text gets what its lines need, and the page what is left. A pane has the font of the text only
    to measure in it. */
 [data-layout='both'] .editor-pane { flex: 0 1 var(--column); max-width: 60%; font: 1rem var(--code); }
 :where(.editor-pane) > * { font: var(--regular)/1.45 var(--text); }
 
-.editor { flex: 1; min-height: 0; }
+.editor { flex: 1; min-height: 0; animation: appear var(--settle); }
 .cm-editor { height: 100%; outline: none !important; }
 .cm-scroller { font-family: var(--code) !important; font-size: 1rem; line-height: 1.7 !important; font-variant-ligatures: none; }
 .cm-content { padding: 28px 16px 40vh 0 !important; caret-color: var(--ink); }
@@ -225,7 +253,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 :is(.pr-code, .pr-keyword, .pr-string, .pr-comment) [class^='host-'] { color: inherit; font-weight: inherit; }
 .pr-open { cursor: pointer; text-decoration: underline dotted 1px; text-underline-offset: 4px; }
 .pr-open:hover { text-decoration-style: solid; }
-.pr-chosen { border-radius: 3px; background: var(--pollen); color: var(--onpollen); }
+.pr-chosen { border-radius: 3px; background: linear-gradient(var(--pollen), var(--pollen)) no-repeat; /* drawn by unfold() */ color: var(--onpollen); }
 .pr-chosen * { color: inherit; }
 .pr-editing { background: var(--mark); }
 .pr-error { text-decoration: underline wavy var(--bad) 1px; text-underline-offset: 3px; }
@@ -286,16 +314,17 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 /* Most pages are ready before one would read it */
 .running span { position: absolute; bottom: 28px; left: 50%; padding: 5px 14px; border-radius: 99px; background: var(--ink); color: var(--panel); font-size: var(--small); transform: translateX(-50%); animation: appear .2s 1s backwards; }
 [data-layout='page'] .running span { bottom: 88px; }
-.popover { position: absolute; z-index: 4; width: min(400px, calc(100% - 20px)); overflow: auto; border-radius: var(--round-large); background: var(--dust); box-shadow: 0 10px 34px #1F212040; animation: appear .15s; }
+.popover { position: absolute; z-index: 4; width: min(400px, calc(100% - 20px)); overflow: auto; border-radius: var(--round-large); background: var(--dust); box-shadow: 0 10px 34px #1F212040; animation: open var(--settle); }
 .popover .card { padding: 16px; }
 .toolbar {
   position: absolute; z-index: 5; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px;
-  max-width: calc(100% - 16px); padding: 5px; border-radius: var(--round-large); background: #1F2120; color: #F3F3F2; box-shadow: 0 10px 34px #1F212050;
+  max-width: calc(100% - 16px); padding: 5px; border-radius: var(--round-large); background: #1F2120; color: #F3F3F2; box-shadow: 0 10px 34px #1F212050; animation: rise var(--glide) .1s backwards;
 }
+.running:not(:empty) ~ .toolbar .icon-again { animation: turn .8s linear infinite; }
 .toolbar > div { display: flex; gap: 2px; margin-right: 6px; padding-right: 7px; border-right: 1px solid #F3F3F240; }
 .toolbar button, .toolbar a { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; width: auto; height: 40px; padding: 0 11px; border-radius: var(--round); color: inherit; font-weight: 600; white-space: nowrap; }
 .toolbar :is(button, a):hover { background: #F3F3F21C; }
-.toolbar [aria-pressed='true'] { background: #F3F3F22E; }
+.toolbar .marked > ::before { background: #F3F3F22E; }
 .toolbar :focus-visible { outline-color: #F3F3F2; }
 
 /* ------------------------------------------------------------ tags */
@@ -305,7 +334,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 [aria-label='Tags'] .entry .stem { font-weight: 600; }
 .tags { flex: 1; min-height: 0; display: grid; }
 .count { color: var(--soft); font-variant-numeric: tabular-nums; }
-.tag { overflow: auto; padding: 16px 40px 64px; }
+.tag { overflow: auto; padding: 16px 40px 64px; animation: rise var(--settle); }
 .tag > * { max-width: 1060px; }
 .tag > header > * { display: inline-block; margin-right: 20px; }
 .tag h1 { font-size: 1.875rem; font-weight: 700; letter-spacing: -.01em; }
@@ -321,7 +350,8 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .example p { margin-top: 6px; color: var(--soft); font-size: var(--small); }
 .example p .link { margin-left: 14px; }
 .example textarea { border-color: var(--soft); line-height: 1.6; resize: vertical; }
-iframe.result { display: block; width: 100%; max-height: 480px; border: 0; background: #fff; color-scheme: light; }
+iframe.result { display: block; width: 100%; max-height: 480px; border: 0; background: #fff; color-scheme: light; transition: opacity var(--settle); }
+iframe.result[data-ready='false'] { opacity: 0; }
 pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
 .tag table { border-spacing: 0; font-size: var(--small); }
 .tag th, .tag td { padding: 5px 24px 5px 0; text-align: left; vertical-align: baseline; }
@@ -342,7 +372,14 @@ pre.result { max-height: 480px; overflow: auto; padding: 6px 0; }
 .server article h2 { margin: 40px 0 4px; }
 .server article h2 ~ button { margin: 12px 0; }
 .server article p .link { margin: 0 0 0 16px; }
-.server progress { width: 100%; accent-color: var(--leaf); }
+/* Drawn by us, because the browsers' own jump from page to page */
+.server progress { display: block; width: 100%; height: 6px; margin: 14px 0 8px; appearance: none; overflow: hidden; border: 0; border-radius: 99px; background: var(--pick); }
+.server progress::-webkit-progress-bar { background: var(--pick); }
+.server progress::-webkit-progress-value { border-radius: 99px; background: var(--leaf); transition: width .3s; }
+.server progress::-moz-progress-bar { border-radius: 99px; background: var(--leaf); transition: width .3s; }
+.fine { display: flex; align-items: center; gap: 6px; }
+.fine .icon { stroke-width: 2; color: var(--leaf); }
+.fine path { animation: draw .45s .15s ease-out backwards; }
 .problems li { margin: 14px 0; }
 .activity { min-height: 0; overflow: auto; margin: 0 16px 16px 0; padding: 24px 28px; border-radius: var(--round-large); background: var(--side); }
 .activity header { display: flex; justify-content: space-between; margin-bottom: 16px; }
@@ -356,18 +393,20 @@ dialog {
   width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 116px); margin: 92px auto auto; padding: 0; overflow: auto;
   border: 0; border-radius: var(--round); background: var(--panel); color: var(--ink); box-shadow: 0 20px 60px #0005;
 }
-dialog::backdrop { background: rgb(20 20 20 / 40%); }
+dialog[open] { animation: open var(--settle); }
+dialog::backdrop { background: rgb(20 20 20 / 40%); animation: appear var(--settle); }
 dialog form { display: grid; gap: 16px; padding: 28px; }
 dialog h2 { font-size: 1.3125rem; font-weight: 700; overflow-wrap: anywhere; }
 dialog p { color: var(--soft); overflow-wrap: anywhere; }
-dialog p.problem { color: var(--bad); }
+dialog p.problem { color: var(--bad); animation: nudge .3s; }
 [role='tablist'] { display: flex; gap: 2px; margin: 0 -12px 4px; }
 [role='tab'] { color: var(--soft); font-weight: 600; }
-[role='tab'][aria-selected='true'] { background: var(--pick) !important; color: var(--ink); }
+[role='tab'][aria-selected='true'] { color: var(--ink); }
 /* All in one place, so that the dialog is as high as the longest and does not jump */
 .panels { display: grid; }
 .panels > div { grid-area: 1 / 1; display: grid; align-content: start; gap: 14px; }
 .panels > [data-shown='false'] { visibility: hidden; }
+.panels > [data-shown='true'] { animation: appear var(--settle); }
 .setting { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .setting > input, .setting > p { grid-column: 1 / -1; }
 .setting > p { font-size: var(--small); }
@@ -435,5 +474,5 @@ dialog form > footer button { font-weight: 600; }
   .activity { margin: 0 8px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { animation: none !important; transition: none !important; }
+  *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
 }

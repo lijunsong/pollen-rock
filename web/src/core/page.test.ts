@@ -5,7 +5,7 @@ import { FakeApi } from './fakeApi';
 import { find } from './find';
 import { racketTokens, tokensOf } from './highlight';
 import { dialectOf, hostFile, hostText } from './languages';
-import { elementOfSpan, spanOfElement } from './match';
+import { elementOfSpan, newElements, spanOfElement } from './match';
 import { NEW_KINDS, newEntry } from './newFile';
 import { onlyExample, withBase } from './page';
 import { parse } from './parser';
@@ -64,6 +64,23 @@ it('adds to the head of a page, wherever that is', () => {
   expect(withBase('<!doctype html><p>', 'c.html.pm')).toBe('<!doctype html><base href="/"><p>');
   expect(withBase('<header>', 'c.html.pm')).toBe('<base href="/"><header>');
   expect(onlyExample('<head></head><p>')).toMatch(/^<head><style>[^<]*<\/style><\/head><p>$/);
+});
+
+describe('what is new on a page', () => {
+  const page = (...paragraphs: string[]) => [
+    { tag: 'main', text: paragraphs.join('') }, ...paragraphs.map((text) => ({ tag: 'p', text })),
+  ];
+
+  it('is what changed, and all that it is in', () => {
+    expect(newElements(page('one', 'two', 'three'), page('one', 'two!', 'three'))).toEqual([0, 2]);
+    expect(newElements(page('one', 'two', 'three'), page('one', 'two', 'and', 'three'))).toEqual([0, 3]);
+  });
+
+  it('is nothing when the page is the same, is another one, or was not there before', () => {
+    expect(newElements(page('one', 'two'), page('one', 'two'))).toEqual([]);
+    expect(newElements(page('one', 'two'), page('three', 'four'))).toEqual([]);
+    expect(newElements([], page('one', 'two'))).toEqual([]);
+  });
 });
 
 describe('the language around commands', () => {

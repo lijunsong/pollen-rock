@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fileUrl, previewUrl } from '../core/api';
 import { currentTrace, selectedCommand, type DocumentSession, type Preview } from '../core/document';
-import { elementOfSpan, spanOfElement } from '../core/match';
+import { elementOfSpan, newElements, spanOfElement, type PageElement } from '../core/match';
 import { EXAMPLE, withBase } from '../core/page';
 import { allCommands, parse } from '../core/parser';
 import { nameOf } from '../core/paths';
@@ -10,6 +10,7 @@ import type { Layout, Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
 import { Choice, IconButton } from './controls';
 import { Icon } from './icons';
+import { bringInSight, move, useMarker } from './motion';
 import { useStore } from './useStore';
 
 const WIDTHS = [
@@ -23,8 +24,9 @@ type Width = (typeof WIDTHS)[number]['value'];
 const SELECTED = 'data-pollen-rock-selected';
 
 const STYLE = `
-  [${SELECTED}]{background-color:#FFDD77!important;color:#1F2120!important;scroll-margin:80px}
-  ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px;scroll-margin:80px}`;
+  [${SELECTED}]{background-color:#FFDD77!important;color:#1F2120!important;scroll-margin:80px;}
+  ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px;scroll-margin:80px}
+  @media (prefers-reduced-motion:no-preference){[${SELECTED}]{transition:background-color .22s}}`;
 
 /** The output of a source beside its text, or alone. Then there is room to look at a page as on other screens. */
 export function PagePane({ session, workspace, layout }: {
@@ -40,6 +42,9 @@ export function PagePane({ session, workspace, layout }: {
   const frame = useRef<HTMLIFrameElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
+  const widths = useRef<HTMLDivElement>(null);
+  /** What was on the page before it was rendered again. */
+  const shown = useRef<readonly PageElement[]>([]);
   const { preview, trace, path, selected, targets, target } = state;
   const isAlone = layout === 'page';
   // Other outputs, such as LaTeX, have no elements to select and no width
@@ -58,7 +63,8 @@ export function PagePane({ session, workspace, layout }: {
   const markSelected = useCallback(() => {
     const page = frame.current?.contentDocument;
     if (!page?.body) return;
-    page.querySelectorAll(`[${SELECTED}]`).forEach((element) => { element.removeAttribute(SELECTED); });
+    const last = page.querySelector(`[${SELECTED}]`);
+    last?.removeAttribute(SELECTED);
     const now = session.state.get();
     const current = currentTrace(now);
     const command = selectedCommand(now);
@@ -68,7 +74,8 @@ export function PagePane({ session, workspace, layout }: {
     const found = elements[elementOfSpan(current, elements.map(describe), span) ?? -1];
     if (!found) return;
     found.setAttribute(SELECTED, '');
-    found.scrollIntoView({ block: 'nearest' });
+    // One sees the way from the last one to this. A page that was just loaded has none.
+    bringInSight(found, 'nearest', last !== null && last !== found);
   }, [session]);
 
   /** Puts the details of the selected command next to what it made, where there is the most room. */
@@ -104,7 +111,17 @@ export function PagePane({ session, workspace, layout }: {
     page.document.addEventListener('click', (event) => { selectClicked(event, session); }, true);
     markSelected();
     placeDetails();
+    const elements = elementsOf(page.document);
+    const now = elements.map(describe);
+    const changed = [...blocksOf(newElements(shown.current, now).flatMap((i) => elements[i] ?? []))].filter((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return bottom > 0 && top < page.innerHeight;
+    });
+    for (const element of changed) move(element, [{ opacity: .35 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' });
+    shown.current = now;
   };
+
+  useMarker(widths);
 
   const pixels = WIDTHS.find(({ value }) => value === width)?.pixels ?? null;
   const scale = pixels !== null && room > 0 ? Math.min(1, room / pixels) : 1;
@@ -145,7 +162,7 @@ export function PagePane({ session, workspace, layout }: {
       )}
       {isAlone && (
         <div className="toolbar">
-          {isPage && <div role="group" aria-label="Width of the page">
+          {isPage && <div className="marked" role="group" aria-label="Width of the page" ref={widths}>
             {WIDTHS.map(({ value, title, pixels: wide }) => (
               <button
                 key={value} type="button" aria-label={title} aria-pressed={value === width} data-tip={value === width ? undefined : title}
@@ -226,6 +243,20 @@ function addStyle(page: Document): void {
 
 function elementsOf(page: Document): Element[] {
   return [...page.body.querySelectorAll('*')];
+}
+
+/** The paragraphs and the like that something changed in, without what they are in. */
+function blocksOf(changed: readonly Element[]): Set<Element> {
+  const outer = new Set<Element | null>(changed.map(({ parentElement }) => parentElement));
+  return new Set(changed.filter((element) => !outer.has(element)).map((element) => {
+    let block: Element = element;
+    while (block.parentElement && isInline(block)) block = block.parentElement;
+    return block;
+  }));
+}
+
+function isInline(element: Element): boolean {
+  return element.ownerDocument.defaultView?.getComputedStyle(element).display.startsWith('inline') ?? false;
 }
 
 function describe(element: Element): { tag: string; text: string } {

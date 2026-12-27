@@ -1,7 +1,10 @@
+import { useRef } from 'react';
 import type { Rendering, ServerState } from '../core/server';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
 import { CommandButton } from './controls';
+import { Icon } from './icons';
+import { useGlide } from './motion';
 import { useStore } from './useStore';
 
 const TITLES: Record<ServerState['status'], string> = {
@@ -52,7 +55,7 @@ function Progress({ rendering, workspace }: { rendering: Rendering; workspace: W
     <section aria-label="Rendering">
       <progress value={done} max={total || 1} aria-label="Pages rendered" />
       <p role="status">
-        {status === 'done' && problems.length === 0 && `All ${count(total, 'page')} are fine.`}
+        {status === 'done' && problems.length === 0 && <span className="fine"><Icon name="check" />All {count(total, 'page')} are fine.</span>}
         {status === 'done' && problems.length > 0 && `${count(problems.length, 'page')} of ${total.toLocaleString()} with problems:`}
         {status === 'running' && `${done.toLocaleString()} of ${count(total, 'page')}`}
         {status === 'stopped' && `Stopped after ${done.toLocaleString()} of ${count(total, 'page')}.`}
@@ -71,6 +74,8 @@ function Progress({ rendering, workspace }: { rendering: Rendering; workspace: W
 
 function ActivityList({ workspace }: { workspace: Workspace }) {
   const entries = useStore(workspace.activity.state);
+  const list = useRef<HTMLOListElement>(null);
+  useGlide(list, 'li');
   return (
     <section className="activity" aria-label="Activity">
       <header>
@@ -78,7 +83,7 @@ function ActivityList({ workspace }: { workspace: Workspace }) {
         {entries.length > 0 && <button type="button" className="link" onClick={() => { workspace.activity.clear(); }}>Clear</button>}
       </header>
       {entries.length === 0 && <p>What the server does will be listed here.</p>}
-      <ol>
+      <ol ref={list}>
         {entries.map(({ id, time, text, problem }) => (
           <li key={id}>
             <time dateTime={time.toISOString()}>{timeOf(time, true)}</time>

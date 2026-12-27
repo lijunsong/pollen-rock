@@ -865,3 +865,71 @@ test('folds the parts of the file list', async ({ app }) => {
   await others.click();
   await expect(app.file('pollen.rkt')).toBeVisible();
 });
+
+/** Writes down what moves from now on, here and in the page: where, and what of it. */
+async function watchMotion(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const isKeyframes = (effect: AnimationEffect | null): effect is KeyframeEffect => effect?.constructor.name === 'KeyframeEffect';
+    const look = () => {
+      const pages = [...document.querySelectorAll('iframe')].flatMap(({ contentDocument }) => contentDocument ?? []);
+      for (const { effect } of [document, ...pages].flatMap((one) => one.getAnimations())) {
+        if (!isKeyframes(effect)) continue; // instanceof does not know those of a frame
+        const { target, pseudoElement } = effect;
+        const what = Object.keys(effect.getKeyframes()[0] ?? {})
+          .filter((name) => !['offset', 'computedOffset', 'easing', 'composite'].includes(name));
+        const where = target?.getAttribute('class') ?? target?.localName ?? '';
+        if (where.includes('cm-cursorLayer')) continue; // it blinks
+        seen.add(`${where}${pseudoElement ?? ''} ${what.join()} ${target?.textContent.slice(0, 20) ?? ''}`);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  return () => page.evaluate(() => ('seen' in window && window.seen instanceof Set ? [...window.seen].map(String) : []));
+}
+
+test('lets files glide when a folder opens', async ({ app, page }) => {
+  await app.open('index.html.pm');
+  const moved = await watchMotion(page);
+  await app.file('at').click();
+  await expect.poll(moved).toContainEqual(expect.stringMatching(/^row translate index\.html\.pm/));
+  await expect.poll(moved).toContainEqual(expect.stringMatching(/^row opacity/));
+  // They end where they belong
+  await expect.poll(() => app.files.locator('.row').evaluateAll((rows) => rows.flatMap((row) => row.getAnimations()).length)).toBe(0);
+});
+
+test('shows what is new on the page', async ({ app, page }) => {
+  await app.openBeside('index.html.pm');
+  await expect(app.rendered.locator('article')).toHaveText('Hello world, see the big example.');
+  await app.goToEnd();
+  const moved = await watchMotion(page);
+  await page.keyboard.type('\n\n◊p{One more line}');
+  await expect(app.rendered.locator('article')).toContainText('One more line');
+  await expect.poll(moved).toContainEqual(expect.stringMatching(/^p opacity One more line/));
+});
+
+test('does not move the text while someone types', async ({ app, page }) => {
+  await app.open('index.html.pm');
+  await app.goToEnd();
+  await expect.poll(() => app.editor.evaluate((text) => text.closest('.editor')?.getAnimations().length)).toBe(0);
+  const moved = await watchMotion(page);
+  await page.keyboard.type('\n\nOne more line, and ◊em{another} word.');
+  await expect(app.saveStatus).toHaveText('Saved');
+  expect((await moved()).filter((one) => /^(?:cm-|pr-|editor|ͼ)/.test(one))).toEqual([]);
+});
+
+test('moves nothing for those who prefer that', async ({ app, page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const moved = await watchMotion(page);
+  await app.file('at').click();
+  await expect(app.file('custom.html.pm')).toBeVisible();
+  await app.openBeside('index.html.pm');
+  await app.clickOn('◊link');
+  await expect(app.card).toBeVisible();
+  await expect(app.rendered.locator('a')).toHaveAttribute('data-pollen-rock-selected');
+  await app.openSettings();
+  await app.settings('Editor');
+  expect(await moved()).toEqual([]);
+});

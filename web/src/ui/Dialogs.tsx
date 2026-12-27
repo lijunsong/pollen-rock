@@ -5,6 +5,7 @@ import { NEW_KINDS, newEntry } from '../core/newFile';
 import { joinPath, parentOf, stem } from '../core/paths';
 import { DEFAULT_SETTINGS, isColours, isLineLength, LINE_LENGTH } from '../core/settings';
 import type { Dialog, Workspace } from '../core/workspace';
+import { useMarker } from './motion';
 import { useStore } from './useStore';
 
 export function Dialogs({ workspace }: { workspace: Workspace }) {
@@ -179,6 +180,8 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
     deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize, interfaceFont, editorFont, lineLength,
   } = useStore(settings);
   const [current, setCurrent] = useState<SettingsTab>('General');
+  const tabs = useRef<HTMLDivElement>(null);
+  useMarker(tabs);
   const panels: Record<SettingsTab, ReactNode> = {
     General: (
       <>
@@ -238,7 +241,7 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
       <form method="dialog" onSubmit={() => { workspace.closeDialog(); }}>
         <h2>Settings</h2>
         <div
-          role="tablist" aria-label="Settings"
+          ref={tabs} className="marked" role="tablist" aria-label="Settings"
           onKeyDown={({ key, currentTarget }) => {
             const step = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
             if (step === 0) return;
