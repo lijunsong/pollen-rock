@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Param } from '../protocol/messages';
-import { fieldsOf, setField, strayKeywords, argumentsOf } from './args';
+import { argumentsOf, fieldsOf, formKeyOf, setField, strayKeywords } from './args';
 import { allCommands, parse } from './parser';
 import { applyChange } from './positions';
 
@@ -66,4 +66,16 @@ it('finds keywords that a definition does not have', () => {
   const args = argumentsOf(text, commandIn(text));
   expect(strayKeywords(args, PARAMS)).toEqual(['#:start-line']);
   expect(strayKeywords(args, [])).toEqual([]);
+});
+
+describe('the form of a use', () => {
+  const formOf = (text: string) => formKeyOf(argumentsOf(text, commandIn(text)));
+
+  it('is which arguments are given, not how each is written', () => {
+    for (const url of ['"u"', 'home', '◊home', '42']) expect(formOf(`◊link[${url}]{a}`)).toBe('argument body');
+    expect(formOf('◊link["u" "v"]{a}')).toBe('argument argument body');
+    expect(formOf('◊link["u"]')).toBe('argument');
+    expect(formOf('◊link{a}')).toBe('body');
+    expect(formOf('◊link[#:id "x" #:class c]{a}')).toBe('#:class #:id body');
+  });
 });

@@ -399,7 +399,7 @@ export interface Param {
   optional: boolean;
 }
 /**
- * Uses that give the same arguments, whatever their values. tags.uses has all of them.
+ * Uses that give the same named arguments and as many others, whatever their values. tags.uses has all of them.
  */
 export interface Form {
   key: string;

@@ -311,7 +311,10 @@ Pollen itself uses. It was in the browser before, which therefore needed every s
 - Each line written above a use moves it. That alone does not give a tag another version, or
   each save would send the details of most tags again.
 
-Uses are grouped into *forms*: which arguments they have, not their values. The
+Uses are grouped into *forms*, as the calls of a function would be: which named arguments they
+have, how many others, and whether there is text in braces. Not their values, nor whether one is
+a string or a name: that made two ways of `◊link["…"]{…}` and `◊link[home]{…}`, which no one
+would call different, and each value shows it already. The
 definitions are found by reading the Racket code, not running it. So a function
 made by a macro, or imported from a package, is known only by its uses.
 

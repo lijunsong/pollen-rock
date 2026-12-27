@@ -374,11 +374,13 @@
   (-> (cons/c string? use?) jsexpr?)
   (hasheq 'path (car found) 'line (use-line (cdr found)) 'source (use-source (cdr found))))
 
+;; Names, and how many without one. Whether those are strings or code is not a different way to call
+;; a function; braces are, since that is how a tag is given text. `formKeyOf` in core/args.ts does the same.
 (define/contract (form-key arguments)
   (-> (listof argument?) string?)
   (define-values (named others) (partition argument-keyword arguments))
   (string-join (append (sort (map argument-keyword named) string<?)
-                       (map (λ (one) (symbol->string (argument-kind one))) others))
+                       (map (λ (one) (if (eq? (argument-kind one) 'body) "body" "argument")) others))
                " "))
 
 ;; The names of arguments, as far as the definition tells. `namesOf` in core/args.ts does the same.
@@ -532,20 +534,30 @@
    (check-equal? (hash-ref link 'files) 2)
    (check-equal? (hash-ref (hash-ref link 'definition) 'line) 3)
    (check-equal? (map (λ (form) (list (hash-ref form 'key) (hash-ref form 'uses) (hash-ref form 'source))) (hash-ref link 'forms))
-                 '(("string body" 2 "◊link[\"v\"]{two two}") ("#:class string body" 1 "◊link[\"u\" #:class \"c\"]{one}")))
+                 '(("argument body" 2 "◊link[\"v\"]{two two}") ("#:class argument body" 1 "◊link[\"u\" #:class \"c\"]{one}")))
    (check-equal? (for/list ([a (hash-ref link 'arguments)])
                    (list (hash-ref a 'name) (hash-ref a 'optional) (hash-ref a 'uses) (hash-ref a 'distinct) (hash-ref (car (hash-ref a 'values)) 'source)))
                  '(("url" #f 3 2 "u") ("#:class" #t 1 1 "c") ("text" #t 3 2 "one")))
    (check-false (tag-details all "#nothing")))
 
   (test-case
+   "a form is which arguments are given, not how each is written"
+   (define (forms-in text)
+     (define found (index-all (hash "pollen.rkt" "#lang racket/base\n(define (link url . text) 1)" "a.html.pm" (string-append "#lang pollen\n" text))))
+     (map (λ (form) (list (hash-ref form 'key) (hash-ref form 'uses))) (hash-ref (tag-details found "pollen.rkt#link") 'forms)))
+   (check-equal? (forms-in "◊link[\"u\"]{a} ◊link[home]{b} ◊link[◊home]{c} ◊link[42]{d}") '(("argument body" 4)))
+   (check-equal? (forms-in "◊link[\"u\"]{a} ◊link[\"u\" \"v\"]{b} ◊link[\"u\"] ◊link{c}")
+                 '(("argument" 1) ("argument argument body" 1) ("argument body" 1) ("body" 1)))
+   (check-equal? (forms-in "◊link[#:class \"c\" #:id x]{a} ◊link[#:id \"x\" #:class c]{b}") '(("#:class #:id body" 2))))
+
+  (test-case
    "every use of a form, by file and line, a part at a time"
    (define (places uses) (map (λ (use) (list (hash-ref use 'path) (hash-ref use 'line) (hash-ref use 'source))) uses))
-   (check-equal? (places (tag-uses all "pollen.rkt#link" "string body" 0))
+   (check-equal? (places (tag-uses all "pollen.rkt#link" "argument body" 0))
                  '(("a.html.pm" 2 "◊link[\"v\"]{two two}") ("other/plain.html.pmd" 2 "◊link[\"u\"]{one}")))
-   (check-equal? (places (tag-uses all "pollen.rkt#link" "string body" 1)) '(("other/plain.html.pmd" 2 "◊link[\"u\"]{one}")))
-   (check-equal? (tag-uses all "pollen.rkt#link" "string body" 9) '())
-   (check-equal? (tag-uses all "pollen.rkt#link" "code" 0) '())
+   (check-equal? (places (tag-uses all "pollen.rkt#link" "argument body" 1)) '(("other/plain.html.pmd" 2 "◊link[\"u\"]{one}")))
+   (check-equal? (tag-uses all "pollen.rkt#link" "argument body" 9) '())
+   (check-equal? (tag-uses all "pollen.rkt#link" "argument" 0) '())
    (check-equal? (tag-uses all "#nothing" "body" 0) '())
    (define many (index-all (hash "a.html.pm" (string-append* "#lang pollen\n" (for/list ([n 50]) (format "◊em{~a}\n" n))))))
    (define parts (for/list ([skip '(0 20 40 60)]) (tag-uses many "#em" "body" skip)))
