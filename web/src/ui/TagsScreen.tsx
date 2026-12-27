@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'reac
 import type { DocumentPreviewResult, Form, TagDetails, Value } from '../protocol/messages';
 import { DraftRunner } from '../core/draft';
 import { EXAMPLE, onlyExample, withBase } from '../core/page';
+import { byPath, type Listing, type ListingState } from '../core/listing';
 import { joinPath, nameOf } from '../core/paths';
 import type { Tag } from '../core/tags';
 import { formatValue, toHtml } from '../core/values';
@@ -102,6 +103,12 @@ function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails
   const { commandChar } = index.setupFor(usualPath);
   const [attempt, setAttempt] = useState<Attempted>({ source: first?.source ?? `${commandChar}${name}{}`, path: usualPath });
   const field = useRef<HTMLTextAreaElement>(null);
+  const tryThis = (chosen: Attempted) => {
+    setAttempt(chosen);
+    // Which may be out of sight, and is found more easily when one sees the way there
+    field.current?.focus({ preventScroll: true });
+    if (field.current) bringInSight(field.current, 'center');
+  };
   return (
     <article className="tag">
       <header>
@@ -120,35 +127,10 @@ function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails
       <Attempt field={field} attempt={attempt} setAttempt={setAttempt} view={view} workspace={workspace} />
 
       {forms.length > 0 && <h2>{forms.length === 1 ? 'The way you have written it' : `The ${words(forms.length)} ways you have written it`}</h2>}
-      {forms.map(({ key, uses: times, path, source }) => (
-        <div className="example" key={key}>
-          <div>
-            <pre><Source commandChar={commandChar}>{source}</Source></pre>
-            <p>
-              {times === 1 ? 'once' : `${times.toLocaleString()} times`}
-              <button
-                type="button" className="link" title={path}
-                onClick={() => void workspace.open(path, { line: 1, words: source })}
-              >
-                {nameOf(path)}
-              </button>
-              {source !== attempt.source && (
-                <button
-                  type="button" className="link"
-                  onClick={() => {
-                    setAttempt({ source, path });
-                    // Which may be out of sight, and is found more easily when one sees the way there
-                    field.current?.focus({ preventScroll: true });
-                    if (field.current) bringInSight(field.current, 'center');
-                  }}
-                >
-                  Try this
-                </button>
-              )}
-            </p>
-          </div>
-          <DraftResult source={source} view={view} path={path} workspace={workspace} />
-        </div>
+      {forms.map((form) => (
+        <FormExample
+          key={form.key} tag={tag} form={form} commandChar={commandChar} view={view} attempted={attempt.source} onTry={tryThis} workspace={workspace}
+        />
       ))}
 
       <Given given={details.arguments} total={uses} />
@@ -160,6 +142,97 @@ function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails
         </>
       )}
     </article>
+  );
+}
+
+/** One way to write the tag, by an example. All other uses like it are there for those who want to see them. */
+function FormExample({ tag: { id, version }, form: { key, uses, path, source }, commandChar, view, attempted, onTry, workspace }: {
+  tag: Tag;
+  form: Form;
+  commandChar: string;
+  view: View;
+  /** What is in "Try it". */
+  attempted: string;
+  onTry: (chosen: Attempted) => void;
+  workspace: Workspace;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <div className="example">
+      <div>
+        <pre><Source commandChar={commandChar}>{source}</Source></pre>
+        <p>
+          {uses === 1 ? 'once' : `${uses.toLocaleString()} times`}
+          <button
+            type="button" className="link" title={path}
+            onClick={() => void workspace.open(path, { line: 1, words: source })}
+          >
+            {nameOf(path)}
+          </button>
+          {source !== attempted && <button type="button" className="link" onClick={() => { onTry({ source, path }); }}>Try this</button>}
+          {uses > 1 && (
+            <button type="button" className="link" aria-expanded={isOpen} onClick={() => { setIsOpen(!isOpen); }}>
+              {isOpen ? 'Show less' : `Show all ${uses.toLocaleString()}`}
+            </button>
+          )}
+        </p>
+      </div>
+      <DraftResult source={source} view={view} path={path} workspace={workspace} />
+      {/* After a change to the uses, the ones that we have may be wrong */}
+      {isOpen && <Uses key={version} id={id} form={key} total={uses} commandChar={commandChar} attempted={attempted} onTry={onTry} workspace={workspace} />}
+    </div>
+  );
+}
+
+/** Where a tag was used in one form, by file. Only the sources: to run them all would take long, and "Try this" runs one. */
+function Uses({ id, form, total, commandChar, attempted, onTry, workspace }: {
+  id: string;
+  form: string;
+  total: number;
+  commandChar: string;
+  attempted: string;
+  onTry: (chosen: Attempted) => void;
+  workspace: Workspace;
+}) {
+  const [listing] = useState(() => workspace.library.usesOf(id, form));
+  const { items } = useListing(listing);
+  return (
+    <div className="uses">
+      {[...byPath(items)].map(([path, uses]) => (
+        <section key={path} aria-label={path}>
+          <h3>{path}</h3>
+          <ul>
+            {uses.map(({ line, source }, i) => (
+              <li key={i}>
+                <button type="button" className="link" onClick={() => void workspace.open(path, { line, words: source })}>line {line.toLocaleString()}</button>
+                <pre><Source commandChar={commandChar}>{source}</Source></pre>
+                {source !== attempted && <button type="button" className="link" onClick={() => { onTry({ source, path }); }}>Try this</button>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      <More listing={listing} total={total} />
+    </div>
+  );
+}
+
+/** What there is of a listing. The first few come by themselves. */
+function useListing<T>(listing: Listing<T>): ListingState<T> {
+  useEffect(() => { void listing.more(); }, [listing]);
+  return useStore(listing.state);
+}
+
+/** Gets the next few, if there are more. */
+function More<T>({ listing, total }: { listing: Listing<T>; total: number }) {
+  const { items, status, isWhole } = useStore(listing.state);
+  if (status === 'loading') return <p className="loading" role="status">Loading…</p>;
+  if (status === 'ready' && (isWhole || items.length >= total)) return null;
+  return (
+    <p>
+      {status === 'failed' ? 'The server did not answer.' : `${items.length.toLocaleString()} of ${total.toLocaleString()}`}
+      <button type="button" className="link" onClick={() => void listing.more()}>{status === 'failed' ? 'Try again' : 'Show more'}</button>
+    </p>
   );
 }
 

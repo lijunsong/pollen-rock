@@ -42,6 +42,10 @@
   (-> any/c boolean?)
   (if (boolean? v) v (fail 'bad_request "expected true or false: ~s" v)))
 
+(define/contract (check-natural v)
+  (-> any/c exact-nonnegative-integer?)
+  (if (exact-nonnegative-integer? v) v (fail 'bad_request "expected a number from 0: ~s" v)))
+
 (define/contract (check-string-or-null v)
   (-> any/c (or/c string? #f))
   (and v (check-string v))) ; JSON null arrives as #f
@@ -91,6 +95,10 @@
   (hasheq 'tags (for*/hasheq ([id ids] [details (in-value (tag-details index id))] #:when details)
                   (values (string->symbol id) details))))
 
+(define/contract (uses-read id form skip)
+  (-> string? string? exact-nonnegative-integer? jsexpr?)
+  (hasheq 'uses (tag-uses (project-index (picture)) id form skip)))
+
 (define/contract (values-read id argument typed)
   (-> string? string? string? jsexpr?)
   (hasheq 'values (tag-values (project-index (picture)) id argument typed)))
@@ -107,6 +115,7 @@
         "project.render" `(,project-render (start . ,check-boolean))
         "server.restart" `(,server-restart)
         "tags.read" `(,tags-read (ids . ,(check-list check-string)))
+        "tags.uses" `(,uses-read (id . ,check-string) (form . ,check-string) (skip . ,check-natural))
         "tags.values" `(,values-read (id . ,check-string) (argument . ,check-string) (typed . ,check-string))
         "file.read" `(,file-read (path . ,check-path) (known . ,check-string-or-null))
         "file.write" `(,file-write (path . ,check-path)
@@ -191,6 +200,8 @@
   (check-false (failure "project.find" (hasheq 'query "" 'kind "file")))
   (for ([params (list (hasheq) (hasheq 'query "") (hasheq 'query "" 'kind "file" 'extra 1) (hasheq 'query 1 'kind "file") (hasheq 'query "" 'kind #f) '() "x")])
     (check-true (bad? "project.find" params) (format "~s" params)))
+  (for ([skip '(-1 1.5 "1" #f)])
+    (check-true (bad? "tags.uses" (hasheq 'id "#em" 'form "body" 'skip skip)) (format "~s" skip)))
   (for ([path '("" "../x" "/etc/hosts" "dir/../../x" "dir//x" "a\\b")])
     (check-true (bad? "file.read" (hasheq 'path path 'known #f)) path)
     (check-true (bad? "directory.create" (hasheq 'path path)) path)

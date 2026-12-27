@@ -15,6 +15,7 @@ export interface Methods {
   'project.render': { params: Protocol['ProjectRenderParams']; result: 'EmptyResult' };
   'server.restart': { params: Protocol['NoParams']; result: 'EmptyResult' };
   'tags.read': { params: Protocol['TagsReadParams']; result: 'TagsReadResult' };
+  'tags.uses': { params: Protocol['TagsUsesParams']; result: 'TagsUsesResult' };
   'tags.values': { params: Protocol['TagsValuesParams']; result: 'TagsValuesResult' };
   'file.read': { params: Protocol['FileReadParams']; result: 'FileReadResult' };
   'file.write': { params: Protocol['FileWriteParams']; result: 'FileWriteResult' };

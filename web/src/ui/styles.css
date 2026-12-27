@@ -349,6 +349,13 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .example > div > pre { max-height: 14em; overflow: auto; }
 .example p { margin-top: 6px; color: var(--soft); font-size: var(--small); }
 .example p .link { margin-left: 14px; }
+/* All uses of one form, under the example and as wide as that and its result */
+.uses { grid-column: 1 / -1; padding: 4px 16px 14px; border-radius: var(--round); background: var(--side); animation: rise var(--settle); }
+.uses h3 { margin: 12px 0 4px; font-size: var(--small); font-weight: 600; overflow-wrap: anywhere; }
+.uses li { display: flex; align-items: baseline; gap: 16px; padding: 4px 0; font-size: var(--small); }
+.uses li pre { flex: 1; min-width: 0; }
+.uses li .link { flex: none; }
+.uses li .link:first-child { min-width: 4.5rem; font-variant-numeric: tabular-nums; }
 .example textarea { border-color: var(--soft); line-height: 1.6; resize: vertical; }
 iframe.result { display: block; width: 100%; max-height: 480px; border: 0; background: #fff; color-scheme: light; transition: opacity var(--settle); }
 iframe.result[data-ready='false'] { opacity: 0; }
@@ -469,6 +476,8 @@ dialog form > footer button { font-weight: 600; }
   .toolbar > div { display: none; }
   .tag { padding: 12px 16px 48px; }
   .example { grid-template-columns: minmax(0, 1fr); }
+  .uses li { flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+  .uses li pre { order: 1; flex-basis: 100%; }
   .server { display: block; }
   .server > article { padding: 16px; }
   .activity { margin: 0 8px 16px; }

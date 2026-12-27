@@ -1,6 +1,6 @@
 import type {
   Build, DocumentPreviewParams, DocumentPreviewResult, Edit, FileReadResult, FileWriteResult, FinishedBuild, ProjectSyncParams,
-  Rendering, Role, SyncEvent, TagDetails, TagSummary, UsedValue,
+  Rendering, Role, SyncEvent, TagDetails, TagSummary, Use, UsedValue,
 } from '../protocol/messages';
 import type { Api } from './api';
 import { ApiError } from './errors';
@@ -121,6 +121,10 @@ export class FakeApi implements Api {
       const tag = this.tagsById.get(id);
       return tag ? [[id, tag.details]] : [];
     })));
+  }
+
+  uses(): Promise<readonly Use[]> {
+    return Promise.resolve([]);
   }
 
   values(id: string, argument: string, typed: string): Promise<readonly UsedValue[]> {

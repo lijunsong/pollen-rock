@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": [
     "ProjectSyncParams", "SyncEvent", "ProjectFindParams", "ProjectFindResult", "ProjectRenderParams", "NoParams",
-    "TagsReadParams", "TagsReadResult", "TagsValuesParams", "TagsValuesResult",
+    "TagsReadParams", "TagsReadResult", "TagsUsesParams", "TagsUsesResult", "TagsValuesParams", "TagsValuesResult",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
     "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
@@ -23,6 +23,8 @@
     "NoParams": { "$ref": "#/definitions/NoParams" },
     "TagsReadParams": { "$ref": "#/definitions/TagsReadParams" },
     "TagsReadResult": { "$ref": "#/definitions/TagsReadResult" },
+    "TagsUsesParams": { "$ref": "#/definitions/TagsUsesParams" },
+    "TagsUsesResult": { "$ref": "#/definitions/TagsUsesResult" },
     "TagsValuesParams": { "$ref": "#/definitions/TagsValuesParams" },
     "TagsValuesResult": { "$ref": "#/definitions/TagsValuesResult" },
     "FileReadParams": { "$ref": "#/definitions/FileReadParams" },
@@ -358,7 +360,7 @@
       }
     },
     "Form": {
-      "description": "Uses that give the same arguments, whatever their values.",
+      "description": "Uses that give the same arguments, whatever their values. tags.uses has all of them.",
       "type": "object",
       "additionalProperties": false,
       "required": ["key", "uses", "path", "source"],
@@ -389,6 +391,33 @@
         "source": { "description": "Without quotes or braces.", "type": "string" },
         "kind": { "enum": ["string", "code", "body"] },
         "uses": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "TagsUsesParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "form", "skip"],
+      "properties": {
+        "id": { "type": "string" },
+        "form": { "description": "The \"key\" of a Form.", "type": "string" },
+        "skip": { "description": "How many the client has already.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "TagsUsesResult": {
+      "description": "The next few uses of this form, by file and in the order of the text. None if there are no more.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uses"],
+      "properties": { "uses": { "type": "array", "items": { "$ref": "#/definitions/Use" } } }
+    },
+    "Use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line", "source"],
+      "properties": {
+        "path": { "$ref": "#/definitions/Path" },
+        "line": { "description": "Where it starts. The version of a tag stays the same when only this changes.", "type": "integer", "minimum": 1 },
+        "source": { "description": "A very long body is cut out.", "type": "string" }
       }
     },
     "TagsValuesParams": {

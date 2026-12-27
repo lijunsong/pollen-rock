@@ -1,5 +1,6 @@
-import type { TagDetails, UsedValue } from '../protocol/messages';
+import type { TagDetails, Use, UsedValue } from '../protocol/messages';
 import type { Api } from './api';
+import { Listing } from './listing';
 import { Store } from './store';
 import type { ProjectState } from './sync';
 import { TagIndex } from './tags';
@@ -37,7 +38,7 @@ export class TagLibrary {
   #batch: Batch | null = null;
   readonly #values = new Map<string, readonly UsedValue[]>();
 
-  constructor(readonly api: Pick<Api, 'tags' | 'values'>) {}
+  constructor(readonly api: Pick<Api, 'tags' | 'uses' | 'values'>) {}
 
   follow({ server, tags, setups }: ProjectState): void {
     const isComplete = server?.indexing === false;
@@ -48,6 +49,11 @@ export class TagLibrary {
     this.#tags = tags;
     this.#setups = setups;
     this.state.update({ isComplete, index: new TagIndex(tags, setups) });
+  }
+
+  /** All uses of a tag in one form, by its key. */
+  usesOf(id: string, form: string): Listing<Use> {
+    return new Listing((skip) => this.api.uses(id, form, skip));
   }
 
   /** Those values that were asked for before. */
