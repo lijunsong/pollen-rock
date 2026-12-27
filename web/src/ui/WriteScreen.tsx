@@ -5,6 +5,7 @@ import { shownLayout, showsSideBar, type Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
 import { CommandButton } from './controls';
 import { Editor } from './Editor';
+import { Logo } from './icons';
 import { PagePane } from './PagePane';
 import { useStore } from './useStore';
 
@@ -21,7 +22,7 @@ export function WriteScreen({ workspace }: { workspace: Workspace }) {
         <section className="editor-pane" aria-label="Editor" ref={text}>
           {document
             ? <DocumentEditor key={document.id} session={document} workspace={workspace} />
-            : <p className="empty">Choose a file to start writing.</p>}
+            : <div className="start"><Logo /><p>Choose a file to start writing</p></div>}
         </section>
       )}
       {page && layout !== 'text' && <PagePane key={page.id} session={page} workspace={workspace} layout={layout} />}

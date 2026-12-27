@@ -170,11 +170,17 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 @keyframes from-left { from { opacity: 0; transform: translateX(-40px); } }
 @keyframes from-right { from { opacity: 0; transform: translateX(60px); } }
 @keyframes appear { from { opacity: 0; } }
+@keyframes breathe { from { opacity: .3; } }
 
 /* ------------------------------------------------------------ writing */
 
 .write { flex: 1; display: flex; min-height: 0; overflow: hidden; }
 .editor-pane, .page-pane { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* Nothing is open yet */
+.start { flex: 1; display: grid; place-content: center; justify-items: center; gap: 24px; padding: 24px; color: var(--soft); text-align: center; }
+.nib { fill: color-mix(in srgb, currentColor 22%, transparent); stroke: currentColor; stroke-width: 2.5; animation: breathe 2.5s ease-in-out infinite alternate; }
+.nib circle { fill: none; }
 
 /* Beside a page, the text gets what its lines need, and the page what is left. A pane has the font of the text only
    to measure in it. */
