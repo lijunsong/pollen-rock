@@ -123,3 +123,8 @@ export function hostText(text: string, nodes: readonly Node[], { isProse }: { is
 function isSilent(text: string, { head }: Command): boolean {
   return head !== null && SILENT.test(text.slice(head.from, head.to));
 }
+
+/** Where to start writing. Typing before the #lang line would break the document. */
+export function startOf(text: string): number {
+  return /^#lang .*\n+/.exec(text)?.[0].length ?? 0;
+}

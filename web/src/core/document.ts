@@ -69,6 +69,8 @@ export class DocumentSession {
   /** Stays the same when the file is renamed. */
   readonly id = nextId++;
   readonly state: Store<DocumentState>;
+  /** Where the cursor is, or was when the text was last shown. Null if it never was. Not in the state, since nothing shows it. */
+  cursor: number | null = null;
   #version: string | null = null;
   /** What is on disk at that version. */
   #disk = '';

@@ -14,7 +14,7 @@ import { currentTrace, type DocumentSession } from '../core/document';
 import { draftOf, firstChoice, helpAt, nextStop, wordsToWrap, type Help, type HelpContext, type Suggestion } from '../core/help';
 import { isHeading } from '../core/headings';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
-import { dialectOf, hasCommands, isProse, type Dialect } from '../core/languages';
+import { dialectOf, hasCommands, isProse, startOf, type Dialect } from '../core/languages';
 import { allCommands, commandFrom, commandsAt, isInCode, markupOf, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, paragraphAround, read, type Span } from '../core/positions';
 import { isPage } from '../core/paths';
@@ -231,8 +231,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
     parent,
     state: before?.state ?? EditorState.create({
       doc: text,
-      // After the #lang line: typing before it would break the document
-      selection: { anchor: /^#lang .*\n+/.exec(text)?.[0].length ?? 0 },
+      selection: { anchor: startOf(text) },
       extensions: extensionsFor(session, workspace),
     }),
     ...(before && { scrollTo: before.scroll }),
@@ -338,7 +337,8 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
     EditorView.contentAttributes.of({ 'aria-label': 'Document text' }),
     openOnClick(session, workspace),
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-    EditorView.updateListener.of(({ docChanged, state }) => {
+    EditorView.updateListener.of(({ docChanged, selectionSet, state }) => {
+      if (docChanged || selectionSet) session.cursor = state.selection.main.head;
       if (docChanged) session.edit(state.doc.toString());
     }),
   ];

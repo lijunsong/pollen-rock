@@ -13,7 +13,7 @@ import { useStore } from './useStore';
 export function WriteScreen({ workspace }: { workspace: Workspace }) {
   const state = useStore(workspace.state);
   const settings = useStore(workspace.settings);
-  const { document, page } = state;
+  const { document, page, isArriving } = state;
   const layout = shownLayout(state);
   const text = useRef<HTMLElement>(null);
   useSlide(text, `${layout} ${String(showsSideBar(state, settings))}`);
@@ -23,7 +23,7 @@ export function WriteScreen({ workspace }: { workspace: Workspace }) {
         <section className="editor-pane" aria-label="Editor" ref={text}>
           {document
             ? <DocumentEditor key={document.id} session={document} workspace={workspace} />
-            : <div className="start"><Logo /><p>Choose a file to start writing</p></div>}
+            : !isArriving && <div className="start"><Logo /><p>Choose a file to start writing</p></div>}
         </section>
       )}
       {page && layout !== 'text' && <PagePane key={page.id} session={page} workspace={workspace} layout={layout} />}

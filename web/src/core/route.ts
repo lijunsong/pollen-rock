@@ -10,6 +10,7 @@ export type Route =
   | { readonly screen: 'tags'; readonly tag: string | null }
   | { readonly screen: 'server' };
 
+/** Where nothing is open. */
 const START: Route = { screen: 'write', path: null, layout: 'text' };
 
 export function routeOf({ screen, opening, document, layout, tag }: WorkspaceState): Route {
@@ -34,7 +35,7 @@ export function routeOf({ screen, opening, document, layout, tag }: WorkspaceSta
 export function addressOf(route: Route): string {
   switch (route.screen) {
     case 'write':
-      if (route.path === null) return '';
+      if (route.path === null) return query({ screen: 'write' });
       return query({ file: route.path, ...(route.layout !== 'text' && { view: route.layout }) });
     case 'tags':
       return query({ screen: 'tags', ...(route.tag !== null && { tag: route.tag }) });
@@ -69,7 +70,7 @@ function placeOf(route: Route): string | null {
   }
 }
 
-/** Anyone can write an address. One that makes no sense leads to the start. */
+/** Anyone can write an address. One that makes no sense leads to the start. None at all is for `lastRoute`. */
 export function routeAt(address: string): Route {
   const values = new URLSearchParams(address);
   const screen = values.get('screen');

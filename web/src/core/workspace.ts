@@ -1,10 +1,12 @@
 import type { OpenDocument, Role } from '../protocol/messages';
 import { ActivityLog } from './activity';
 import type { Api } from './api';
+import { Bookmarks } from './bookmarks';
 import { currentTrace, DocumentSession, selectedCommand } from './document';
 import { DraftRunner, PreviewQueue } from './draft';
-import { isConflict, messageOf } from './errors';
+import { isConflict, isNotFound, messageOf } from './errors';
 import { Headings } from './headings';
+import { startOf } from './languages';
 import { TagLibrary } from './library';
 import type { NewEntry } from './newFile';
 import { ancestors, isSource, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
@@ -44,6 +46,8 @@ export interface WorkspaceState {
   /** The file or directory last clicked, which commands such as Delete are about. */
   readonly selected: Selection | null;
   readonly screen: Screen;
+  /** We are finding out where someone was last, so nothing is shown yet that they would only see for a moment. */
+  readonly isArriving: boolean;
   /** What was asked for. `shownLayout` is what there is to show. */
   readonly layout: Layout;
   readonly sideBar: Readonly<Record<Spot, boolean>>;
@@ -126,6 +130,7 @@ export class Workspace {
     page: null,
     selected: null,
     screen: 'write',
+    isArriving: false,
     layout: 'text',
     sideBar: { text: true, page: false, elsewhere: true, narrow: true },
     isNarrow: false,
@@ -152,6 +157,7 @@ export class Workspace {
   constructor(
     readonly api: Api,
     readonly settings = new Store<Settings>(DEFAULT_SETTINGS),
+    readonly bookmarks = new Bookmarks(),
   ) {
     this.project = new ProjectSync(api);
     this.server = new ServerControl(api, this.activity);
@@ -161,6 +167,13 @@ export class Workspace {
     this.project.state.subscribe(() => { this.#follow(); });
     this.project.isConnected.subscribe(() => { this.#followServer(); });
     this.state.subscribe(() => { this.#look(); });
+    let last: DocumentSession | null = null;
+    this.state.subscribe(() => {
+      const { document } = this.state.get();
+      if (document === last) return;
+      this.bookmark(last);
+      last = document;
+    });
   }
 
   /** Follows the project until aborted. */
@@ -227,7 +240,11 @@ export class Workspace {
       this.draft.reset();
       this.state.update({ tabs: known ? this.state.get().tabs : [...this.state.get().tabs, document], document, opening: null, notice: null });
       this.#show(document);
-      if (!known) await document.load();
+      if (!known) {
+        await document.load();
+        const place = this.bookmarks.positionIn(path, document.state.get().text);
+        if (place !== null) document.goTo({ from: place, to: place });
+      }
     }
     const { document } = this.state.get();
     if (document?.path !== path || request !== this.#opening) return;
@@ -315,6 +332,31 @@ export class Workspace {
   }
 
   // ------------------------------------------------------------ screens
+
+  /** Remembers where someone is in the text, for when they come back. */
+  bookmark(document = this.state.get().document): void {
+    const { server } = this.project.state.get();
+    if (!document || !server) return;
+    const { phase, text, goal } = document.state.get();
+    if (phase === 'ready') this.bookmarks.put(server.project, document.path, text, document.cursor ?? goal?.from ?? startOf(text));
+  }
+
+  /** The file that someone was in last, unless it is gone. */
+  async lastRoute(): Promise<Route | null> {
+    this.state.update({ isArriving: true });
+    try {
+      const project = await this.project.state.until(({ server }) => server?.project ?? null);
+      const path = this.bookmarks.lastIn(project);
+      if (path === null) return null;
+      await this.api.read(path);
+      return { screen: 'write', path, layout: 'text' };
+    } catch (error) {
+      if (!isNotFound(error)) this.#showError(error);
+      return null;
+    } finally {
+      this.state.update({ isArriving: false });
+    }
+  }
 
   /** Shows what an address says. */
   async go(route: Route): Promise<void> {

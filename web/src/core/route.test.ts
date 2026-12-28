@@ -8,7 +8,7 @@ describe('addresses', () => {
 
   it('are easy to read, and lead back to what they are of', () => {
     const cases: [Route, string][] = [
-      [START, ''],
+      [START, '?screen=write'],
       [{ screen: 'write', path: 'notes/a.html.pm', layout: 'text' }, '?file=notes/a.html.pm'],
       [{ screen: 'write', path: 'a.html.pm', layout: 'both' }, '?file=a.html.pm&view=both'],
       [{ screen: 'write', path: 'a b+c&d=#%?é.pm', layout: 'page' }, '?file=a%20b%2Bc%26d%3D%23%25%3F%C3%A9.pm&view=page'],
@@ -29,7 +29,7 @@ describe('addresses', () => {
 
   it('that make no sense lead to the start, and never out of the project', () => {
     const files = ['', '..', '../a', '/etc/hosts', 'a//b', 'a/', './a', 'a\\b', 'a%00'];
-    for (const address of ['?', '?x=1', '?screen=no', '?%', ...files.map((file) => `?file=${file}`)]) expect(routeAt(address), address).toEqual(START);
+    for (const address of ['', '?', '?x=1', '?screen=no', '?%', ...files.map((file) => `?file=${file}`)]) expect(routeAt(address), address).toEqual(START);
     expect(routeAt('?file=a.pm&view=no')).toEqual({ screen: 'write', path: 'a.pm', layout: 'text' });
   });
 });

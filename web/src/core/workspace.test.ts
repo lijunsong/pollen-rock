@@ -60,6 +60,46 @@ async function changed(path?: string) {
   await settle();
 }
 
+describe('coming back', () => {
+  /** Another page in the same browser. */
+  const newPage = async () => {
+    workspace.bookmark(); // as when a page is hidden
+    page.abort();
+    page = new AbortController();
+    workspace = new Workspace(api, undefined, workspace.bookmarks);
+    const route = workspace.lastRoute();
+    expect(state().isArriving).toBe(true);
+    void workspace.run(page.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state().isArriving).toBe(false);
+    return route;
+  };
+  const goal = () => state().document?.state.get().goal;
+
+  it('leads to the file that was open, at the place of the cursor', async () => {
+    await workspace.open('notes/n.html.pm');
+    await workspace.open('a.html.pm');
+    const { document } = state();
+    if (document) document.cursor = 2;
+    await workspace.open('b.txt');
+    expect(await newPage()).toEqual({ screen: 'write', path: 'b.txt', layout: 'text' });
+    api.files.set('a.html.pm', 'two, one'); // by another program
+    await workspace.open('a.html.pm');
+    expect(goal()).toEqual({ from: 7, to: 7 });
+    await newPage();
+    await workspace.open('a.html.pm', { from: 1, to: 2 }); // asked for
+    expect(goal()).toEqual({ from: 1, to: 2 });
+  });
+
+  it('leads nowhere if nothing is known, or the file is gone', async () => {
+    expect(await newPage()).toBeNull();
+    await workspace.open('a.html.pm');
+    api.files.delete('a.html.pm');
+    expect(await newPage()).toBeNull();
+    expect(state().notice).toBeNull();
+  });
+});
+
 describe('opening', () => {
   it('saves the open file before switching', async () => {
     await workspace.open('a.html.pm');
