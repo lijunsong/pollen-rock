@@ -43,7 +43,7 @@ export type DeleteOutput = boolean;
 export type ErrorCode = "bad_request" | "not_found" | "conflict" | "not_text" | "not_buildable" | "internal";
 
 /**
- * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Methods answer with <Method>Result, or EmptyResult if there is nothing to say. Only project.sync answers with a stream: a SyncEvent per line, and an empty line now and then as a sign of life. Failed requests answer with ErrorResult and a 4xx or 5xx status. See DESIGN.md.
+ * Messages between the editor and the server. Each method is POST /rpc/<method> with a JSON body matching <Method>Params, or NoParams. Methods answer with <Method>Result, or EmptyResult if there is nothing to say. Only project.sync answers with a stream: a SyncEvent per line, and an empty line now and then as a sign of life. Failed requests answer with ErrorResult and a 4xx or 5xx status.
  */
 export interface Protocol {
   ProjectSyncParams: ProjectSyncParams;

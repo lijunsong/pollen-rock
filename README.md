@@ -20,7 +20,8 @@ See [pollen-rock](https://docs.racket-lang.org/pollen-rock/) for documentation.
 
 A new editor, written in TypeScript, is being built in [web/](web). It will
 replace the one in `editor/`; until then both are available, at `/next/` and
-`/editor`. [DESIGN.md](DESIGN.md) explains how it works and how to add to it.
+`/editor`. [CLAUDE.md](CLAUDE.md) has the rules for working on it, and the
+decisions behind it.
 
     cd web
     npm install
