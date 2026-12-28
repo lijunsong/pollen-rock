@@ -1,26 +1,35 @@
 # Pollen Rock
 
 A local web server (Racket) and in-browser editor (TypeScript) for
-[Pollen](https://docs.racket-lang.org/pollen/) projects. Read
-[DESIGN.md](DESIGN.md) before changing the new editor or its API: it records why
-things are the way they are, including what failed.
+[Pollen](https://docs.racket-lang.org/pollen/) projects. The goals, in order:
 
-| Path | What it is |
+1. Changes can be verified by a program, so that people and agents can work on it safely.
+2. New features are easy to add.
+3. The editor shows what Pollen commands *do*: what each was given and what it returned.
+4. A project can be managed in the browser alone: its text, files, tag functions and server.
+
+**The source is the source of truth.** This file has only what the code cannot tell: rules,
+and decisions with their reasons. How something works is explained in comments next to it, so
+read those before you change it. If this file describes something that the code does in
+another way, believe the code and correct this file. Code that breaks a rule is a bug.
+
+| Directory | What it is |
 |---|---|
-| `pollen-rock/` | The server. `rpc/` is the new API, `handlers/` the old `/rest` one |
-| `protocol/schema.json` | Every message between the new editor and the server |
+| `pollen-rock/` | The server. `rpc/` is the API of the new editor, `handlers/` the old `/rest` one |
+| `protocol/` | The schema of every message between the new editor and the server |
 | `web/` | The new editor, at `/next/` |
 | `editor/` | The old editor, at `/editor`. Being replaced: fix bugs, add no features |
 
+**Frontend design is in [web/CLAUDE.md](web/CLAUDE.md).** Read it before you change how
+something looks, moves, is laid out or is worded.
+
 ## Commands
 
-`raco` is for Racket and `npm` for TypeScript. Keep them separate: npm scripts do
-not run Racket's tests. Both of these must pass before work is done:
+`raco` is for Racket and `npm` for TypeScript; neither runs the other's tests. Both of these
+must pass before work is done:
 
     raco test pollen-rock          # in the repository root: all Racket tests
     cd web && npm run check        # all TypeScript checks and tests
-
-Single Racket files: `raco test pollen-rock/guard.rkt`.
 
 In `web/`:
 
@@ -30,85 +39,29 @@ In `web/`:
     npm run check:unit     # vitest: unit tests, and integration with the real server
     npm run check:e2e      # Playwright, on the last `npm run build`
     npm run build          # `dist` is committed: build before you commit web/
-    npm run generate       # after changing protocol/schema.json
+    npm run generate       # after changing the protocol's schema
 
-One test: `npx vitest run -t 'part of its name'` or
+One test: `raco test <file>`, `npx vitest run -t 'part of its name'` or
 `npx playwright test --project=webkit -g 'part of its name'`.
 
-To run the server from this checkout:
+To run the server from this checkout (`raco pollen-rock` runs whichever version is installed
+as a package, which may be another one):
 
     raco make pollen-rock/main.rkt     # after each change, or every start and build is slow
-    racket pollen-rock/main.rkt --start-dir <project>
-
-`raco pollen-rock` runs whichever version is installed as a package, which may be
-another one.
-
-## Racket
-
-- **Every function at the top level of a module uses `define/contract`**, and
-  every struct `struct/contract`. `tests/check-contracts.rkt` enforces this.
-  Local functions and helpers in `(module+ test ...)` do not need contracts.
-- Make contracts say something. Prefer `(listof path?)` to `list?`, name the
-  shapes that recur (`project-path/c`, `version/c`, `error-code/c`), and use
-  `any/c` only for what can truly be any value, such as a traced argument.
-- A contract violation means a bug in our code. Bad input from a client is not
-  one: `rpc/main.rkt` lists a check for each parameter of each method, which
-  reports it with `fail`. The functions behind it can then have strict contracts,
-  such as `project-path/c`.
-- Put unit tests in `(module+ test ...)` next to the code. A change to the server
-  is tested here, even if the TypeScript integration tests also cover it.
-- `define/contract` cannot annotate macros; explain those in a comment.
-
-## TypeScript
-
-- `strict` and more is on. No `any`, no `!`, no `as` to silence the compiler.
-  Data from outside goes through `parseMessage`, which checks it.
-- Exported functions in `core/` declare their return types (enforced).
-- Behaviour goes in `src/core/`, which knows nothing of React, CodeMirror or the
-  browser (enforced). Components in `src/ui/` display its state.
-- Model states as unions, and end a `switch` over one with `satisfies never`, so
-  that the compiler points out every place a new case has to be handled.
-- What a user can do is a command in `core/commands.ts`, not a handler in a
-  component.
-- Before changing how something looks or is worded, read "Interface" in DESIGN.md.
-
-## Protocol
-
-`protocol/schema.json` comes first: change it, run `npm run generate`, then
-change both sides. Never edit `types.gen.ts`.
-
-- What changes by itself is a part of the state in `rpc/sync.rkt`, not a new stream.
-- What is sent must not grow with the project. Measure it: `node web/scripts/bench.mjs`.
-- Do not look at the disk without a reason that DESIGN.md lists, and never at all files
-  because of one. The picture of the project (`rpc/picture.rkt`) can be old, so nothing that
-  changes a file may rely on it.
-- What the server keeps in memory is kept with what it was made of (a version or a
-  stamp), and compared before use. Never write such things into the project.
-
-## Testing
-
-- A bug fix comes with a test that fails without it.
-- Prefer the real thing: integration tests run the real server on a copy of
-  `web/fixtures/site`. Fake the server only to control timing or failures, as in
-  `document.test.ts`, with `core/fakeApi.ts`.
-- `core/parser.ts` is compared with Pollen's own reader. If they disagree, ours
-  is wrong.
-- In browser tests, find elements by role and name, as a user would. Wait for
-  something to appear; never for a fixed time.
+    racket pollen-rock/main.rkt --start-dir <a copy of a project>
 
 ## Safety
 
-This server edits files and runs code on the user's machine.
+This server edits files and runs code on the user's machine, so it must obey only its user.
 
-- Every request goes through `guard.rkt`. Do not add a way around it, and do not
-  send `Access-Control-Allow-Origin`.
-- Paths from a client are checked before use: `check-path` in `rpc/main.rkt`.
-  Functions that take a path have `project-path/c` in their contract.
-- Never overwrite or delete a user's file silently. Writes name the version they
-  started from, moves refuse to replace, and deleting asks first, because it is
-  permanent. Anything that changes files goes through `exclusively` in `rpc/lock.rkt`.
-- The project's code runs only in processes of its own (`rpc/process.rkt`), within
-  limits on time and memory, and only when
+- Every request goes through the guard, which stops pages of other sites. Do not add a way
+  around it, and do not send `Access-Control-Allow-Origin`.
+- Paths from a client are checked before use, and must stay inside the project.
+- Never overwrite or delete a user's file silently. Writes name the version they started
+  from, moves refuse to replace, and deleting asks first, because it is permanent. Whatever
+  changes files does so under the lock of the project, one change at a time.
+- The project's code runs only in processes of its own, within limits on time and memory,
+  and only when
   - someone sees what a document gives (its output, or the details of a command), and it
     was saved or the server learned of another change in the project;
   - the user asks, such as with "Render project";
@@ -118,10 +71,119 @@ This server edits files and runs code on the user's machine.
 
   Never because the cursor moved. The old API and pages opened directly still
   render in the server; do not add to that.
+- Those processes are not a sandbox. A document can do whatever its author can, and scripts
+  in its pages have the same origin as the editor. We accept that, because the author's code
+  runs here anyway.
 - Test on a copy of a project, never on a real one: rendering writes files.
+
+## Decisions
+
+Do not undo these without knowing the reason. When one changes, change it here.
+
+**Protocol.** The editor is used on phones, over connections that are slow and break, and on
+projects with tens of thousands of files.
+
+- What is sent depends on what someone looks at, never on the size of the project. Measure it
+  with `node web/scripts/bench.mjs`.
+- One stream tells a client all that changes by itself, as differences between states. A new
+  thing that changes is a part of that state, not another stream.
+- Asking again must be harmless, since an answer can get lost.
+- JSON, not protobuf: the strictness comes from the schema, which both sides are tested
+  against, and Racket has little support for protobuf. `fetch`, not WebSocket: one request
+  with many responses is all we need.
+
+**The disk.** The server has a picture of the project in memory. It looks at the disk only
+when someone gives a reason, such as loading the editor, unfolding a directory, saving or
+"Render again", and then only at what that is about; loading the editor and rendering the
+project are the only reasons to look at every file.
+
+- So the picture can be old, and nothing that changes a file may rely on it.
+- We tried looking at every file once a second, which was too slow for large projects, and
+  notifications of the operating system, which miss changes on every platform.
+- Which files a page depends on cannot be known, because its code can read any. So any change
+  in the project runs the visible page again, and "Render again" uses nothing that was kept.
+- What is kept in memory is kept with what it was made of (a version or a stamp), and
+  compared before use. Never write such things into the project, where git would list them.
+- There is no trash. Writing in Pollen is programming, and we expect projects to be in git.
+
+**Running documents.**
+
+- To show what a command does, the whole document runs. Alone, a command would not see the
+  definitions, counters and metas before it.
+- What a function returned need not be what is on the page, since `root` can change it. The
+  interface says "Returned" for that reason. Uses of macros are not recorded.
+- Pollen's own render cache misses changes to files that `pollen.rkt` requires or reads, so
+  what the editor shows is rendered without it. "Render project" does use it.
+- Nothing that must be finished may belong to the thread of a request: the web server kills
+  that thread without cleanup when the client leaves.
+
+**Any Pollen project.** The editor has to work with every project, not only with those that
+look like ours.
+
+- Files are listed by name. Titles were a mistake: projects set them in different ways or not
+  at all, and people number files to put them in order.
+- Tags are found by reading code, never by running it. So a function that a macro makes, or a
+  package provides, is known only by its uses.
+- Names of tags mean nothing by themselves, and an output need not be a web page.
+- Use the words of Pollen's documentation, such as source file, target, pagetree and tag
+  function. If it has none for something, use a plain word.
+- In Markdown sources, Pollen turns what commands give into text before it parses that. So a
+  tag that returns an X-expression shows up as code there, also with `raco pollen render`.
+
+**Commands in any language.** The parser of a file's language gets the text with the commands
+blanked out, instead of a combined mode for each language, which does not scale.
+
+## Racket
+
+- **Every function at the top level of a module uses `define/contract`**, and
+  every struct `struct/contract`. A test enforces this. Local functions and helpers in
+  `(module+ test ...)` do not need contracts. Macros cannot have one; explain those in a
+  comment.
+- Make contracts say something. Prefer `(listof path?)` to `list?`, name the shapes that
+  recur, and use `any/c` only for what can truly be any value.
+- A contract violation means a bug in our code. Bad input from a client is not one: the
+  parameters of each method are checked where requests arrive, and reported as errors. The
+  functions behind can then have strict contracts.
+- Put unit tests in `(module+ test ...)` next to the code. A change to the server
+  is tested here, even if the TypeScript integration tests also cover it.
+
+## TypeScript
+
+- `strict` and more is on. No `any`, no `!`, no `as` to silence the compiler. Data from
+  outside is validated against the schema when it arrives.
+- Behaviour goes in `web/src/core/`, which knows nothing of React, CodeMirror or the browser,
+  and whose exported functions declare their return types (both enforced). Components in
+  `web/src/ui/` display its state.
+- Model states as unions, and end a `switch` over one with `satisfies never`, so
+  that the compiler points out every place a new case has to be handled.
+- What a user can do is a command in the list of commands, not a handler in a component.
+  That gives it a shortcut and a place in the search box.
+- The protocol's schema comes first: change it, generate the types, then change both sides.
+  Never edit generated types.
+
+## Testing
+
+- A bug fix comes with a test that fails without it.
+- Prefer the real thing: integration tests run the real server on a copy of the fixture
+  project. Fake the server only to control timing or failures.
+- The editor's parser is compared with Pollen's own reader. If they disagree, ours is wrong.
+- In browser tests, find elements by role and name, as a user would. Wait for
+  something to appear; never for a fixed time.
 
 ## Style
 
-- Comments say why, or what is surprising. Names say what.
+- Comments say why, or what is surprising. Names say what. A reason that concerns one place
+  in the code belongs there, and not in this file.
 - Add a dependency only if it saves real work.
-- When a decision in DESIGN.md changes, change DESIGN.md with it.
+
+## Known gaps
+
+- After deleting or renaming a poly source, its output files stay: the server cannot be sure of
+  the targets without running the project's code.
+- "Render project" renders poly sources to their first target only, as `raco pollen render` does.
+- Previews ignore `external-renderer`, and settings that a project computes are not found.
+- The list of files does not follow the order of `index.ptree`, as Pollen's dashboard does.
+- Files that are not text cannot be uploaded.
+- There is no `raco pollen publish`. It deletes its destination first, which needs more care
+  than a button.
+- The server cannot restart itself on Windows.
