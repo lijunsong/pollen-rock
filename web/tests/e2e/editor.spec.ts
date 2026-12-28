@@ -753,7 +753,7 @@ test('starts as usual from an address that makes no sense', async ({ app, page, 
 });
 
 test('remembers settings', async ({ app, server }) => {
-  const setting = app.page.getByRole('checkbox', { name: /deletes the file rendered from it/ });
+  const setting = app.page.getByRole('checkbox', { name: 'Delete the rendered file too' });
   await app.openSettings();
   await expect(setting).toBeChecked();
   await setting.uncheck();
@@ -772,6 +772,29 @@ test('remembers settings', async ({ app, server }) => {
   await app.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(app.editor).toHaveCount(0);
   await access(join(server.root, 'index.html'));
+});
+
+test('shows each setting in one row, also on a narrow screen', async ({ app, page }) => {
+  await app.openSettings();
+  await page.setViewportSize({ width: 390, height: 760 });
+  for (const tab of ['General', 'Editor', 'Interface'] as const) {
+    const panel = await app.settings(tab);
+    const room = await panel.boundingBox();
+    for (const control of await panel.locator('input, select').all()) {
+      const name = await control.evaluate((element) => element.id);
+      const [box, label] = [await control.boundingBox(), await panel.locator(`label[for="${name}"]`).boundingBox()];
+      if (!room || !box || !label) throw new Error('a setting is not shown');
+      expect(label.x + label.width).toBeLessThanOrEqual(box.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(room.x + room.width + 1);
+      expect(label.y).toBeLessThan(box.y + box.height);
+    }
+  }
+  const close = page.getByRole('checkbox', { name: 'Close braces and brackets' });
+  await app.settings('Editor');
+  await expect(close).toBeChecked();
+  // By force, because it is the label of the row that gets the click
+  await page.getByText('Typing the opening one also types the closing one').click({ force: true });
+  await expect(close).not.toBeChecked();
 });
 
 test('sets the fonts and the length of lines', async ({ app, server }) => {

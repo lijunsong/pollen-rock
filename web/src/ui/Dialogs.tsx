@@ -182,20 +182,20 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
   const panels: Record<SettingsTab, ReactNode> = {
     General: (
       <>
-        <label className="check">
-          <input type="checkbox" checked={maximize} onChange={() => { workspace.toggleMaximize(); }} />
-          Maximize the editing area. Point at the top or left edge for tabs and files
-        </label>
+        <Switch
+          label="Maximize the editing area" note="Point at the top or left edge for tabs and files"
+          checked={maximize} onChange={() => { workspace.toggleMaximize(); }}
+        />
         {document.fullscreenEnabled && (
           <Select
-            label="When maximized, it fills" value={maximizeTo} options={{ window: 'This window', screen: 'The whole screen' }}
+            isPart label="When maximized, it fills" value={maximizeTo} options={{ window: 'This window', screen: 'The whole screen' }}
             onChange={(value) => { settings.update({ maximizeTo: value }); }}
           />
         )}
-        <label className="check">
-          <input type="checkbox" checked={deleteOutput} onChange={({ target }) => { settings.update({ deleteOutput: target.checked }); }} />
-          Renaming or deleting a source also deletes the file rendered from it
-        </label>
+        <Switch
+          label="Delete the rendered file too" note="When its source is renamed or deleted"
+          checked={deleteOutput} onChange={(checked) => { settings.update({ deleteOutput: checked }); }}
+        />
       </>
     ),
     Editor: (
@@ -205,22 +205,20 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
           onChange={(value) => { settings.update({ editorFont: value }); }}
         />
         <LineLengthSetting value={lineLength} onChange={(value) => { settings.update({ lineLength: value }); }} />
-        <label className="check">
-          <input type="checkbox" checked={focus} onChange={() => { workspace.toggleFocus(); }} />
-          Focus on what the cursor is in, and dim the rest
-        </label>
+        <Switch label="Focus" note="Dims all but what the cursor is in" checked={focus} onChange={() => { workspace.toggleFocus(); }} />
         <Select
-          label="Focus on" value={focusOn} options={{ paragraph: 'The paragraph, up to an empty line', line: 'The line, up to a line break' }}
+          isPart label="Focus on" value={focusOn}
+          options={{ paragraph: 'The paragraph, up to an empty line', line: 'The line, up to a line break' }}
           onChange={(value) => { settings.update({ focusOn: value }); }}
         />
-        <label className="check">
-          <input type="checkbox" checked={typeWithAt} onChange={({ target }) => { settings.update({ typeWithAt: target.checked }); }} />
-          Typing @ writes ◊, and @@ writes @
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={closeBrackets} onChange={({ target }) => { settings.update({ closeBrackets: target.checked }); }} />
-          Typing an opening brace or bracket also types the closing one
-        </label>
+        <Switch
+          label="Typing @ writes ◊" note="And typing @@ writes @"
+          checked={typeWithAt} onChange={(checked) => { settings.update({ typeWithAt: checked }); }}
+        />
+        <Switch
+          label="Close braces and brackets" note="Typing the opening one also types the closing one"
+          checked={closeBrackets} onChange={(checked) => { settings.update({ closeBrackets: checked }); }}
+        />
       </>
     ),
     Interface: (
@@ -272,49 +270,64 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
   );
 }
 
-/** `options`: the name of each value. */
-function Select<T extends string>({ label, value, options, onChange }: {
+interface SettingName {
   label: string;
-  value: T;
-  options: Readonly<Record<T, string>>;
-  onChange: (value: T) => void;
-}) {
-  const isOption = (chosen: string): chosen is T => Object.hasOwn(options, chosen);
-  return (
-    <label>
-      {label}
-      <select value={value} onChange={({ target }) => { if (isOption(target.value)) onChange(target.value); }}>
-        {Object.entries<string>(options).map(([option, name]) => <option key={option} value={option}>{name}</option>)}
-      </select>
-    </label>
-  );
+  note?: string;
+  /** It says more about the setting above it, and is shown as one with it. */
+  isPart?: boolean;
 }
 
-/** A setting that is typed in, and its way back. */
-function Setting<T>({ label, value, usual, onChange, children }: {
-  label: string;
-  value: T;
-  usual: T;
-  onChange: (value: T) => void;
-  children: (id: string) => ReactNode;
+/** One row: what is set, and at its end the control that sets it, which gets the attributes that `children` is given. */
+function Setting({ label, note, isPart = false, onReset, children }: SettingName & {
+  /** Only if it is not as usual. */
+  onReset?: (() => void) | undefined;
+  children: (attributes: { id: string; 'aria-describedby': string | undefined }) => ReactNode;
 }) {
   const id = useId();
+  const noteId = `${id}-note`;
   return (
-    <div className="setting">
+    <div className="setting" data-part={isPart || undefined}>
       <label htmlFor={id}>{label}</label>
-      {value !== usual && (
+      {onReset && (
         <button
           type="button" className="link" aria-label={`Reset ${label.toLowerCase()}`}
           onClick={() => {
-            onChange(usual);
+            onReset();
             document.getElementById(id)?.focus(); // this button goes away
           }}
         >
           Reset
         </button>
       )}
-      {children(id)}
+      {children({ id, 'aria-describedby': note === undefined ? undefined : noteId })}
+      {note !== undefined && <p id={noteId}>{note}</p>}
     </div>
+  );
+}
+
+function Switch({ checked, onChange, ...name }: SettingName & { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <Setting {...name}>
+      {(attributes) => <input {...attributes} type="checkbox" checked={checked} onChange={({ target }) => { onChange(target.checked); }} />}
+    </Setting>
+  );
+}
+
+/** `options`: the name of each value. */
+function Select<T extends string>({ value, options, onChange, ...name }: SettingName & {
+  value: T;
+  options: Readonly<Record<T, string>>;
+  onChange: (value: T) => void;
+}) {
+  const isOption = (chosen: string): chosen is T => Object.hasOwn(options, chosen);
+  return (
+    <Setting {...name}>
+      {(attributes) => (
+        <select {...attributes} value={value} onChange={({ target }) => { if (isOption(target.value)) onChange(target.value); }}>
+          {Object.entries<string>(options).map(([option, text]) => <option key={option} value={option}>{text}</option>)}
+        </select>
+      )}
+    </Setting>
   );
 }
 
@@ -324,15 +337,12 @@ function FontSetting({ value, usual, onChange }: {
   onChange: (value: string) => void;
 }) {
   return (
-    <Setting label="Font" value={value} usual={usual} onChange={onChange}>
-      {(id) => (
-        <>
-          <input
-            id={id} aria-describedby={`${id}-hint`} value={value} placeholder={usual} spellCheck={false} autoComplete="off"
-            onChange={({ target }) => { onChange(target.value); }}
-          />
-          <p id={`${id}-hint`}>The first one that this computer has is used</p>
-        </>
+    <Setting label="Font" note="The first one you have is used" onReset={value === usual ? undefined : () => { onChange(usual); }}>
+      {(attributes) => (
+        <input
+          {...attributes} value={value} placeholder={usual} spellCheck={false} autoComplete="off"
+          onChange={({ target }) => { onChange(target.value); }}
+        />
       )}
     </Setting>
   );
@@ -343,12 +353,12 @@ function LineLengthSetting({ value, onChange }: { value: number; onChange: (valu
   const [typed, setTyped] = useState<string | null>(null);
   return (
     <Setting
-      label="Characters in a line" value={value} usual={DEFAULT_SETTINGS.lineLength}
-      onChange={(next) => { setTyped(null); onChange(next); }}
+      label="Characters in a line"
+      onReset={value === DEFAULT_SETTINGS.lineLength ? undefined : () => { setTyped(null); onChange(DEFAULT_SETTINGS.lineLength); }}
     >
-      {(id) => (
+      {(attributes) => (
         <input
-          id={id} type="number" {...LINE_LENGTH} value={typed ?? value}
+          {...attributes} type="number" {...LINE_LENGTH} value={typed ?? value}
           onChange={({ target }) => {
             setTyped(target.value);
             if (isLineLength(target.valueAsNumber)) onChange(target.valueAsNumber);
