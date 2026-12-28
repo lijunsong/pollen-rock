@@ -174,7 +174,7 @@ type SettingsTab = (typeof SETTINGS_TABS)[number];
 function SettingsDialog({ workspace }: { workspace: Workspace }) {
   const { settings } = workspace;
   const {
-    deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize, maximizeTo, interfaceFont, editorFont, lineLength,
+    deleteOutput, closeBrackets, typeWithAt, colours, focus, focusOn, maximize, maximizeTo, interfaceFont, editorFont, lineLength,
   } = useStore(settings);
   const [current, setCurrent] = useState<SettingsTab>('General');
   const tabs = useRef<HTMLDivElement>(null);
@@ -207,8 +207,12 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
         <LineLengthSetting value={lineLength} onChange={(value) => { settings.update({ lineLength: value }); }} />
         <label className="check">
           <input type="checkbox" checked={focus} onChange={() => { workspace.toggleFocus(); }} />
-          Focus on the paragraph with the cursor, and dim the others
+          Focus on what the cursor is in, and dim the rest
         </label>
+        <Select
+          label="Focus on" value={focusOn} options={{ paragraph: 'The paragraph, up to an empty line', line: 'The line, up to a line break' }}
+          onChange={(value) => { settings.update({ focusOn: value }); }}
+        />
         <label className="check">
           <input type="checkbox" checked={typeWithAt} onChange={({ target }) => { settings.update({ typeWithAt: target.checked }); }} />
           Typing @ writes ◊, and @@ writes @

@@ -436,8 +436,9 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
   of those lines breaks twice. So the width is a number of characters, 80 unless someone
   sets another, and not of pixels. Beside a page the column is as wide as alone, and only
   slides: the page gets the rest of the window, but no less than two fifths of it.
-- Two more things can go, each on its own, and both are remembered. "Focus on
-  paragraph" dims the text around the cursor. "Maximize editing area" takes the side bar and the tabs away. They come in front of the text when the mouse goes to the edge
+- Two more things can go, each on its own, and both are remembered. "Focus" dims
+  all but the paragraph with the cursor, or all but its line, for those who write a sentence
+  per line. "Maximize editing area" takes the side bar and the tabs away. They come in front of the text when the mouse goes to the edge
   of the window, so that nothing moves, and leave with it. A handle at each edge says so.
   It is always there, also while someone types, so it is as quiet as a line. The one at the
   top is never on the page, which can have any colour. Whether the page is shown is a

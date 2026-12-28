@@ -162,7 +162,7 @@ const list = [
   },
   {
     id: 'view.focus',
-    title: 'Focus on paragraph',
+    title: 'Focus',
     group: 'View',
     shortcut: 'Mod+D',
     isEnabled: isWritingProse,

@@ -18,6 +18,7 @@ import { dialectOf, hasCommands, isProse, type Dialect } from '../core/languages
 import { allCommands, commandFrom, commandsAt, markupOf, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, paragraphAround, read, type Span } from '../core/positions';
 import { isPage } from '../core/paths';
+import type { FocusOn } from '../core/settings';
 import { TagIndex } from '../core/tags';
 import { count } from '../core/words';
 import type { Workspace } from '../core/workspace';
@@ -37,8 +38,8 @@ interface Context {
   readonly index: TagIndex;
   /** By the id of a tag. */
   readonly headings: ReadonlyMap<string, boolean>;
-  /** All but the paragraph with the cursor steps back. */
-  readonly isFocused: boolean;
+  /** All but this around the cursor steps back. */
+  readonly focusOn: FocusOn | null;
 }
 
 const setContext = StateEffect.define<Context>();
@@ -46,7 +47,7 @@ const setContext = StateEffect.define<Context>();
 const contextField = StateField.define<Context>({
   create: () => ({
     path: '', dialect: null, commandChar: '', errors: [], selected: null, index: new TagIndex(),
-    headings: new Map(), isFocused: false,
+    headings: new Map(), focusOn: null,
   }),
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(setContext)) return effect.value;
@@ -129,8 +130,10 @@ const editing = EditorView.decorations.compute([parseField, 'selection'], (state
 
 /** The lines that stay while the others step back. */
 const focus = EditorView.decorations.compute(['doc', 'selection', contextField], (state) => {
-  if (!state.field(contextField).isFocused) return Decoration.none;
-  const { from, to } = paragraphAround(state.doc.toString(), state.selection.main);
+  const { focusOn } = state.field(contextField);
+  if (focusOn === null) return Decoration.none;
+  const { main } = state.selection;
+  const { from, to } = focusOn === 'line' ? main : paragraphAround(state.doc.toString(), main);
   const lines: Range<Decoration>[] = [];
   for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
     lines.push(Decoration.line({ class: 'pr-near' }).range(line.from));
@@ -140,8 +143,8 @@ const focus = EditorView.decorations.compute(['doc', 'selection', contextField],
 
 /** The style sheet does the rest. */
 const appearance = EditorView.editorAttributes.compute([contextField], (state) => {
-  const { path, dialect, isFocused } = state.field(contextField);
-  return { class: `${isProse(path, dialect) ? 'prose' : ''}${isFocused ? ' focused' : ''}` };
+  const { path, dialect, focusOn } = state.field(contextField);
+  return { class: `${isProse(path, dialect) ? 'prose' : ''}${focusOn === null ? '' : ' focused'}` };
 });
 
 /** The first line, which says that this is Pollen. Needed, but not worth reading. */
@@ -265,6 +268,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
     const change = difference(view.state.doc.toString(), state.text);
     if (change) view.dispatch({ changes: change }); // the file was loaded again, or a detail was changed
     const dialect = dialectOf(state.path, state.text);
+    const { focus, focusOn } = workspace.settings.get();
     const context: Context = {
       path: state.path,
       dialect,
@@ -273,7 +277,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
       selected: state.selected,
       index: workspace.library.state.get().index,
       headings: workspace.headings.state.get(),
-      isFocused: isProse(state.path, dialect) && workspace.settings.get().focus,
+      focusOn: isProse(state.path, dialect) && focus ? focusOn : null,
     };
     const before = view.state.field(contextField);
     if (!sameContext(before, context)) view.dispatch({ effects: setContext.of(context) });
@@ -547,7 +551,7 @@ function sameContext(a: Context, b: Context): boolean {
     a.selected === b.selected &&
     a.index === b.index &&
     a.headings === b.headings &&
-    a.isFocused === b.isFocused &&
+    a.focusOn === b.focusOn &&
     (a.errors === b.errors || (a.errors.length === 0 && b.errors.length === 0))
   );
 }
