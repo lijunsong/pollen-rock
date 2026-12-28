@@ -64,6 +64,12 @@ export function expressions(text: string, list?: Span): Datum[] {
   return new Parser(text, DEFAULT_COMMAND_CHAR).expressions(list);
 }
 
+/** Whether a position is in the part of a command that is Racket code: after its start and before its text. */
+export function isInCode(result: ParseResult, position: number): boolean {
+  const command = commandsAt(result, position).at(-1);
+  return command !== undefined && command.from < position && position < (command.body?.content.from ?? Infinity);
+}
+
 /** The commands around a position, outermost first. */
 export function commandsAt(result: ParseResult, position: number): Command[] {
   const path: Command[] = [];

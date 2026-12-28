@@ -6,7 +6,7 @@ import { FakeApi } from './fakeApi';
 import { find } from './find';
 import { racketTokens, tokensOf } from './highlight';
 import { dialectOf, hostFile, hostText } from './languages';
-import { elementOfSpan, newElements, spanOfElement } from './match';
+import { editedAmong, elementOfSpan, newElements, spanOfElement } from './match';
 import { NEW_KINDS, newEntry } from './newFile';
 import { onlyExample, withBase } from './page';
 import { parse } from './parser';
@@ -81,6 +81,24 @@ describe('what is new on a page', () => {
     expect(newElements(page('one', 'two'), page('one', 'two'))).toEqual([]);
     expect(newElements(page('one', 'two'), page('three', 'four'))).toEqual([]);
     expect(newElements([], page('one', 'two'))).toEqual([]);
+  });
+});
+
+describe('what an edited paragraph became on the page', () => {
+  const edited = (source: string, texts: string[]) => editedAmong(texts, `◊title{T}\n\n\n\nLast words`, `◊title{T}\n\n${source}\n\nLast words`);
+
+  it('is what shares the most words with it, whatever its tags do', () => {
+    expect(edited('◊em{Some} words, and more', ['Last words', 'some “words” and more.', 'Some words in a much longer text'])).toBe(1);
+    expect(edited('这是第一段', ['另外一段', '这是第一段。', '完全不同'])).toBe(1);
+  });
+
+  it('is the heading, and not its entry in the table of contents before it', () => {
+    expect(edited('◊section{A new name}', ['A new name', 'A new name'])).toBe(1);
+  });
+
+  it('is nothing if nothing changed, here or there', () => {
+    expect(edited('text', [])).toBeNull();
+    expect(editedAmong(['text'], 'text', 'text')).toBeNull();
   });
 });
 
@@ -221,6 +239,8 @@ describe('finding', () => {
     // Not "Rename or move", as nothing is selected
     expect(titles('ren')).toEqual(['Commands: Render project', 'Commands: Reset cache and render project', 'Tags: render-me']);
     expect(titles('note')).toEqual(['Files: notes.txt', 'Files: other notes.txt']);
+    expect(titles('deep/o')).toEqual(['Files: other notes.txt']);
+    expect(titles('deep notes')).toEqual(['Files: other notes.txt']);
     expect(titles('project render')).toEqual(['Commands: Render project', 'Commands: Reset cache and render project']);
     expect(titles('')).toContain('Commands: Reset cache and restart');
     page.abort();

@@ -41,6 +41,8 @@ export interface DocumentState {
 }
 
 export interface Preview {
+  /** The text that it was made of. */
+  readonly source: string;
   readonly output: string;
   readonly kind: OutputKind;
   /** What is in it, if it can only be shown as text. Null if it is not text either. */
@@ -396,7 +398,7 @@ export class DocumentSession {
     const trace = traceOf(this.#savedText, build);
     const { commandChar, targets } = build;
     this.state.update({ trace, commandChar, targets });
-    void this.#showOutput(build).then(() => {
+    void this.#showOutput(build, trace.text).then(() => {
       const outcome = JSON.stringify([build.version, build.output, build.error]);
       if (build !== this.#build || outcome === this.#told) return;
       this.#told = outcome;
@@ -404,13 +406,13 @@ export class DocumentSession {
     });
   }
 
-  async #showOutput(build: FinishedBuild): Promise<void> {
+  async #showOutput(build: FinishedBuild, source: string): Promise<void> {
     if (!build.output) return;
     const { path: output, version } = build.output;
     if (this.state.get().preview?.version === version) return;
     const kind = outputKind(output);
     const text = kind === 'text' ? await this.#textOf(output) : null;
-    if (build === this.#build && !this.#closed) this.state.update({ preview: { output, kind, text, version } });
+    if (build === this.#build && !this.#closed) this.state.update({ preview: { source, output, kind, text, version } });
   }
 
   async #textOf(output: string): Promise<string | null> {

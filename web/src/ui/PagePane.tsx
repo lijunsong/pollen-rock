@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fileUrl, previewUrl } from '../core/api';
 import { currentTrace, selectedCommand, type DocumentSession, type Preview } from '../core/document';
-import { elementOfSpan, newElements, spanOfElement, type PageElement } from '../core/match';
+import { editedAmong, elementOfSpan, newElements, spanOfElement, type PageElement } from '../core/match';
 import { EXAMPLE, withBase } from '../core/page';
-import { allCommands, parse } from '../core/parser';
 import { nameOf } from '../core/paths';
-import { reportedSpan } from '../core/trace';
+import { lineOf } from '../core/positions';
+import { commandOfSpan, reportedSpan } from '../core/trace';
 import type { Layout, Workspace } from '../core/workspace';
 import { CommandCard } from './CommandCard';
 import { Choice, IconButton } from './controls';
@@ -22,10 +22,13 @@ const WIDTHS = [
 type Width = (typeof WIDTHS)[number]['value'];
 
 const SELECTED = 'data-pollen-rock-selected';
+/** What was changed in the text last. */
+const EDITED = 'data-pollen-rock-edited';
 
 const STYLE = `
-  [${SELECTED}]{background-color:#FFDD77!important;color:#1F2120!important;scroll-margin:80px;}
-  ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px;scroll-margin:80px}
+  [${SELECTED}],[${EDITED}],${EXAMPLE}{scroll-margin:80px}
+  [${SELECTED}]{background-color:#FFDD77!important;color:#1F2120!important}
+  ${EXAMPLE}{outline:2px dashed #C99B1E;outline-offset:4px;border-radius:4px}
   @media (prefers-reduced-motion:no-preference){[${SELECTED}]{transition:background-color .22s}}`;
 
 /** The output of a source beside its text, or alone. Then there is room to look at a page as on other screens. */
@@ -44,7 +47,7 @@ export function PagePane({ session, workspace, layout }: {
   const scroll = useRef(0);
   const widths = useRef<HTMLDivElement>(null);
   /** What was on the page before it was rendered again. */
-  const shown = useRef<readonly PageElement[]>([]);
+  const shown = useRef<{ readonly source: string; readonly elements: readonly PageElement[] }>({ source: '', elements: [] });
   const { preview, trace, path, selected, targets, target } = state;
   const isAlone = layout === 'page';
   // Other outputs, such as LaTeX, have no elements to select and no width
@@ -113,12 +116,20 @@ export function PagePane({ session, workspace, layout }: {
     placeDetails();
     const elements = elementsOf(page.document);
     const now = elements.map(describe);
-    const changed = [...blocksOf(newElements(shown.current, now).flatMap((i) => elements[i] ?? []))].filter((element) => {
+    const fresh = innermost(newElements(shown.current.elements, now).flatMap((i) => elements[i] ?? []));
+    // The page goes along with what is written, unless something on it is being looked at
+    const source = session.state.get().preview?.source ?? '';
+    const own = fresh[editedAmong(fresh.map(({ textContent }) => textContent), shown.current.source, source) ?? -1];
+    if (own && !page.document.querySelector(`[${SELECTED}]`)) {
+      own.setAttribute(EDITED, '');
+      bringInSight(own, 'nearest', false); // so that what is new can be seen to appear
+    }
+    const changed = [...blocksOf(fresh)].filter((element) => {
       const { top, bottom } = element.getBoundingClientRect();
       return bottom > 0 && top < page.innerHeight;
     });
     for (const element of changed) move(element, [{ opacity: .35 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' });
-    shown.current = now;
+    shown.current = { source, elements: now };
   };
 
   useMarker(widths);
@@ -132,6 +143,8 @@ export function PagePane({ session, workspace, layout }: {
   const problem = draft
     ? draft.result?.error ?? null
     : trace?.error?.message ?? null;
+  // The text may have changed since
+  const place = draft ? undefined : currentTrace(state)?.error?.spans[0];
 
   return (
     <section className="page-pane" aria-label="Output">
@@ -146,7 +159,16 @@ export function PagePane({ session, workspace, layout }: {
           )}
         </header>
       )}
-      {problem !== null && <pre className="problem" role="alert">{problem}</pre>}
+      {problem !== null && (
+        <div className="problem" role="alert">
+          <pre>{problem}</pre>
+          {place && (
+            <button type="button" className="link" onClick={() => void workspace.open(path, { from: place.from, to: place.from })}>
+              Go to line {lineOf(state.text, place.from)}
+            </button>
+          )}
+        </div>
+      )}
       <div className="page" ref={area}>
         <div className="sheet" data-width={width} style={sheet} onTransitionEnd={placeDetails}>
           {isPage && <RenderedPage key={preview.output} frame={frame} style={size} url={previewUrl(preview.output, preview.version)} onLoad={onLoad} />}
@@ -263,10 +285,15 @@ function elementsOf(page: Document): Element[] {
   return [...page.body.querySelectorAll('*')];
 }
 
-/** The paragraphs and the like that something changed in, without what they are in. */
-function blocksOf(changed: readonly Element[]): Set<Element> {
+/** Without those that others are in. */
+function innermost(changed: readonly Element[]): Element[] {
   const outer = new Set<Element | null>(changed.map(({ parentElement }) => parentElement));
-  return new Set(changed.filter((element) => !outer.has(element)).map((element) => {
+  return changed.filter((element) => !outer.has(element));
+}
+
+/** The paragraphs and the like that something changed in. */
+function blocksOf(changed: readonly Element[]): Set<Element> {
+  return new Set(changed.map((element) => {
     let block: Element = element;
     while (block.parentElement && isInline(block)) block = block.parentElement;
     return block;
@@ -296,7 +323,7 @@ function selectClicked(event: MouseEvent, session: DocumentSession): void {
     if (span) {
       event.preventDefault();
       const { text, commandChar } = session.state.get();
-      const command = allCommands(parse(text, commandChar).nodes).find((one) => reportedSpan(one)?.from === span.from);
+      const command = commandOfSpan(text, commandChar, span);
       if (!command) return;
       session.select(command.from);
       const at = command.head?.to ?? command.from;

@@ -1,5 +1,5 @@
 import type { Value } from '../protocol/messages';
-import type { Span } from './positions';
+import { difference, paragraphAround, read, type Span } from './positions';
 import type { Trace } from './trace';
 
 /** An element of a rendered page, as far as needed to find what made it. */
@@ -42,6 +42,30 @@ export function newElements(before: readonly PageElement[], now: readonly PageEl
   const known = new Set(before.map(exact));
   const found = now.flatMap((element, i) => (known.has(exact(element)) ? [] : [i]));
   return found.length > now.length / 2 ? [] : found;
+}
+
+/**
+ * Which of several texts on a page a change to its source became most likely: the one that shares
+ * the most words with the paragraph that was changed. The last of those that are equal, since a
+ * table of contents comes before a heading. Null if nothing changed.
+ */
+export function editedAmong(texts: readonly string[], before: string, after: string): number | null {
+  const change = difference(before, after);
+  if (!change) return null;
+  const words = wordsOf(read(after, paragraphAround(after, { from: change.from, to: change.from + change.insert.length })));
+  let best: { readonly index: number; readonly likeness: number } | null = null;
+  for (const [index, text] of texts.entries()) {
+    const others = wordsOf(text);
+    const shared = [...others].filter((word) => words.has(word)).length;
+    const likeness = 2 * shared / Math.max(1, words.size + others.size);
+    if (!best || likeness >= best.likeness) best = { index, likeness };
+  }
+  return best && best.index;
+}
+
+/** Chinese has no spaces, so each of its characters counts as a word. */
+function wordsOf(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) ?? []);
 }
 
 function results(trace: Trace): { readonly key: string; readonly span: Span }[] {

@@ -299,7 +299,7 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .page-pane > header .choice { margin-left: auto; }
 .page-pane > header [aria-pressed='true'] { color: var(--ink); font-weight: 600; }
 .page-pane > header ~ .page { padding-top: 10px; }
-.page-pane > .problem { flex: none; max-height: 40%; overflow: auto; margin: 16px 16px 0; padding: 12px 16px; border-radius: var(--round); background: var(--panel); }
+.page-pane > .problem { flex: none; display: grid; justify-items: start; gap: 8px; max-height: 40%; overflow: auto; margin: 16px 16px 0; padding: 12px 16px; border-radius: var(--round); background: var(--panel); }
 .page { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 4px 16px 16px; }
 [data-layout='page'] .page { padding: 4px 20px 0; }
 .sheet {
@@ -482,6 +482,7 @@ dialog form > footer button { font-weight: 600; }
 .kinds label:has(:checked) { border-color: var(--leaf); background: var(--pick); }
 .kinds label:has(:focus-visible) { outline: 2px solid var(--leaf); outline-offset: 2px; }
 .kinds input { position: absolute; opacity: 0; }
+.kinds code { color: var(--soft); font-weight: 400; }
 .kinds span { color: var(--soft); font-size: var(--small); font-weight: 450; }
 .where { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
 .finder { width: min(620px, calc(100vw - 24px)); }

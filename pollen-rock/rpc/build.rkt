@@ -266,6 +266,21 @@
    (check-regexp-match #rx"^#[(]0 0 .*[.][.][.]$" (hash-ref opaque 'printed)))
 
   (test-case
+   "an error is located where it was raised"
+   (define (located text)
+     (define result (build-text (string-append "#lang pollen\n\n" text)))
+     (check-equal? (failure-of result) "document")
+     (for/list ([range (hash-ref (hash-ref result 'error) 'ranges)])
+       (substring (string-append "#lang pollen\n\n" text) (first range) (second range))))
+   (define boom "◊(define (boom . x) (error 'boom \"no\"))")
+   (check-equal? (located (string-append boom "fine ◊(car 5)")) '("(car 5)"))
+   (check-equal? (located "◊list{a ◊list{◊car{x}}}") '("◊car{x}") "the innermost")
+   (check-equal? (located (string-append boom "◊boom{x}")) '("(error 'boom \"no\")") "in a function of the document")
+   (check-equal? (located (string-append boom "◊(with-handlers ([void void]) (boom 1))◊(raise 'other)")) '("(raise 'other)")
+                 "not one that was caught")
+   (check-equal? (located "◊f{unclosed") '("◊f{unclosed") "a mistake in the syntax"))
+
+  (test-case
    "a build always ends"
    (check-equal? (failure-of (build-text "#lang pollen\n\n◊(exit)")) "document")
    (check-equal? (failure-of (build-text "#lang pollen\n\n◊f{unclosed")) "document")

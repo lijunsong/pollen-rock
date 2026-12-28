@@ -1,9 +1,9 @@
-import { addressOf, isSamePlace, routeAt, routeOf } from '../core/route';
+import { addressOf, isSamePlace, routeAt, routeOf, titleOf } from '../core/route';
 import type { Workspace } from '../core/workspace';
 
 /**
  * Shows what the address of this page says, and keeps it up to date, so that reloading leads to
- * the same place, and Back and Forward to the others. Returns how to stop.
+ * the same place, and Back and Forward to the others. The title says the same. Returns how to stop.
  */
 export function followAddress(workspace: Workspace): () => void {
   let address = '';
@@ -15,7 +15,8 @@ export function followAddress(workspace: Workspace): () => void {
   let last = workspace.state.get();
   const write = () => {
     const now = workspace.state.get();
-    const next = addressOf(routeOf(now));
+    const route = routeOf(now);
+    const next = addressOf(route);
     // Not compared with the address of the page, in which browsers write some characters in another way
     if (next !== address) {
       address = next;
@@ -23,9 +24,11 @@ export function followAddress(workspace: Workspace): () => void {
       else history.pushState(null, '', location.pathname + next);
     }
     last = now;
+    document.title = titleOf(route); // after the step, or the last place would get this name
   };
   visit();
   last = workspace.state.get();
+  document.title = titleOf(routeOf(last));
   const unsubscribe = workspace.state.subscribe(write);
   window.addEventListener('popstate', visit);
   return () => {

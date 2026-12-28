@@ -90,6 +90,11 @@ export function rangeToSpan(text: string): (range: Range) => Span {
   return ([from, to]) => ({ from: convert(from), to: convert(to) });
 }
 
+/** Its number, from 1. */
+export function lineOf(text: string, position: number): number {
+  return text.slice(0, position).split('\n').length;
+}
+
 export function lineStart(text: string, position: number): number {
   return position === 0 ? 0 : text.lastIndexOf('\n', position - 1) + 1; // it takes a negative start for 0
 }

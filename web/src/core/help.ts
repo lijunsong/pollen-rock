@@ -2,7 +2,7 @@ import type { TagDetails, UsedValue } from '../protocol/messages';
 import { argumentsOf, formKeyOf, namesOf, type Argument } from './args';
 import type { Draft } from './draft';
 import type { Question } from './library';
-import { allCommands, commandsAt, parse, type Command } from './parser';
+import { allCommands, commandFrom, commandsAt, isInCode, parse, type Command, type ParseResult } from './parser';
 import { applyChange, lineEnd, lineStart, read, toCodePoints, type Span } from './positions';
 import type { Tag, TagIndex } from './tags';
 
@@ -11,7 +11,7 @@ export interface Help extends Span {
   readonly suggestions: readonly Suggestion[];
   /** The argument that is being written, or null while choosing a tag. */
   readonly about: ArgumentFacts | null;
-  /** The command that is being written. Null while choosing a tag. */
+  /** The command that is being written. Null while choosing a tag, unless its arguments are there already. */
   readonly command: Span | null;
 }
 
@@ -95,7 +95,6 @@ function tagHelp(text: string, { from, to }: Span, lookup: Lookup): Help | null 
   // Names that start with it first; tags are sorted by use already
   const tags = [...matches.filter(({ name }) => name.startsWith(typed)), ...matches.filter(({ name }) => !name.startsWith(typed))].slice(0, MOST_ROWS);
   if (tags.length === 0) return null;
-  // The arguments are there already
   const nameOnly = /^[[{]/.test(text.slice(from));
   const each = nameOnly ? 1 : Math.max(1, Math.min(MOST_USES_PER_TAG, Math.floor(MOST_ROWS / tags.length)));
   const suggestions = tags.flatMap((tag): Suggestion[] => {
@@ -104,7 +103,8 @@ function tagHelp(text: string, { from, to }: Span, lookup: Lookup): Help | null 
     const all = forms.length > 0 ? forms : [{ insert, count: tag.uses }];
     return all.slice(0, each).map((form) => ({ group: tag.name, kind: 'use', label: form.insert, here: false, ...form }));
   });
-  return { from: start, to: from, suggestions, about: null, command: null };
+  const command = nameOnly ? commandFrom(parse(text, commandChar), start - commandChar.length) ?? null : null;
+  return { from: start, to: from, suggestions, about: null, command };
 }
 
 /** A use of a tag in the file at hand. The server knows it only as it was saved. */
@@ -197,6 +197,14 @@ function argumentHelp(text: string, selected: Span, lookup: Lookup): Help | null
 
 function innermost(text: string, position: number, commandChar: string): Command | undefined {
   return commandsAt(parse(text, commandChar), position).at(-1);
+}
+
+/** The part of what is selected that a new command can go around. Null in code, where braces mean something else. */
+export function wordsToWrap(text: string, parsed: ParseResult, { from, to }: Span): Span | null {
+  const selected = text.slice(from, to);
+  if (selected.trim() === '' || isInCode(parsed, from)) return null;
+  // Selecting a word often takes the space after it along
+  return { from: to - selected.trimStart().length, to: from + selected.trimEnd().length };
 }
 
 /**
