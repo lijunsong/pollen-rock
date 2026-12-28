@@ -357,6 +357,11 @@ test('keeps undo and place in files that stay open', async ({ app }) => {
   await expect(app.editor).toHaveText('Just text.');
 });
 
+test('does not claim that there is no tag function, only that it found none', async ({ app }) => {
+  await app.openTag('undefined-tag');
+  await expect(app.page.getByRole('main')).toContainText('No tag function found in this project');
+});
+
 test('shows a use of a tag next to its result, where one can try a change', async ({ app, server }) => {
   await app.openTag('link');
   const main = app.page.getByRole('main');

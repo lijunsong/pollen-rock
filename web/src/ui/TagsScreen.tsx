@@ -66,7 +66,7 @@ export function TagList({ workspace }: { workspace: Workspace }) {
           const scope = tags[0] ? index.scopeOf(tags[0]).filter((directory) => directory !== '') : [];
           return matching.length > 0 && (
             <section key={path}>
-              <h2>{path || 'Without a tag function'}{scope.length > 0 && `, only in ${scope.join(', ')}`}</h2>
+              <h2>{path || 'No tag function found'}{scope.length > 0 && `, only in ${scope.join(', ')}`}</h2>
               <ul>
                 {matching.map((tag) => (
                   <li key={tag.id}>
@@ -108,7 +108,8 @@ function TagArticle({ tag, details, workspace }: { tag: Tag; details: TagDetails
         <h1>{commandChar}{name}</h1>
         {definition?.note != null && <p className="note">{definition.note}</p>}
         {tag.path === null
-          ? <p>No tag function. It makes an element with this name.</p>
+          // It cannot say that there is none: code is read, not run, so what a package or a macro defines is not known
+          ? <p>No tag function found in this project. Unless a package has one, this makes an element with the same name.</p>
           : <p>Defined in <DefinitionLink tag={tag} definition={definition} workspace={workspace} /></p>}
         {definition && <DefinitionSource source={definition.source} />}
       </header>

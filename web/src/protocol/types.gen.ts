@@ -203,7 +203,7 @@ export interface Setup {
 export interface TagSummary {
   name: string;
   /**
-   * Where its function is defined. null for plain HTML, for which Pollen needs no function.
+   * Where its function is defined. null if the project does not define one: it can come from a package, or be plain HTML, for which Pollen needs none.
    */
   path: Path | null;
   uses: number;
