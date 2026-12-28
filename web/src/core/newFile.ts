@@ -1,7 +1,7 @@
-import type { Beginning } from '../protocol/messages';
+import type { DirectoryBeginningsResult } from '../protocol/messages';
 import { startOf } from './languages';
-import { beginningWith, openingOf, slug, type Naming, type OpeningTag, type Start } from './opening';
-import { isPage, isSource, joinPath } from './paths';
+import { beginningWith, commonest, nameFrom, openingOf, type Start } from './opening';
+import { isPage, isSource, joinPath, pageParts } from './paths';
 import type { Span } from './positions';
 import type { TagIndex } from './tags';
 
@@ -16,10 +16,12 @@ export interface NewKind {
   readonly output: string;
 }
 
+const MARKUP: NewKind = { id: 'markup', title: 'Markup', description: 'Writing with tags', extension: '.pm', output: '.html' };
+
 export const NEW_KINDS: readonly NewKind[] = [
-  { id: 'markup', title: 'Markup', description: 'Writing with tags', extension: '.pm', output: '.html' },
+  MARKUP,
   { id: 'markdown', title: 'Markdown', description: 'Markdown with tags in it', extension: '.pmd', output: '.html' },
-  { id: 'preprocessor', title: 'Preprocessor', description: 'Any text, such as styles.css, with commands in it', extension: '.pp', output: '' },
+  { id: 'preprocessor', title: 'Preprocessor', description: 'Commands in CSS or other text', extension: '.pp', output: '' },
   { id: 'pagetree', title: 'Pagetree', description: 'The order of pages', extension: '.ptree', output: '' },
   { id: 'template', title: 'Template', description: 'What goes around your pages', extension: '.p', output: '.html' },
   { id: 'racket', title: 'Racket', description: 'Tag functions and settings', extension: '.rkt', output: '' },
@@ -39,56 +41,61 @@ export interface NewEntry {
 
 /** What someone chose and typed. */
 export interface NewFileInput {
-  readonly kind: NewKind;
+  /** Null until someone chooses. Until then it is what the others in the directory are. */
+  readonly kind: NewKind | null;
   readonly directory: string;
-  /** Null until someone types it. Until then it follows what files there are named after. */
-  readonly name: string | null;
-  /** What is written in the blank that files are named after. */
-  readonly named: string;
-  /** Whether to begin with a tag, by its key, where someone chose that. */
-  readonly choices: ReadonlyMap<string, boolean>;
+  /** A name, or words to make one from. Null until someone types. */
+  readonly typed: string | null;
+  /** Whether to begin like the others. */
+  readonly isSuggested: boolean;
 }
 
 export interface NewFileForm {
-  readonly name: string;
-  /** What files in the directory are named after. Null if that is nothing in them. */
-  readonly naming: Naming;
-  /** Tags to begin with, or not. */
-  readonly offered: readonly { readonly tag: OpeningTag; readonly isChosen: boolean }[];
-  /** What it makes. Without a name, as if it had one. */
+  readonly kind: NewKind;
+  readonly typed: string;
+  /** What it starts with is a whole name, to be replaced or taken as it is. */
+  readonly isWhole: boolean;
+  /** The tag that gets the words one types. Null if none does. */
+  readonly namedAfter: string | null;
+  /** What it could begin with. */
+  readonly beginning: string;
+  /** What it makes. Without a name, as if it were called "name". */
   readonly entry: NewEntry;
 }
 
-/** `beginnings`: of the files in the directory, the newest first. */
 export function newFileForm(
-  { kind, directory, name, named, choices }: NewFileInput, beginnings: readonly Beginning[], index: TagIndex, today: string,
+  { kind: chosen, directory, typed, isSuggested }: NewFileInput, beginnings: DirectoryBeginningsResult, index: TagIndex, today: string,
 ): NewFileForm {
-  const entry = (written: string, start?: Start) => newEntry(kind, directory, written.trim() || 'name', index, start);
-  const { path } = entry(name ?? '');
-  if (kind.id === 'folder' || !isPage(path)) return { name: name ?? '', naming: null, offered: [], entry: entry(name ?? '') };
-  const { tags, naming } = openingOf(beginnings, index.setupFor(path).commandChar, today);
-  const isChosen = ({ key, isUsual }: OpeningTag) => choices.get(key) ?? isUsual;
-  const asked = naming?.kind === 'blank' ? naming.tag : null;
-  const shown = name ?? nameFrom(naming, named);
+  const kind = chosen ?? kindOf(beginnings);
+  const written = (typed ?? '').trim();
+  const plain = newEntry(kind, directory, written || 'name', index);
+  if (kind.id === 'folder' || !isPage(plain.path)) {
+    return { kind, typed: typed ?? '', isWhole: false, namedAfter: null, beginning: '', entry: plain };
+  }
+  const opening = openingOf(beginnings, index.setupFor(plain.path).commandChar, today);
+  const { lead, after } = opening.naming;
+  const { stem, words } = nameFrom(opening.naming, typed ?? lead.start);
+  const begun = beginningWith(opening, words);
+  const hasOutput = words === '' && stem.replace(lead.pattern, '').includes('.');
   return {
-    name: shown,
-    naming,
-    offered: tags.filter((tag) => tag !== asked).map((tag) => ({ tag, isChosen: isChosen(tag) })),
-    entry: entry(shown, beginningWith(tags.filter((tag) => tag === asked || isChosen(tag)), naming, named.trim())),
+    kind,
+    typed: typed ?? lead.start,
+    isWhole: lead.isWhole,
+    namedAfter: isSuggested && after ? after.label : null,
+    beginning: begun.text,
+    entry: newEntry(kind, directory, hasOutput ? stem : (stem || 'name') + outputLike(beginnings, kind), index, isSuggested ? begun : NOTHING),
   };
 }
 
-function nameFrom(naming: Naming, named: string): string {
-  switch (naming?.kind) {
-    case undefined:
-      return '';
-    case 'today':
-      return naming.name;
-    case 'blank':
-      return slug(named, naming.separator);
-    default:
-      return naming satisfies never;
-  }
+/** What most of the pages are. */
+function kindOf({ files }: DirectoryBeginningsResult): NewKind {
+  const [extension] = commonest(files.map(({ name }) => pageParts(name)[2]), (one) => one);
+  return NEW_KINDS.find((kind) => kind.extension === extension) ?? MARKUP;
+}
+
+/** What the names of most pages have before the source extension, such as ".poly", which not everyone uses for web pages. */
+function outputLike({ files }: DirectoryBeginningsResult, { output }: NewKind): string {
+  return commonest(files.flatMap(({ name }) => pageParts(name)[1] || []), (one) => one)[0] ?? output;
 }
 
 const NOTHING: Start = { text: '', stops: [{ from: 0, to: 0 }] };

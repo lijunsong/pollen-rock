@@ -558,9 +558,10 @@
       "description": "How the newest markup and Markdown sources right in a directory begin, to begin another one like them. The newest first, and only some of many.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["files"],
+      "required": ["files", "names"],
       "properties": {
-        "files": { "type": "array", "items": { "$ref": "#/definitions/Beginning" } }
+        "files": { "type": "array", "items": { "$ref": "#/definitions/Beginning" } },
+        "names": { "description": "Of all such sources in it, in any order.", "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     },
     "Beginning": {

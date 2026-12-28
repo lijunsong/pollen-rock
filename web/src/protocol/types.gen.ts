@@ -590,6 +590,10 @@ export interface DirectoryBeginningsParams {
  */
 export interface DirectoryBeginningsResult {
   files: Beginning[];
+  /**
+   * Of all such sources in it, in any order.
+   */
+  names: string[];
 }
 export interface Beginning {
   name: string;

@@ -446,6 +446,10 @@ dialog {
 dialog[open] { animation: open var(--settle); }
 dialog::backdrop { background: rgb(20 20 20 / 40%); animation: appear var(--settle); }
 dialog form { display: grid; gap: 16px; padding: 28px; }
+dialog form > header { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+dialog form > header h2 { flex: none; }
+dialog form > header label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+dialog form > header select { width: 14rem; min-width: 0; }
 dialog h2 { font-size: 1.3125rem; font-weight: 700; overflow-wrap: anywhere; }
 dialog p { color: var(--soft); overflow-wrap: anywhere; }
 dialog p.problem { color: var(--bad); animation: nudge .3s; }
@@ -462,7 +466,8 @@ dialog label :is(input, select) { font-weight: 450; }
 /* A row for each setting: its name, and what sets it at the end. A line between two settings, but none before what
    only says more about the one above. */
 .setting { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; padding: 11px 0; }
-.setting:not(:first-child, [data-part]) { border-top: 1px solid var(--line); }
+.panels h3 { margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--soft); font-size: var(--small); font-weight: 600; }
+.setting:not(:first-child, h3 + *, [data-part]) { border-top: 1px solid var(--line); }
 .setting[data-part] { padding-top: 0; }
 .setting > label { grid-column: 1; font-weight: 500; }
 .setting[data-part] > label { font-weight: 450; }
@@ -478,19 +483,21 @@ dialog label :is(input, select) { font-weight: 450; }
 dialog form > footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 12px; margin: -12px 0 -28px; padding: 12px 0 28px; background: var(--panel); }
 dialog form > footer button { font-weight: 600; }
 .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
-.kinds label { gap: 0; align-content: start; padding: 9px 13px; border: 1px solid var(--line); border-radius: var(--round-small); cursor: pointer; }
+.kinds label { gap: 0; align-content: start; padding: 7px 13px; border: 1px solid var(--line); border-radius: var(--round-small); cursor: pointer; }
 .kinds label:has(:checked) { border-color: var(--leaf); background: var(--pick); }
 .kinds label:has(:focus-visible) { outline: 2px solid var(--leaf); outline-offset: 2px; }
 .kinds input { position: absolute; opacity: 0; }
 .kinds code { color: var(--soft); font-weight: 400; }
 .kinds span { color: var(--soft); font-size: var(--small); font-weight: 450; }
-.where { display: grid; grid-template-columns: 1fr 2fr; align-items: end; gap: 12px; }
-.where label:nth-child(3) { grid-column: 1 / -1; }
-.opening { display: flex; flex-wrap: wrap; gap: 4px 20px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.opening legend { padding: 0 0 4px; font-weight: 600; }
-.opening label { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 400; cursor: pointer; }
-.opening input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--leaf); }
-.opening code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { display: grid; gap: 6px; }
+.name p { font-size: var(--small); }
+/* What need not be looked at, apart from what must be filled in */
+.beginning { display: grid; gap: 2px; min-width: 0; padding: 12px 16px; border-radius: var(--round); background: var(--side); }
+.beginning label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.beginning input { flex: none; width: 1rem; height: 1rem; margin: 0; accent-color: var(--leaf); }
+.beginning :is(p, pre) { margin-left: 24px; font-size: var(--small); }
+.beginning pre { margin-top: 8px; }
+.beginning .source { white-space: pre-wrap; overflow-wrap: anywhere; }
 .finder { width: min(620px, calc(100vw - 24px)); }
 .finder[open] { display: flex; flex-direction: column; }
 .finder header { display: flex; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -508,7 +515,7 @@ dialog form > footer button { font-weight: 600; }
 
 /* Any: a tablet with a trackpad is still touched */
 @media (any-pointer: coarse) {
-  button:not(.link, .edge), summary, .tab, .toolbar a, .setting, .opening label, #found [role='option'] { min-height: 44px; }
+  button:not(.link, .edge), summary, .tab, .toolbar a, .setting, .beginning label, #found [role='option'] { min-height: 44px; }
   .icon-button { min-width: 44px; }
   #found [role='option'] { align-items: center; }
   .row .menu summary { padding: 11px 12px; }

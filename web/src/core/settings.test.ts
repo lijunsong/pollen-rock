@@ -9,7 +9,7 @@ function memory(initial?: string) {
 it('remembers changes', () => {
   const storage = memory();
   expect(storedSettings(storage).get()).toEqual(DEFAULT_SETTINGS);
-  const changes = { deleteOutput: false, focus: true, focusOn: 'line', maximize: true, maximizeTo: 'screen', editorFont: 'Menlo', lineLength: 100 } as const;
+  const changes = { deleteOutput: false, suggestBeginning: false, focus: true, focusOn: 'line', maximize: true, maximizeTo: 'screen', editorFont: 'Menlo', lineLength: 100 } as const;
   storedSettings(storage).update(changes);
   expect(storedSettings(storage).get()).toEqual({ ...DEFAULT_SETTINGS, ...changes });
 });

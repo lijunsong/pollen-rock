@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { getCommand } from '../core/commands';
 import { find, type Found } from '../core/find';
-import { NEW_KINDS, newFileForm } from '../core/newFile';
+import { NEW_KINDS, newFileForm, type NewKind } from '../core/newFile';
 import { dayOf } from '../core/opening';
 import { stem } from '../core/paths';
 import { DEFAULT_SETTINGS, isLineLength, LINE_LENGTH } from '../core/settings';
 import type { Dialog, Workspace } from '../core/workspace';
-import type { Beginning } from '../protocol/messages';
+import type { DirectoryBeginningsResult } from '../protocol/messages';
 import { Source } from './controls';
 import { useMarker } from './motion';
 import { useStore } from './useStore';
@@ -78,24 +78,21 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
   const { directories } = useStore(workspace.project.state);
   const { index } = useStore(workspace.library.state);
   const others = useFound(workspace, '', 'directory');
-  const [kind, setKind] = useState(NEW_KINDS[0]);
+  const [chosenKind, setKind] = useState<NewKind | null>(null);
   const [directory, setDirectory] = useState(dialog.directory);
-  const [typedName, setName] = useState<string | null>(null);
-  const [named, setNamed] = useState('');
-  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [typedByUser, setTyped] = useState<string | null>(null);
+  const { suggestBeginning } = useStore(workspace.settings);
+  const [isWanted, setWanted] = useState(true);
   const beginnings = useBeginnings(workspace, directory);
-  const form = kind && newFileForm({ kind, directory, name: typedName, named, choices }, beginnings, index, dayOf(new Date()));
-  const nameInput = useRef<HTMLInputElement>(null);
-  const namedInput = useRef<HTMLInputElement>(null);
-  const naming = form?.naming?.kind;
-  // It is known only a moment later. Then this is where to type, unless someone went elsewhere.
-  useEffect(() => {
-    if (!naming || document.activeElement !== nameInput.current || typedName !== null) return;
-    if (naming === 'blank') namedInput.current?.focus();
-    else nameInput.current?.select();
-  }, [naming, typedName]);
-  if (!form) return null;
-  const { name, offered, entry } = form;
+  const { kind, typed, isWhole, namedAfter, beginning, entry } =
+    newFileForm({ kind: chosenKind, directory, typed: typedByUser, isSuggested: suggestBeginning && isWanted }, beginnings, index, dayOf(new Date()));
+  const input = useRef<HTMLInputElement>(null);
+  const noteId = useId();
+  // How the name starts is known only a moment later. What is a whole name is replaced by typing, also if someone
+  // already does, so this cannot wait until it is drawn.
+  useLayoutEffect(() => {
+    if (typedByUser === null && document.activeElement === input.current) input.current?.setSelectionRange(isWhole ? 0 : typed.length, typed.length);
+  }, [typedByUser, typed, isWhole]);
   const known = new Set(['', dialog.directory, ...directories.keys(), ...others]);
   const project = workspace.server.state.get().project || 'Project';
   const { commandChar } = index.setupFor(entry.path);
@@ -104,9 +101,17 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
     <Modal workspace={workspace} title="New file">
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() !== '') void workspace.create(entry);
+        if (typed.trim() !== '') void workspace.create(entry);
       }}>
-        <h2>New file</h2>
+        <header>
+          <h2>New file</h2>
+          <label>
+            Folder
+            <select value={directory} onChange={(event) => { setDirectory(event.target.value); }}>
+              {[...known].sort().map((path) => <option key={path} value={path}>{path || project}</option>)}
+            </select>
+          </label>
+        </header>
         <fieldset className="kinds">
           <legend className="hidden">What to make</legend>
           {NEW_KINDS.map((option) => (
@@ -117,43 +122,29 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
             </label>
           ))}
         </fieldset>
-        <div className="where">
-          <label>
-            Folder
-            <select value={directory} onChange={(event) => { setDirectory(event.target.value); }}>
-              {[...known].sort().map((path) => <option key={path} value={path}>{path || project}</option>)}
-            </select>
-          </label>
-          {form.naming?.kind === 'blank' && (
-            <label>
-              <code>{form.naming.tag.label}</code>
-              <input ref={namedInput} value={named} autoComplete="off" onChange={(event) => { setNamed(event.target.value); }} />
-            </label>
-          )}
+        <div className="name">
           <label>
             Name
             <input
-              ref={nameInput} data-first value={name} required spellCheck={false} autoCapitalize="off" autoComplete="off"
-              onChange={(event) => { setName(event.target.value); }}
+              ref={input} data-first value={typed} required spellCheck={false} autoCapitalize="off" autoComplete="off"
+              placeholder={namedAfter === null ? undefined : `Words for ${namedAfter}, or a file name`}
+              onChange={(event) => { setTyped(event.target.value); }}
             />
           </label>
-        </div>
-        {offered.length > 0 && (
-          <fieldset className="opening">
-            <legend>Begins with</legend>
-            {offered.map(({ tag, isChosen }) => (
-              <label key={tag.key}>
-                <input
-                  type="checkbox" checked={isChosen}
-                  onChange={(event) => { setChoices(new Map(choices).set(tag.key, event.target.checked)); }}
-                />
-                <Source commandChar={commandChar}>{tag.source}</Source>
-              </label>
-            ))}
-          </fieldset>
-        )}
-        {name.trim() !== '' && (
           <p>Makes {entry.path}{entry.outputs.length > 0 && <>, which {kind.id === 'template' ? 'Pollen reads as' : 'renders to'} {entry.outputs.join(', ')}</>}.</p>
+        </div>
+        {suggestBeginning && beginning !== '' && (
+          <div className="beginning">
+            <label>
+              <input
+                type="checkbox" checked={isWanted} aria-describedby={noteId}
+                onChange={(event) => { setWanted(event.target.checked); }}
+              />
+              Suggested beginning
+            </label>
+            <p id={noteId}>Optional, from the newest pages in this folder</p>
+            {isWanted && <pre><Source commandChar={commandChar}>{beginning.trimEnd()}</Source></pre>}
+          </div>
         )}
         <Problem>{dialog.error}</Problem>
         <Buttons workspace={workspace} submit={`Create ${word}`} />
@@ -162,17 +153,17 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
   );
 }
 
-const NOTHING: readonly Beginning[] = [];
+const NOTHING: DirectoryBeginningsResult = { files: [], names: [] };
 
-/** How the files in a directory begin. None until the server answers. */
-function useBeginnings(workspace: Workspace, directory: string): readonly Beginning[] {
-  const [found, setFound] = useState({ directory, files: NOTHING });
+/** How the pages in a directory begin. None until the server answers. */
+function useBeginnings(workspace: Workspace, directory: string): DirectoryBeginningsResult {
+  const [found, setFound] = useState({ directory, beginnings: NOTHING });
   useEffect(() => {
-    let isWanted = true;
-    void workspace.api.beginnings(directory).then((files) => { if (isWanted) setFound({ directory, files }); }, () => undefined);
-    return () => { isWanted = false; };
+    let isCurrent = true;
+    void workspace.api.beginnings(directory).then((beginnings) => { if (isCurrent) setFound({ directory, beginnings }); }, () => undefined);
+    return () => { isCurrent = false; };
   }, [workspace, directory]);
-  return found.directory === directory ? found.files : NOTHING;
+  return found.directory === directory ? found.beginnings : NOTHING;
 }
 
 function MoveDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extract<Dialog, { kind: 'move' }> }) {
@@ -224,7 +215,7 @@ type SettingsTab = (typeof SETTINGS_TABS)[number];
 function SettingsDialog({ workspace }: { workspace: Workspace }) {
   const { settings } = workspace;
   const {
-    deleteOutput, closeBrackets, typeWithAt, colours, focus, focusOn, maximize, maximizeTo, interfaceFont, editorFont, lineLength,
+    deleteOutput, suggestBeginning, closeBrackets, typeWithAt, colours, focus, focusOn, maximize, maximizeTo, interfaceFont, editorFont, lineLength,
   } = useStore(settings);
   const [current, setCurrent] = useState<SettingsTab>('General');
   const tabs = useRef<HTMLDivElement>(null);
@@ -245,6 +236,11 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
         <Switch
           label="Delete the rendered file too" note="When its source is renamed or deleted"
           checked={deleteOutput} onChange={(checked) => { settings.update({ deleteOutput: checked }); }}
+        />
+        <h3>New files</h3>
+        <Switch
+          label="Suggest a beginning" note="Like that of the newest pages in the same folder"
+          checked={suggestBeginning} onChange={(checked) => { settings.update({ suggestBeginning: checked }); }}
         />
       </>
     ),

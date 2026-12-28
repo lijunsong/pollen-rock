@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import type { Beginning } from '../protocol/messages';
 import { NEW_KINDS, newFileForm, type NewFileInput } from './newFile';
 import { beginningWith, dayOf, openingOf, slug, type Opening } from './opening';
 import { TagIndex } from './tags';
 
 const TODAY = '2026-12-28';
-const files = (...texts: string[]) => texts.map((text, i) => ({ name: `file ${String(i)}.html.pm`, text: `#lang pollen\n\n${text}` }));
-const usual = ({ tags }: Opening) => tags.filter(({ isUsual }) => isUsual);
+const pages = (files: Beginning[], others: readonly string[] = []) => ({ files, names: [...files.map(({ name }) => name), ...others] });
+const files = (...texts: string[]) => pages(texts.map((text, i) => ({ name: `${'abcde'.charAt(i)}.html.pm`, text: `#lang pollen\n\n${text}` })));
 /** What a new file has, with "|" where one writes on. */
 function begun(opening: Opening, named = ''): string {
-  const { text, stops } = beginningWith(usual(opening), opening.naming, named);
+  const { text, stops } = beginningWith(opening, named);
   const start = stops.find(({ from, to }) => from === to)?.from;
   return `${text.slice(0, start)}|${text.slice(start)}`;
 }
@@ -48,7 +49,7 @@ describe('a new file begins like most of the others', () => {
 
   it('so that one can go through what is to be filled in, and then to where the text goes', () => {
     const opening = openingOf(files('◊a{1}\n◊draft{}\n◊b[1]{x}', '◊a{2}\n◊draft{}\n◊b[2]{y}'), '◊', TODAY);
-    expect(beginningWith(usual(opening), null, '')).toEqual({
+    expect(beginningWith(opening, '')).toEqual({
       text: '◊a{}\n◊draft{}\n◊b[]{}\n\n', stops: [3, 17, 19, 22].map((at) => ({ from: at, to: at })),
     });
   });
@@ -59,22 +60,26 @@ describe('a new file begins like most of the others', () => {
     expect(next('◊a{1}', 'Words', 'Words')).toBe('|');
   });
 
-  it('and what only some have is offered', () => {
-    const opening = openingOf(files('◊a{1}\n◊b{1}\n◊c{1}', '◊a{2}\n◊b{2}', '◊a{3}', '◊a{4}', '◊a{5}'), '◊', TODAY);
-    expect(opening.tags.map(({ key, isUsual }) => [key, isUsual])).toEqual([['a', true], ['b', false]]);
-    expect(beginningWith(opening.tags.filter(({ isUsual }) => !isUsual), opening.naming, '').text).toBe('◊b{}\n\n');
+  it('and not with what begins the text, unless it is code', () => {
+    expect(next('◊(define-meta a "1")\n\n◊(define-meta b "1")\n\n◊p{Some words.}', '◊(define-meta a "2")\n\n◊(define-meta b "2")\n\n◊p{Others.}'))
+      .toBe('◊(define-meta a "|")\n◊(define-meta b "")\n\n');
+  });
+
+  it('with the next number where the others have that of their name', () => {
+    const chapters = (...numbers: string[]) => pages(numbers.map((n) => ({ name: `${n}-chapter.poly.pm`, text: `◊(define-meta number "${String(Number(n))}")\n◊(define-meta title "On ${n}")` })));
+    expect(begun(openingOf(chapters('10', '09', '08'), '◊', TODAY))).toBe('◊(define-meta number "11")\n◊(define-meta title "|")\n\n');
   });
 });
 
 describe('the name of a new file', () => {
-  const named = (names: string[], texts: string[]) => openingOf(names.map((name, i) => ({ name, text: texts[i] ?? '' })), '◊', TODAY);
+  const named = (names: string[], texts: string[] = [], others: string[] = []) => openingOf(pages(names.map((name, i) => ({ name, text: texts[i] ?? '' })), others), '◊', TODAY);
 
   it('follows from what the others are named after, whatever that is called', () => {
     const opening = named(
       ['learning-erlang.html.pm', 'fibers.html.pm', 'x.html.pm'],
       ['◊date{2020-01-01}\n◊headline{Learning Erlang}\n', '◊date{2020-01-01}\n◊headline{About ◊em{fibers}}\n', '◊headline{Other}\n'],
     );
-    expect(opening.naming).toMatchObject({ kind: 'blank', tag: { key: 'headline' }, separator: '-' });
+    expect(opening.naming).toMatchObject({ lead: { start: '' }, after: { label: '◊headline' }, separator: '-' });
     expect(begun(opening, 'New one')).toBe(`◊date{${TODAY}}\n◊headline{New one}\n\n|`);
     expect(begun(opening)).toBe(`◊date{${TODAY}}\n◊headline{|}\n\n`);
   });
@@ -85,15 +90,29 @@ describe('the name of a new file', () => {
     expect(begun(opening, 'Say "hi"')).toBe('◊(define-meta title "Say \\"hi\\"")\n\n|');
   });
 
-  it('is the day if the others are days', () => {
-    expect(named(['2020-01-01.html.pm', '2020-01-02.html.pm', 'index.html.pm'], []).naming).toEqual({ kind: 'today', name: TODAY });
+  it.each([
+    ['the day', ['2020-01-01.html.pm', '2020-01-02.html.pm', 'index.html.pm'], TODAY, true],
+    ['the day and words', ['2020-01-01-one.html.pm', '2020-01-02-two.html.pm'], `${TODAY}-`, false],
+    ['the next number and words', ['01-homes.poly.pm', '02-milkweed.poly.pm', '04-en-route.poly.pm', 'web.poly.pm'], '05-', false],
+    ['the next number and what all have', ['10-chapter.poly.pm', '09-chapter.poly.pm', '08-chapter.poly.pm', 'preface.poly.pm'], '11-chapter', true],
+    ['what all have and the next number', ['exercise5-9.html.pm', 'exercise5-10.html.pm', 'exercise5-7.html.pm'], 'exercise5-11', true],
+    ['nothing, where numbers have gaps', ['1072.two-knights.html.pm', '1625.grid.html.pm', '2431.digits.html.pm'], '', false],
+    ['nothing, where only few have a number', ['algo2026.html.pm', 'folly2019.html.pm', 'pollen.html.pm'], '', false],
+  ])('starts with %s', (_, names, start, isWhole) => {
+    expect(named(names).naming.lead).toMatchObject({ start, isWhole });
+  });
+
+  it('does not take the number of an older page', () => {
+    expect(named(['chapter-2.html.pm', 'chapter-1.html.pm'], [], ['chapter-3.html.pm', 'other-9.html.pm']).naming.lead.start).toBe('chapter-4');
   });
 
   it('is left to people if nothing tells it', () => {
-    expect(named(['a.html.pm', 'b.html.pm'], ['◊title{One}', '◊title{Two}']).naming).toBeNull();
+    expect(named(['a.html.pm', 'b.html.pm'], ['◊title{One}', '◊title{Two}']).naming.after).toBeNull();
     // A long text has every word in it
     const question = 'Exercise 5 asks to use the machine and to explain what happens when one does it again';
-    expect(named(['exercise-5.html.pm', 'exercise-5b.html.pm'], [`◊q{${question}}`, `◊q{${question}, or 5b}`]).naming).toBeNull();
+    expect(named(['exercise-5.html.pm', 'exercise-5b.html.pm'], [`◊q{${question}}`, `◊q{${question}, or 5b}`]).naming.after).toBeNull();
+    // Nor is a file named after its number
+    expect(named(['part-1.html.pm', 'part-3.html.pm'], ['◊n{1}', '◊n{3}']).naming.after).toBeNull();
   });
 
   it.each([
@@ -112,34 +131,54 @@ it('writes days as they are where someone is', () => {
 
 describe('the window for a new file', () => {
   const posts = [
-    { name: 'one.html.pm', text: '◊title{One}\n◊tags{a}\n◊extra{1}\n' },
-    { name: 'two.html.pm', text: '◊title{Two}\n◊tags{b}\n◊extra{2}\n' },
+    { name: 'one.html.pm', text: '◊title{One}\n◊tags{a}\n' },
+    { name: 'two.html.pm', text: '◊title{Two}\n◊tags{b}\n' },
     { name: 'three.html.pm', text: '◊title{Three}\n◊tags{c}\n' },
-    { name: 'four.html.pm', text: '◊title{Four}\n◊tags{d}\n' },
   ];
-  const form = (id: string, input: Partial<NewFileInput> = {}) => {
-    const kind = NEW_KINDS.find((one) => one.id === id);
-    if (!kind) throw new Error(id);
-    const { name, offered, entry } = newFileForm(
-      { kind, directory: 'd', name: null, named: '', choices: new Map(), ...input }, posts, new TagIndex(new Map(), new Map()), TODAY);
-    return { name, offered: offered.map(({ tag, isChosen }) => [tag.key, isChosen]), path: entry.path, text: entry.text };
+  const kindNamed = (id: string) => NEW_KINDS.find((one) => one.id === id) ?? null;
+  const form = (typed: string | null, input: Partial<NewFileInput> = {}, others = posts) => {
+    const { kind, entry, ...rest } = newFileForm({ kind: null, directory: 'd', typed, isSuggested: true, ...input }, pages(others), new TagIndex(new Map(), new Map()), TODAY);
+    return { ...rest, kind: kind.id, path: entry.path, text: entry.text };
   };
 
-  it('asks what files are named after, and offers the rest', () => {
-    expect(form('markup', { named: 'New one ' })).toEqual({
-      name: 'new-one', offered: [['tags', true], ['extra', false]], path: 'd/new-one.html.pm', text: '#lang pollen\n\n◊title{New one}\n◊tags{}\n\n',
-    });
+  it('makes the name from words, which are what files are named after', () => {
+    expect(form('New one ')).toMatchObject({ path: 'd/new-one.html.pm', namedAfter: '◊title', beginning: '◊title{New one}\n◊tags{}\n\n', text: '#lang pollen\n\n◊title{New one}\n◊tags{}\n\n' });
+    expect(form('学习')).toMatchObject({ path: 'd/学习.html.pm', beginning: '◊title{学习}\n◊tags{}\n\n' });
   });
 
-  it('does what someone chose instead', () => {
-    expect(form('markdown', { named: 'New', name: 'other', choices: new Map([['tags', false], ['extra', true]]) })).toMatchObject({
-      name: 'other', path: 'd/other.html.pmd', text: '#lang pollen\n\n◊title{New}\n◊extra{}\n\n',
-    });
+  it('takes one word for both, since some titles are written small', () => {
+    expect(form('kerning')).toMatchObject({ path: 'd/kerning.html.pm', beginning: '◊title{kerning}\n◊tags{}\n\n' });
+    expect(form('')).toMatchObject({ path: 'd/name.html.pm', beginning: '◊title{}\n◊tags{}\n\n' });
+  });
+
+  it.each(['new-one', 'new_1'])('takes the name of a file as it is, such as %s', (name) => {
+    expect(form(name)).toMatchObject({ path: `d/${name}.html.pm`, beginning: '◊title{}\n◊tags{}\n\n' });
+  });
+
+  it('takes any name as it is where files are not named after anything', () => {
+    expect(form('New one', {}, [])).toMatchObject({ path: 'd/New one.html.pm', namedAfter: null, beginning: '' });
+  });
+
+  it('begins with nothing if someone wants no suggestion, but keeps the name', () => {
+    expect(form('New one', { isSuggested: false })).toMatchObject({ namedAfter: null, path: 'd/new-one.html.pm', text: '#lang pollen\n\n' });
+  });
+
+  it('makes what the others are', () => {
+    const others = ['01-one.poly.pmd', '02-two.poly.pmd', 'index.html.pm'].map((name, i) => ({ name, text: `◊title{${['One', 'Two', 'Home'][i] ?? ''}}` }));
+    expect(form(null, {}, others)).toMatchObject({ kind: 'markdown', typed: '03-', isWhole: false });
+    expect(form('03-Number three', {}, others)).toMatchObject({ path: 'd/03-number-three.poly.pmd', beginning: '◊title{Number three}\n\n' });
+    expect(form('03-Number three', { kind: kindNamed('markup') }, others)).toMatchObject({ path: 'd/03-number-three.poly.pm' });
+    expect(form('x.html', {}, others)).toMatchObject({ path: 'd/x.html.pmd' });
+  });
+
+  it('knows names with dots in them', () => {
+    const others = ['1072.two-knights.html.pm', '1625.grid.html.pm', '2431.digits.html.pm'].map((name) => ({ name, text: '' }));
+    expect(form('3000.towers', {}, others)).toMatchObject({ path: 'd/3000.towers.html.pm' });
   });
 
   it('goes by what the file will be, and not by what it was called', () => {
-    expect(form('static', { name: 'x.html.pm' }).offered).toHaveLength(2);
-    expect(form('markup', { name: 'x.css.pp', named: 'New' })).toEqual({ name: 'x.css.pp', offered: [], path: 'd/x.css.pp', text: '#lang pollen\n\n' });
-    expect(form('folder', { name: 'x.pm' })).toEqual({ name: 'x.pm', offered: [], path: 'd/x.pm', text: null });
+    expect(form('x.html.pm', { kind: kindNamed('static') }).beginning).not.toBe('');
+    expect(form('x.css.pp')).toMatchObject({ path: 'd/x.css.pp', beginning: '', text: '#lang pollen\n\n' });
+    expect(form('x.pm', { kind: kindNamed('folder') })).toMatchObject({ path: 'd/x.pm', beginning: '', text: null });
   });
 });
