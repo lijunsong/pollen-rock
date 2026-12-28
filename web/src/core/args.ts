@@ -1,6 +1,6 @@
 import type { Param } from '../protocol/messages';
-import type { Command } from './parser';
-import type { Change, Span } from './positions';
+import { expressions, type Command, type Datum } from './parser';
+import { read, type Change, type Span } from './positions';
 
 /** What a command was given, as it is written in the document. */
 export interface Argument {
@@ -19,9 +19,23 @@ export function isNamed(name: string): boolean {
 }
 
 export function argumentsOf(text: string, command: Command): Argument[] {
+  const found = given(text, command.datums ?? []);
+  if (command.body) found.push({ keyword: null, kind: 'body', span: command.body.content });
+  return found;
+}
+
+/** What a command calls. Also of ◊(f "x"), of which `argumentsOf` tells nothing since it can be any code. */
+export function callOf(text: string, command: Command): { readonly name: string; readonly args: Argument[]; readonly isCode: boolean } | null {
+  if (!command.head) return null;
+  if (text[command.head.from] !== '(') return { name: read(text, command.head), args: argumentsOf(text, command), isCode: false };
+  const [name, ...datums] = expressions(text, command.head);
+  return name ? { name: read(text, name), args: given(text, datums), isCode: true } : null;
+}
+
+function given(text: string, datums: readonly Datum[]): Argument[] {
   const found: Argument[] = [];
   let keyword: string | null = null;
-  for (const datum of command.datums ?? []) {
+  for (const datum of datums) {
     const source = text.slice(datum.from, datum.to);
     if (isNamed(source)) {
       keyword = source;
@@ -36,7 +50,6 @@ export function argumentsOf(text: string, command: Command): Argument[] {
     });
     keyword = null;
   }
-  if (command.body) found.push({ keyword: null, kind: 'body', span: command.body.content });
   return found;
 }
 
@@ -110,15 +123,7 @@ export function setField(text: string, command: Command, field: Field, value: st
   }
   if (value === '' && field.optional && argument.keyword !== null) return removal(text, command, argument);
   const { from, to } = argument.span;
-  switch (argument.kind) {
-    case 'string':
-      return { from, to, insert: escape(value) };
-    case 'code':
-    case 'body':
-      return { from, to, insert: value };
-    default:
-      return argument.kind satisfies never;
-  }
+  return { from, to, insert: asWritten(argument.kind, value) };
 }
 
 /** Takes out a keyword with its value, and brackets that would be left empty. */
@@ -145,6 +150,10 @@ function endOfDatums(command: Command): number {
 /** Numbers, lists, quoted data and commands are code. Everything else is meant as a string. */
 function asDatum(value: string): string {
   return /^(?:-?\d+(?:\.\d+)?|#[tf]|['`(◊].*)$/s.test(value) ? value : `"${escape(value)}"`;
+}
+
+export function asWritten(kind: Argument['kind'], value: string): string {
+  return kind === 'string' ? escape(value) : value;
 }
 
 function escape(text: string): string {

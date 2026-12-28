@@ -484,7 +484,13 @@ dialog form > footer button { font-weight: 600; }
 .kinds input { position: absolute; opacity: 0; }
 .kinds code { color: var(--soft); font-weight: 400; }
 .kinds span { color: var(--soft); font-size: var(--small); font-weight: 450; }
-.where { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
+.where { display: grid; grid-template-columns: 1fr 2fr; align-items: end; gap: 12px; }
+.where label:nth-child(3) { grid-column: 1 / -1; }
+.opening { display: flex; flex-wrap: wrap; gap: 4px 20px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.opening legend { padding: 0 0 4px; font-weight: 600; }
+.opening label { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 400; cursor: pointer; }
+.opening input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--leaf); }
+.opening code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finder { width: min(620px, calc(100vw - 24px)); }
 .finder[open] { display: flex; flex-direction: column; }
 .finder header { display: flex; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -502,7 +508,7 @@ dialog form > footer button { font-weight: 600; }
 
 /* Any: a tablet with a trackpad is still touched */
 @media (any-pointer: coarse) {
-  button:not(.link, .edge), summary, .tab, .toolbar a, .setting, #found [role='option'] { min-height: 44px; }
+  button:not(.link, .edge), summary, .tab, .toolbar a, .setting, .opening label, #found [role='option'] { min-height: 44px; }
   .icon-button { min-width: 44px; }
   #found [role='option'] { align-items: center; }
   .row .menu summary { padding: 11px 12px; }

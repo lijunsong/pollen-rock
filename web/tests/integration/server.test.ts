@@ -470,6 +470,13 @@ describe('tags', () => {
     expect(await api.given('pollen.rkt#note', 'text', 1, 20)).toEqual([note('b')]);
   });
 
+  it('and a directory tells how its pages begin', async () => {
+    const files = await api.beginnings('at');
+    expect(files.map(({ name }) => name)).toEqual(['custom.html.pm']);
+    expect(files[0]?.text).toMatch(/^#lang pollen\n/);
+    expect(await api.beginnings('no such directory')).toEqual([]);
+  });
+
   it('and files are found by name', async () => {
     expect(await api.find('index', 'file')).toEqual(['index.html.pm']); // but not index.html, which is made from it
     expect(await api.find('', 'directory')).toEqual(expect.arrayContaining(['at', 'notes']));

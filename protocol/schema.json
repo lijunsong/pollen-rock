@@ -10,6 +10,7 @@
     "TagsReadParams", "TagsReadResult", "TagsUsesParams", "TagsUsesResult", "TagsGivenParams", "TagsGivenResult", "TagsValuesParams", "TagsValuesResult",
     "FileReadParams", "FileReadResult",
     "FileWriteParams", "FileWriteResult",
+    "DirectoryBeginningsParams", "DirectoryBeginningsResult",
     "DirectoryCreateParams", "EntryMoveParams", "EntryDeleteParams", "EmptyResult",
     "DocumentBuildParams",
     "DocumentPreviewParams", "DocumentPreviewResult", "ErrorResult"
@@ -33,6 +34,8 @@
     "FileReadResult": { "$ref": "#/definitions/FileReadResult" },
     "FileWriteParams": { "$ref": "#/definitions/FileWriteParams" },
     "FileWriteResult": { "$ref": "#/definitions/FileWriteResult" },
+    "DirectoryBeginningsParams": { "$ref": "#/definitions/DirectoryBeginningsParams" },
+    "DirectoryBeginningsResult": { "$ref": "#/definitions/DirectoryBeginningsResult" },
     "DirectoryCreateParams": { "$ref": "#/definitions/DirectoryCreateParams" },
     "EntryMoveParams": { "$ref": "#/definitions/EntryMoveParams" },
     "EntryDeleteParams": { "$ref": "#/definitions/EntryDeleteParams" },
@@ -543,6 +546,32 @@
       "properties": { "version": { "$ref": "#/definitions/Version" } }
     },
 
+    "DirectoryBeginningsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["directory"],
+      "properties": {
+        "directory": { "description": "\"\" for the project itself.", "type": "string" }
+      }
+    },
+    "DirectoryBeginningsResult": {
+      "description": "How the newest markup and Markdown sources right in a directory begin, to begin another one like them. The newest first, and only some of many.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files"],
+      "properties": {
+        "files": { "type": "array", "items": { "$ref": "#/definitions/Beginning" } }
+      }
+    },
+    "Beginning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "text"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "text": { "description": "Up to 1000 characters, so it can end anywhere. Line breaks are always \"\\n\".", "type": "string" }
+      }
+    },
     "DirectoryCreateParams": {
       "type": "object",
       "additionalProperties": false,

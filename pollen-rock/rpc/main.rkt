@@ -143,6 +143,7 @@
         "file.write" `(,file-write (path . ,check-path)
                                    (baseVersion . ,check-string-or-null)
                                    (edit . ,check-edit))
+        "directory.beginnings" `(,directory-beginnings (directory . ,check-directory))
         "directory.create" `(,directory-create (path . ,check-path))
         "entry.move" `(,entry-move (from . ,check-path) (to . ,check-path) (deleteOutput . ,check-boolean))
         "entry.delete" `(,entry-delete (path . ,check-path) (deleteOutput . ,check-boolean))

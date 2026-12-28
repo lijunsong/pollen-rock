@@ -20,6 +20,7 @@ export interface Methods {
   'tags.values': { params: Protocol['TagsValuesParams']; result: 'TagsValuesResult' };
   'file.read': { params: Protocol['FileReadParams']; result: 'FileReadResult' };
   'file.write': { params: Protocol['FileWriteParams']; result: 'FileWriteResult' };
+  'directory.beginnings': { params: Protocol['DirectoryBeginningsParams']; result: 'DirectoryBeginningsResult' };
   'directory.create': { params: Protocol['DirectoryCreateParams']; result: 'EmptyResult' };
   'entry.move': { params: Protocol['EntryMoveParams']; result: 'EmptyResult' };
   'entry.delete': { params: Protocol['EntryDeleteParams']; result: 'EmptyResult' };

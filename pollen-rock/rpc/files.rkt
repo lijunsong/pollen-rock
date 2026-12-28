@@ -5,14 +5,16 @@
 (require json
          racket/contract
          racket/file
+         racket/list
          racket/path
          racket/string
          (only-in pollen/file markup-source? markdown-source? preproc-source?)
          "errors.rkt"
          "index.rkt"
          "lock.rkt"
-         (only-in "paths.rkt" output-of outputs-of)
+         (only-in "paths.rkt" join-path name-of output-of outputs-of page?)
          "picture.rkt"
+         (only-in "source.rkt" with-newlines)
          "version.rkt"
          "../guard.rkt")
 
@@ -20,6 +22,7 @@
          file-write
          edit?
          text-after
+         directory-beginnings
          directory-create
          entry-move
          entry-delete
@@ -47,6 +50,42 @@
   (-> project-path/c bytes? string?)
   (with-handlers ([exn:fail:contract? (λ (e) (fail 'not_text "not a UTF-8 text file: ~a" path))])
     (bytes->string/utf-8 bytes)))
+
+;; How the newest pages in a directory begin. A date that is written in the name, or at the
+;; beginning, says more about their age than the disk does, where cloning a project makes all
+;; files new, and correcting a word an old one. Those without a date are last.
+(define/contract (directory-beginnings directory)
+  (-> (or/c "" project-path/c) jsexpr?)
+  (define paths
+    (for/list ([name (hash-ref (project-children (picture-with (list directory) '())) directory '())] #:when (page? name))
+      (join-path directory name)))
+  (define dated
+    (for*/list ([path (at-most most-read (sort paths > #:key modified #:cache-keys? #t))]
+                [text (in-value (unless-gone (λ () (beginning-of path))))]
+                #:when text)
+      (cons (or (date-in (name-of path)) (date-in text) "") (hasheq 'name (name-of path) 'text text))))
+  (hasheq 'files (map cdr (at-most most-sent (sort dated string>? #:key car)))))
+
+(define most-read 500)
+(define most-sent 20)
+(define beginning-length 1000)
+
+(define/contract (at-most most items)
+  (-> exact-nonnegative-integer? list? list?)
+  (take items (min most (length items))))
+
+(define/contract (modified path)
+  (-> project-path/c exact-integer?)
+  (file-or-directory-modify-seconds path #f (λ () 0)))
+
+(define/contract (beginning-of path)
+  (-> project-path/c string?)
+  (define text (call-with-input-file path (λ (in) (read-string beginning-length in))))
+  (if (eof-object? text) "" (with-newlines text)))
+
+(define/contract (date-in text)
+  (-> string? (or/c string? #f))
+  (cond [(regexp-match #px"(?<!\\d)(?:19|20)\\d\\d-\\d\\d-\\d\\d(?!\\d)" text) => car] [else #f]))
 
 ;; Every change to the project goes through here. Clients hear of it at once. `paths`: the
 ;; files and directories that can be other ones afterwards; nothing else is looked at.
@@ -220,6 +259,34 @@
      (check-equal? (file-read "dir/a.html.pm")
                    (hasheq 'content "one ◊" 'version version 'buildable #t))
      (check-equal? (hash-ref (file-read "dir/a.html.pm" version) 'content) (json-null) "known already"))
+
+    (test-case
+     "how the newest pages of a directory begin"
+     (define (beginnings directory) (hash-ref (directory-beginnings directory) 'files))
+     (define (names directory) (map (λ (file) (hash-ref file 'name)) (beginnings directory)))
+     (define (post name text seconds)
+       (define path (string-append "posts/" name))
+       (display-to-file text path #:exists 'truncate/replace)
+       (file-or-directory-modify-seconds path seconds))
+     (make-directory* "posts/more")
+     (post "old.html.pm" "◊date{2020-01-02}" 9000)
+     (post "new.html.pmd" "◊title{x}\r\n◊date{2021-01-02}" 1000)
+     (post "2020-06-01.html.pm" "" 1000)
+     (post "undated.html.pm" "x" 9000)
+     (post "older.html.pm" "12020-01-023" 8000)
+     (post "data.txt" "2022-01-02" 9000)
+     (post "more/inside.html.pm" "2022-01-02" 9000)
+     (semaphore-wait (look-at-all))
+     (check-equal? (names "posts") '("new.html.pmd" "2020-06-01.html.pm" "old.html.pm" "undated.html.pm" "older.html.pm"))
+     (check-equal? (hash-ref (first (beginnings "posts")) 'text) "◊title{x}\n◊date{2021-01-02}")
+     (delete-file "posts/old.html.pm") ; which the picture does not know
+     (post "undated.html.pm" (make-string 3000 #\x) 9000)
+     (check-equal? (names "posts") '("new.html.pmd" "2020-06-01.html.pm" "undated.html.pm" "older.html.pm"))
+     (check-equal? (string-length (hash-ref (third (beginnings "posts")) 'text)) beginning-length)
+     (for ([n 30]) (post (format "~a.html.pm" n) "◊date{2022-01-02}" 1000))
+     (semaphore-wait (look '("posts")))
+     (check-equal? (length (names "posts")) most-sent)
+     (check-equal? (names "no such directory") '()))
 
     (test-case
      "an edit of a part"

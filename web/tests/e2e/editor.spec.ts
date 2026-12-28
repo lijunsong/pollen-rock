@@ -642,6 +642,60 @@ test('creates a file and types into it', async ({ app, server }) => {
   expect(await readFile(join(server.root, 'notes/today.html.pm'), 'utf8')).toBe('#lang pollen\n\nIt is ◊em{sunny}.');
 });
 
+test('begins a page like the others in its folder', async ({ app, page, server }) => {
+  await mkdir(join(server.root, 'posts'));
+  for (const [name, day, title] of [['on-writing', '2020-01-02', 'On Writing'], ['on-reading', '2021-01-02', 'On Reading'], ['plain', '2019-01-02', 'Plain']] as const) {
+    await writeFile(join(server.root, 'posts', `${name}.html.pm`), `#lang pollen\n\n◊h1{${title}}\n◊p{${day}}\n${name === 'plain' ? '' : `◊h2{${title}}\n`}◊h3{}\n◊h4{${title}}\n\nWords`);
+  }
+  await writeFile(join(server.root, 'posts', 'other.html.pm'), '#lang pollen\n\n◊h1{Something}\n◊p{2018-01-02}\n\nWords');
+  await app.lookAgain();
+  await app.file('posts').click();
+  await app.newFile();
+  const dialog = page.getByRole('dialog', { name: 'New file' });
+  const title = dialog.getByRole('textbox', { name: '◊h1' });
+  const name = dialog.getByRole('textbox', { name: 'Name' });
+  await expect(title).toBeFocused();
+  await expect(dialog.getByRole('checkbox', { name: /^◊p\{\d{4}-\d\d-\d\d\}$/ })).toBeChecked();
+  const offered = dialog.getByRole('checkbox', { name: '◊h2{}' });
+  await expect(offered).not.toBeChecked();
+  await offered.check();
+  await title.fill('On Tabs');
+  await expect(name).toHaveValue('on-tabs');
+  await expect(dialog).toContainText('Makes posts/on-tabs.html.pm');
+  await name.fill('tabs');
+  await title.fill('On Tab');
+  await expect(name).toHaveValue('tabs'); // which someone chose
+  await dialog.getByRole('radio', { name: /^Racket/ }).check();
+  await expect(title).toHaveCount(0);
+  await dialog.getByRole('radio', { name: /^Markup/ }).check();
+  await title.press('Enter');
+
+  await expect(app.editor).toBeFocused();
+  await page.keyboard.type('And ◊em{more}');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.type('!');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Last');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('The text.');
+  await expect(app.saveStatus).toHaveText('Saved');
+  expect(await readFile(join(server.root, 'posts/tabs.html.pm'), 'utf8'))
+    .toMatch(/^#lang pollen\n\n◊h1\{On Tab\}\n◊p\{\d{4}-\d\d-\d\d\}\n◊h2\{And ◊em\{more\}!\}\n◊h3\{\}\n◊h4\{Last\}\n\nThe text\.$/);
+});
+
+test('names a page after the day where the others are', async ({ app, page, server }) => {
+  await mkdir(join(server.root, 'days'));
+  for (const day of ['2020-01-02', '2020-01-03']) await writeFile(join(server.root, 'days', `${day}.html.pm`), '#lang pollen\n\nWords');
+  await app.lookAgain();
+  await app.file('days').click();
+  await app.newFile();
+  const name = page.getByRole('dialog', { name: 'New file' }).getByRole('textbox', { name: 'Name' });
+  await expect(name).toHaveValue(/^\d{4}-\d\d-\d\d$/);
+  await page.keyboard.type('other'); // instead of it
+  await expect(name).toHaveValue('other');
+});
+
 test('creates a template that works', async ({ app }) => {
   await app.newFile();
   const dialog = app.page.getByRole('dialog', { name: 'New file' });
