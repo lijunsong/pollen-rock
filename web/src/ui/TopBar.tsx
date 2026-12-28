@@ -19,7 +19,8 @@ export function TopBar({ workspace }: { workspace: Workspace }) {
   const isWriting = screen === 'write';
   const bar = useRef<HTMLElement>(null);
   const names = useRef<HTMLDivElement>(null);
-  useGlide(bar, '.tab, .icon-button, .mode');
+  // Not the tabs. When one is closed, the cross of the next has to be under the mouse at once, for the next click
+  useGlide(bar, '.icon-button, .mode');
   useMarker(names);
   return (
     <header className="top" ref={bar}>

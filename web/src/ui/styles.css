@@ -91,16 +91,18 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .top { flex: none; display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 12px; }
 /* Names of what is open, on the same paper as the text. The one in front is marked only where there are others. */
 .tabs { flex: 1; min-width: 0; display: flex; gap: 2px; padding-left: 4px; overflow-x: auto; scrollbar-width: none; }
-.tab { flex: none; display: flex; align-items: center; height: 34px; max-width: 260px; border-radius: var(--round); }
+/* All as wide as each other, so that one can close many with clicks at the same place */
+.tab { flex: none; display: flex; align-items: center; width: 11.5rem; height: 34px; border-radius: var(--round); animation: appear var(--settle); }
 .tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 /* What is chosen has a marker behind it, which slides there from the last one: see useMarker */
 .marked { isolation: isolate; }
 .marked > * { position: relative; }
 .marked > :is([aria-pressed='true'], [aria-selected='true'], [data-current='true'])::before {
   content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--pick);
+  pointer-events: none; /* or it would take the clicks on what it slides across */
 }
 .tab:only-child::before { display: none; }
-.tab button:first-child { min-width: 0; overflow: hidden; padding: 6px 0 6px 12px; color: var(--soft); font-size: var(--small); text-overflow: ellipsis; white-space: nowrap; }
+.tab button:first-child { flex: 1; min-width: 0; overflow: hidden; padding: 6px 0 6px 12px; color: var(--soft); font-size: var(--small); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .tab button:hover { background: none !important; }
 .tab[data-current='true'] button:first-child { color: var(--ink); font-weight: 500; }
 .tab .close { padding: 4px 9px 4px 6px; color: var(--soft); }
