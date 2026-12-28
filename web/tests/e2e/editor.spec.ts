@@ -1013,6 +1013,28 @@ test('shows every character in one typeface, and headings in bold', async ({ app
   }
 });
 
+test('closes one file after another at the same place', async ({ app }) => {
+  await app.open('index.html.pm');
+  await app.open('features.html.pm');
+  await app.open('at', 'custom.html.pm');
+  await app.open('notes', 'plain.txt');
+  const crosses = app.tabs.getByRole('button', { name: /^Close/ });
+  await expect(crosses).toHaveCount(4);
+  const widths = await app.page.locator('.tab').evaluateAll((tabs) => tabs.map((tab) => tab.getBoundingClientRect().width));
+  expect(new Set(widths).size).toBe(1);
+  const box = await crosses.nth(1).boundingBox();
+  if (!box) throw new Error('no cross');
+  // Faster than anyone clicks, so nothing may still be on its way to this place
+  await app.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 3; i++) {
+    await app.page.mouse.down();
+    await app.page.mouse.up();
+    await expect(crosses).toHaveCount(3 - i);
+    await app.page.evaluate(() => new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); }));
+  }
+  await expect(app.tab('index.html.pm')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('dims all but the paragraph at the cursor', async ({ app }) => {
   await app.open('features.html.pm');
   await app.goToEnd();

@@ -437,12 +437,11 @@ The design was reviewed against two books: Krug's *Don't Make Me Think* and Tuft
   sets another, and not of pixels. Beside a page the column is as wide as alone, and only
   slides: the page gets the rest of the window, but no less than two fifths of it.
 - Two more things can go, each on its own, and both are remembered. "Focus on
-  paragraph" dims the text around the cursor. "Maximize editing area" takes the side
-  bar and the tabs away. They come in front of the text when the mouse goes to the edge
+  paragraph" dims the text around the cursor. "Maximize editing area" takes the side bar and the tabs away. They come in front of the text when the mouse goes to the edge
   of the window, so that nothing moves, and leave with it. A handle at each edge says so.
-  It is always there, also while someone types, and the one at the top is never on the
-  page, which can have any colour. Whether the page is shown is a separate question, with
-  the same buttons as always.
+  It is always there, also while someone types, and the one at the
+  top is never on the page, which can have any colour. Whether the page is shown is a
+  separate question, with the same buttons as always.
 
 **The document is the text of the file, always.** Every character of it is there, and
 typing changes that character. A page is still a program, with several tags in a line,
@@ -477,7 +476,9 @@ What we tried, and why it is gone:
   shown, and a folder in the list has an arrow, which files do not have.
 - Open documents are names on the same paper as the text, in the place where one expects
   tabs. The one in front is marked if there are others, and can be closed at once; the
-  others show their cross when pointed at. They used to be tabs of a folder on a
+  others show their cross when pointed at. All are equally wide, and when one is closed the
+  next is in its place at once, without gliding there. So one can close many by clicking at
+  the same place. They used to be tabs of a folder on a
   coloured strip. That was easy to understand, but looked like a tool for programmers.
 - What can be clicked looks like it. Commands have a dotted underline, so no text
   has to explain that they open.
@@ -549,7 +550,7 @@ and Forward to the others: `?file=notes/a.html.pm&view=both`, `?screen=tags&tag=
   0.12 seconds, what opens 0.22, and what goes to another place 0.32.
 - What leaves is gone at once. What stays glides to close the gap, which shows it better.
 - Nothing in the text moves while someone types. A test records all movements for that.
-- Files, tabs and icons glide when something is added to them or removed (`useGlide`), and
+- Files and icons glide when something is added to them or removed (`useGlide`), and
   the marker of what is chosen slides from the last one (`useMarker`, in an element with the
   class `marked`). Both watch the elements, so a list needs one line to take part.
 - When the page was rendered again, the paragraphs that changed fade in. Not in yellow,
