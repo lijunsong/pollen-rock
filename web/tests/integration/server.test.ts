@@ -291,6 +291,20 @@ describe('document.build', () => {
     expect(summary(trace)).toEqual(['◊em{ok} => (em "ok")', '◊boom{x} => raised boom: went wrong']);
   });
 
+  it('locates what raised an error', async () => {
+    const placeIn = async (name: string, content: string) => {
+      await write(name, `#lang pollen\n\n${content}`);
+      const { trace } = await build(name);
+      return trace.error?.spans.map(({ from, to }) => trace.text.slice(from, to));
+    };
+    expect(await placeIn('raise-code.html.pm', 'Fine, ◊(car 5)')).toEqual(['◊(car 5)']);
+    expect(await placeIn('raise-tag.html.pm', '◊em{a} ◊em{◊boom{a whole chapter}}')).toEqual(['◊boom']);
+    expect(await placeIn('raise-inner.html.pm', "◊(map (λ (x) (boom x)) '(1))")).toEqual(['(boom x)']);
+    // Nothing in the document raised it
+    await write('raises.html.p', '◊(error "in the template")');
+    expect(await placeIn('raise-none.html.pm', '◊(define-meta template "raises.html")')).toEqual([]);
+  });
+
   it('locates syntax errors', async () => {
     const { trace } = await build('unclosed.html.pm');
     expect(trace.error?.message).toContain('missing closing');

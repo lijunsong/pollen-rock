@@ -264,6 +264,47 @@ test('types the command character for @, and @ for @@', async ({ app }) => {
   await expect(app.editor).toContainText('me@example.org ◊em');
 });
 
+test('puts a command around the words that are selected', async ({ app }) => {
+  await app.openBeside('index.html.pm');
+  await expect(app.rendered.locator('article')).toBeVisible();
+  await app.goToEnd();
+  const { keyboard } = app.page;
+  await keyboard.type('\n\nfirst second ');
+  for (let i = 0; i < 'second '.length; i++) await keyboard.press('Shift+ArrowLeft');
+  await keyboard.type('@');
+  await expect(app.editor).toContainText('first ◊{second}');
+  await keyboard.type('e');
+  const draft = app.page.frameLocator('iframe[title="Page with the suggestion"]');
+  await expect(draft.locator('[data-pollen-rock-example] em')).toHaveText('second');
+  await app.suggestions.getByRole('option', { name: /^◊em / }).click();
+  await keyboard.type('!'); // after it, not instead of the words
+  await expect(app.editor).toContainText('first ◊em{second}!');
+
+  await keyboard.press('Shift+Home');
+  await keyboard.type('◊');
+  await expect(app.editor).toContainText('◊{first ◊em{second}!}');
+  await keyboard.press('ControlOrMeta+z');
+  await expect(app.editor).not.toContainText('◊{first');
+  await expect(app.editor).toContainText('first ◊em{second}!');
+});
+
+test('replaces an example that is offered, and values in code', async ({ app }) => {
+  await app.open('index.html.pm');
+  await app.goToEnd();
+  const { keyboard } = app.page;
+  const selected = () => app.page.evaluate(() => getSelection()?.toString());
+  await keyboard.type('\n\n@em');
+  await app.suggestions.getByRole('option', { name: /^◊em\{/ }).first().click();
+  await expect.poll(selected).toMatch(/^\w+$/); // the words of the example
+  await keyboard.type('@');
+  await expect(app.editor).toContainText('◊em{◊}');
+
+  await app.editor.getByText('fancy').dblclick();
+  await expect.poll(selected).toBe('fancy');
+  await keyboard.type('@');
+  await expect(app.editor).toContainText('#:class "◊"');
+});
+
 test('steps through the calls of a command that runs more than once', async ({ app }) => {
   await app.open('features.html.pm');
   await app.clickOn('◊em', 0); // inside ◊twice
@@ -279,10 +320,13 @@ test('explains what went wrong, and where', async ({ app }) => {
   await app.openBeside('unclosed.html.pm');
   await expect(app.output.getByRole('alert')).toContainText('missing closing');
   await expect(app.editor.locator('.pr-error').first()).toBeVisible();
+  await app.output.getByRole('button', { name: 'Go to line 3' }).click();
+  await expect(app.editor).toBeFocused();
 
   await app.open('fails.html.pm');
   await app.clickOn('◊boom');
   await expect(app.card.getByRole('alert')).toContainText('went wrong');
+  await expect(app.editor.locator('.pr-error')).toHaveText('◊boom');
 
   await app.project('Project server');
   const activity = app.page.getByRole('region', { name: 'Activity' });
@@ -521,6 +565,10 @@ test('finds files, tags and commands', async ({ app }) => {
   await expect(app.editor).toHaveCount(0);
   await find('link');
   await expect(app.page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('◊link');
+  await app.page.keyboard.press('ControlOrMeta+k');
+  await app.page.keyboard.type('notes/pl');
+  await app.page.getByRole('option', { name: 'plain.txt notes/plain.txt' }).click();
+  await expect(app.editor).toHaveText('Just text.');
 });
 
 test('asks what to do when the file changed on disk', async ({ app, server }) => {
@@ -566,12 +614,23 @@ test('saves at once with the keyboard', async ({ app, server }) => {
   expect(await readFile(join(server.root, 'notes/plain.txt'), 'utf8')).toContain('Now: ');
 });
 
+test('says in the title of the window what is open', async ({ app, page }) => {
+  await expect(page).toHaveTitle('Pollen Rock');
+  await app.open('index.html.pm');
+  await expect(page).toHaveTitle('index.html.pm – Pollen Rock');
+  await app.showTags();
+  await expect(page).toHaveTitle('Tags – Pollen Rock');
+  await page.goBack();
+  await expect(page).toHaveTitle('index.html.pm – Pollen Rock');
+});
+
 test('creates a file and types into it', async ({ app, server }) => {
   await app.open('notes', 'plain.txt');
   await app.newFile();
   const dialog = app.page.getByRole('dialog', { name: 'New file' });
   await expect(dialog.getByRole('combobox', { name: 'Folder' })).toHaveValue('notes');
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await expect(dialog.getByRole('radio', { name: /^Markdown \.pmd/ })).toBeVisible();
   await app.page.keyboard.type('today');
   await expect(dialog).toContainText('Makes notes/today.html.pm, which renders to notes/today.html.');
   await app.page.keyboard.press('Enter');
@@ -1257,6 +1316,30 @@ test('shows what is new on the page', async ({ app, page }) => {
   await page.keyboard.type('\n\n◊p{One more line}');
   await expect(app.rendered.locator('article')).toContainText('One more line');
   await expect.poll(moved).toContainEqual(expect.stringMatching(/^p opacity One more line/));
+});
+
+test('lets the page follow what is written', async ({ app, page }) => {
+  await app.openBeside('index.html.pm');
+  await expect(app.rendered.locator('article')).toBeVisible();
+  await app.goToEnd();
+  const lines = Array.from({ length: 60 }, (_, i) => `◊p{Paragraph ${String(i)} of many}`).join('\n\n');
+  await page.keyboard.insertText(`\n\n${lines}\n\n`);
+  await expect(app.rendered.getByText('Paragraph 59 of many')).toBeAttached();
+  const top = () => app.rendered.locator('html').evaluate((element) => element.scrollTop);
+  await app.rendered.locator('html').evaluate((element) => { element.scrollTop = 0; });
+  await expect.poll(top).toBe(0);
+
+  await page.keyboard.type('◊p{Written at the end}');
+  await expect(app.rendered.getByText('Written at the end')).toBeInViewport();
+  const place = await top();
+  expect(place).toBeGreaterThan(0);
+
+  // It stays while what is written can be seen
+  await page.keyboard.type(' ◊em{and more}');
+  await expect(app.rendered.getByText('and more')).toBeInViewport();
+  await app.rendered.locator('html').evaluate((element) => { element.scrollTop = 0; });
+  await page.keyboard.press('ControlOrMeta+Home');
+  await expect.poll(top).toBe(0); // the cursor alone moves nothing
 });
 
 test('does not move the text while someone types', async ({ app, page }) => {

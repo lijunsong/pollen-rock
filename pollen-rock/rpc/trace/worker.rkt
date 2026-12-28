@@ -54,6 +54,10 @@
 
 ;; ---------------------------------------------------------------- tracing
 
+;; What was raised last and the range of the call that did so, or #f. The calls around it
+;; raise the same again.
+(define raised #f)
+
 (define/contract (report event)
   (-> (cons/c symbol? list?) boolean?)
   (case (car event)
@@ -64,7 +68,11 @@
            'kwargs (for/list ([kw kws])
                      (hasheq 'name (keyword->string (car kw)) 'value (encode (cdr kw)))))]
     [(return) (send "return" 'id (second event) 'values (map encode (third event)))]
-    [(raised) (send "raised" 'id (second event) 'message (raised-message (third event)))]
+    [(raised)
+     (define-values (id e position span) (apply values (cdr event)))
+     (unless (and raised (eq? (car raised) e))
+       (set! raised (cons e (range position span))))
+     (send "raised" 'id id 'message (raised-message e))]
     [(truncated) (send "truncated")])
   (< (- (file-position json-out) output-before) max-output-bytes))
 
@@ -82,6 +90,7 @@
 (define/contract (run-traced source text)
   (-> complete-path? bytes? (values any/c hash?))
   (start-recording!)
+  (set! raised #f)
   (set! output-before (file-position json-out))
   (parameterize ([current-report report])
     (run-document source (open-input-bytes text)
@@ -91,15 +100,20 @@
 
 ;; ---------------------------------------------------------------- main
 
+;; Mistakes in the syntax know their place. For others, it is that of the call that raised them.
 (define/contract (error-ranges e source)
   (-> any/c complete-path? (listof range/c))
   (define locations
     (cond
       [(exn:srclocs? e) ((exn:srclocs-accessor e) e)]
       [else '()]))
-  (for/list ([l locations]
-             #:when (and (equal? (srcloc-source l) source) (srcloc-position l)))
-    (range (srcloc-position l) (or (srcloc-span l) 0))))
+  (define ranges
+    (for/list ([l locations]
+               #:when (and (equal? (srcloc-source l) source) (srcloc-position l)))
+      (range (srcloc-position l) (or (srcloc-span l) 0))))
+  (if (and (null? ranges) raised (eq? (car raised) e))
+      (list (cdr raised))
+      ranges))
 
 (define/contract (build source target)
   (-> complete-path? (or/c symbol? #f) void?)

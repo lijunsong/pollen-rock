@@ -16,10 +16,12 @@ const MOST_PER_GROUP = 8;
 /** Everything that matches what was typed in the search box, best matches first. `paths` are those that the server found. */
 export function find(workspace: Workspace, query: string, paths: readonly string[]): Found[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  const best = (candidates: readonly Found[], textOf: (found: Found) => string) =>
+  const best = (candidates: readonly Found[], rankOfOne: (found: Found) => number | null) =>
     candidates
-      .map((found) => ({ found, rank: rankOf(textOf(found).toLowerCase(), words) }))
-      .filter(({ rank }) => rank > 0)
+      .flatMap((found) => {
+        const rank = rankOfOne(found);
+        return rank === null ? [] : [{ found, rank }];
+      })
       .sort((a, b) => b.rank - a.rank)
       .slice(0, words.length === 0 ? MOST_PER_GROUP / 2 : MOST_PER_GROUP)
       .map(({ found }) => found);
@@ -32,13 +34,14 @@ export function find(workspace: Workspace, query: string, paths: readonly string
         .map((command) => ({
           id: command.id, group: 'Commands', title: command.title, detail: command.group, run: () => command.run(workspace),
         })),
-      ({ title, detail }) => `${title} ${detail}`,
+      ({ title, detail }) => rankOf(`${title} ${detail}`, words),
     ),
     ...best(
       filesOf(workspace, paths).map((path) => ({
         id: `file ${path}`, group: 'Files', title: nameOf(path), detail: path, run: () => workspace.open(path),
       })),
-      ({ title }) => title,
+      // The directory counts only when the name alone does not have all the words
+      ({ title, detail }) => rankOf(title, words) ?? (rankOf(detail, words) === null ? null : 0),
     ),
     ...best(
       index.tags.map((tag) => ({
@@ -48,17 +51,18 @@ export function find(workspace: Workspace, query: string, paths: readonly string
         detail: count(tag.uses, 'use'),
         run: () => { workspace.showTag(tag.id); },
       })),
-      ({ title }) => title,
+      ({ title }) => rankOf(title, words),
     ),
   ];
 }
 
-/** `rank-of` in rpc/project.rkt does the same for files. 0 if a word is missing. More if words are found at the start of a name. */
-function rankOf(text: string, words: readonly string[]): number {
+/** `rank-of` in rpc/project.rkt does the same for files. Null if a word is missing. More if words are found at the start of a name. */
+function rankOf(name: string, words: readonly string[]): number | null {
+  const text = name.toLowerCase();
   let rank = 1;
   for (const word of words) {
     const at = text.indexOf(word);
-    if (at < 0) return 0;
+    if (at < 0) return null;
     rank += at === 0 ? 3 : /[^\p{L}\p{N}]/u.test(text[at - 1] ?? '') ? 2 : 1;
   }
   return rank;

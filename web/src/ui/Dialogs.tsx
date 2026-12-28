@@ -95,7 +95,7 @@ function NewDialog({ workspace, dialog }: { workspace: Workspace; dialog: Extrac
           {NEW_KINDS.map((option) => (
             <label key={option.id}>
               <input type="radio" name="kind" checked={option === kind} onChange={() => { setKind(option); }} />
-              <strong>{option.title}</strong>
+              <strong>{option.title}{option.extension !== '' && <> <code>{option.extension}</code></>}</strong>
               <span>{option.description}</span>
             </label>
           ))}

@@ -2,20 +2,20 @@ import {
   acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, selectedCompletion,
   startCompletion, type Completion, type CompletionContext, type CompletionResult,
 } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
+import { Annotation, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import {
   Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, WidgetType, type DecorationSet,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { argumentsOf } from '../core/args';
 import { currentTrace, type DocumentSession } from '../core/document';
-import { draftOf, firstChoice, helpAt, nextStop, type Help, type HelpContext, type Suggestion } from '../core/help';
+import { draftOf, firstChoice, helpAt, nextStop, wordsToWrap, type Help, type HelpContext, type Suggestion } from '../core/help';
 import { isHeading } from '../core/headings';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
 import { dialectOf, hasCommands, isProse, type Dialect } from '../core/languages';
-import { allCommands, commandFrom, commandsAt, markupOf, parse, type Command, type ParseResult } from '../core/parser';
+import { allCommands, commandFrom, commandsAt, isInCode, markupOf, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, paragraphAround, read, type Span } from '../core/positions';
 import { isPage } from '../core/paths';
 import type { FocusOn } from '../core/settings';
@@ -198,9 +198,7 @@ const bracketsToClose = (workspace: Workspace): Extension => EditorState.languag
   if (!workspace.settings.get().closeBrackets) return [{ closeBrackets: { brackets: [] } }];
   const { path } = state.field(contextField);
   if (!isPage(path)) return [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }];
-  const command = commandsAt(state.field(parseField), position).at(-1);
-  const inCode = command !== undefined && (command.body === null || position < command.body.from) && position > command.from;
-  return [{ closeBrackets: { brackets: inCode ? ['(', '[', '{', '"'] : ['[', '{'] } }];
+  return [{ closeBrackets: { brackets: isInCode(state.field(parseField), position) ? ['(', '[', '{', '"'] : ['[', '{'] } }];
 });
 
 /** When a command is chosen, its details unfold below it, and the marker is drawn over its name. */
@@ -317,6 +315,7 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
     parseField,
     definitionsField,
     cardHost,
+    exampleField,
     Prec.low(editing), // around the marks, which look different in it
     marks,
     focus,
@@ -345,11 +344,39 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
   ];
 }
 
-/** Typing @ gives the command character, which few keyboards have; @@ gives @. */
+/** Marks a selection that we made of a value to choose. */
+const isExample = Annotation.define<boolean>();
+
+/** Whether what is selected is such a value, which typing replaces, and not something that the user selected. */
+const exampleField = StateField.define<boolean>({
+  create: () => false,
+  update: (value, transaction) =>
+    transaction.annotation(isExample) ?? (value && !transaction.docChanged && transaction.selection === undefined),
+});
+
+/**
+ * Typing @ gives the command character, which few keyboards have; @@ gives @. With words
+ * selected, either puts a command around them, whose name comes next.
+ */
 function typeCommandChar(workspace: Workspace): Extension {
   return EditorView.inputHandler.of((view, from, to, text) => {
     const { dialect, commandChar } = view.state.field(contextField);
-    if (text !== '@' || !hasCommands(dialect) || commandChar === '@' || !workspace.settings.get().typeWithAt) return false;
+    const isAt = text === '@' && commandChar !== '@' && workspace.settings.get().typeWithAt;
+    if (!hasCommands(dialect) || !(isAt || text === commandChar)) return false;
+    const { main } = view.state.selection;
+    const isOwnChoice = from === main.from && to === main.to && !view.state.field(exampleField);
+    const words = isOwnChoice ? wordsToWrap(view.state.doc.toString(), view.state.field(parseField), main) : null;
+    if (words) {
+      view.dispatch({
+        changes: [{ from: words.from, insert: `${commandChar}{` }, { from: words.to, insert: '}' }],
+        selection: { anchor: words.from + commandChar.length },
+        annotations: isolateHistory.of('full'), // undoing it leaves the words as they were
+        userEvent: 'input.type',
+        scrollIntoView: true,
+      });
+      return true;
+    }
+    if (!isAt) return false;
     const before = view.state.sliceDoc(from - commandChar.length, from);
     const change =
       from === to && before === commandChar
@@ -442,7 +469,7 @@ function suggestions(session: DocumentSession, workspace: Workspace): Extension 
         section: { name: suggestion.group, rank: groups.indexOf(suggestion.group), header: () => drawHeader(suggestion.group, help) },
         apply: (view, _, from, to) => {
           workspace.draft.keepUntilBuilt();
-          choose(view, workspace, suggestion, { from, to });
+          choose(view, workspace, suggestion, help, { from, to });
         },
       };
       offered.set(completion, { suggestion, help });
@@ -489,17 +516,22 @@ function tab(view: EditorView, offered: WeakMap<Completion, Offered>): boolean {
   return true;
 }
 
-function choose(view: EditorView, workspace: Workspace, { kind, insert }: Suggestion, { from, to }: Span): void {
+function choose(view: EditorView, workspace: Workspace, { kind, insert }: Suggestion, { command }: Help, { from, to }: Span): void {
   const end = from + insert.length;
   let next: Span = { from: end, to: end };
   if (kind === 'keyword') next = { from: end - 1, to: end - 1 }; // between the quotes
-  if (kind === 'use') {
+  if (kind === 'use' && command) {
+    // What it was given was there before its name, so it is not an example to replace
+    const after = command.to + insert.length - (to - from);
+    next = { from: after, to: after };
+  } else if (kind === 'use') {
     const after = applyChange(view.state.doc.toString(), { from, to, insert });
     next = firstChoice(after, end, helpContextOf(view.state, workspace)) ?? next;
   }
   view.dispatch({
     changes: { from, to, insert },
     selection: EditorSelection.single(next.from, next.to),
+    annotations: isExample.of(true),
     userEvent: 'input.complete',
     scrollIntoView: true,
   });
@@ -511,7 +543,7 @@ function goToStop(view: EditorView, backwards: boolean): boolean {
   if (!hasCommands(dialect)) return false;
   const stop = nextStop(view.state.doc.toString(), view.state.selection.main.to, commandChar, backwards);
   if (!stop) return false;
-  view.dispatch({ selection: EditorSelection.single(stop.from, stop.to), scrollIntoView: true });
+  view.dispatch({ selection: EditorSelection.single(stop.from, stop.to), annotations: isExample.of(true), scrollIntoView: true });
   if (stop.from !== stop.to) startCompletion(view);
   return true;
 }

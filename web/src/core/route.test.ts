@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeApi } from './fakeApi';
-import { addressOf, isSamePlace, routeAt, routeOf, type Route } from './route';
+import { addressOf, isSamePlace, routeAt, routeOf, titleOf, type Route } from './route';
 import { Workspace } from './workspace';
 
 describe('addresses', () => {
@@ -20,6 +20,11 @@ describe('addresses', () => {
       expect(addressOf(route)).toBe(address);
       expect(routeAt(address)).toEqual(route);
     }
+  });
+
+  it('have a title that starts with what is there', () => {
+    const titles = ['', '?file=notes/a.html.pm&view=both', '?screen=tags&tag=x', '?screen=server'].map((address) => titleOf(routeAt(address)));
+    expect(titles).toEqual(['Pollen Rock', 'a.html.pm – Pollen Rock', 'Tags – Pollen Rock', 'Project server – Pollen Rock']);
   });
 
   it('that make no sense lead to the start, and never out of the project', () => {

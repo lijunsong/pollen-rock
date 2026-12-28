@@ -1,4 +1,5 @@
-import { isProjectPath } from './paths';
+import { getCommand } from './commands';
+import { isProjectPath, nameOf } from './paths';
 import type { Layout, WorkspaceState } from './workspace';
 
 /** What is in front of the user, as far as an address tells: enough to show it again after a reload. */
@@ -47,6 +48,25 @@ export function addressOf(route: Route): string {
 function query(values: Readonly<Record<string, string>>): string {
   // A "/" is allowed there, and easier to read
   return `?${Object.entries(values).map(([name, value]) => `${name}=${encodeURIComponent(value).replaceAll('%2F', '/')}`).join('&')}`;
+}
+
+/** What the browser calls the place, on its tab and in its history. What differs comes first, as tabs are narrow. */
+export function titleOf(route: Route): string {
+  const name = placeOf(route);
+  return name === null ? 'Pollen Rock' : `${name} – Pollen Rock`;
+}
+
+function placeOf(route: Route): string | null {
+  switch (route.screen) {
+    case 'write':
+      return route.path === null ? null : nameOf(route.path);
+    case 'tags':
+      return getCommand('view.tags').title;
+    case 'server':
+      return getCommand('view.server').title;
+    default:
+      return route satisfies never;
+  }
 }
 
 /** Anyone can write an address. One that makes no sense leads to the start. */

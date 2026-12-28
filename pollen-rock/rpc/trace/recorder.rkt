@@ -13,7 +13,7 @@
 ;; Receives one of
 ;;   (list 'call id name position span keywords+values args)
 ;;   (list 'return id values)
-;;   (list 'raised id exn)
+;;   (list 'raised id exn position span)
 ;;   (list 'truncated)
 ;; and returns #f to ask for no further calls.
 (define current-report (make-parameter void))
@@ -55,7 +55,7 @@
            (report 'call id name position span (map cons kws kw-args) args)
            (call-with-values
             (λ ()
-              (with-handlers ([(λ (e) #t) (λ (e) (report 'raised id e) (raise e))])
+              (with-handlers ([(λ (e) #t) (λ (e) (report 'raised id e position span) (raise e))])
                 (keyword-apply f kws kw-args args)))
             (λ results
               (report 'return id results)

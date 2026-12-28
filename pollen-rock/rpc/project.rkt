@@ -125,7 +125,8 @@
 (define most-found (hasheq 'file 8 'directory 2000))
 
 ;; The paths of files or directories that have all the words of `query` in their name, the
-;; best matches first. Outputs are left out: they are edited through their source.
+;; best matches first, and then those that have them in their path. Outputs are left out: they
+;; are edited through their source.
 (define/contract (project-find query kind)
   (-> string? (or/c 'file 'directory) jsexpr?)
   (define words (string-split (string-downcase query)))
@@ -139,7 +140,9 @@
   (define found
     (sort (for*/list ([(path state) (in-hash (project-stamps project))]
                       #:when (eq? (eq? state 'directory) (eq? kind 'directory))
-                      [rank (in-value (rank-of (string-downcase (name-of path)) words))]
+                      ;; The path first, because few have the words even there
+                      [rank (in-value (and (rank-of (string-downcase path) words)
+                                           (or (rank-of (string-downcase (name-of path)) words) 0)))]
                       #:when (and rank (safe-relative-path? path) (not (output? path))))
             (cons rank path))
           (λ (a b) (or (> (car a) (car b)) (and (= (car a) (car b)) (string<? (cdr a) (cdr b)))))))
@@ -259,6 +262,8 @@
    (write-file "deep/a-good.txt" "")
    (check-equal? (find "good") '("good.html.pm" "deep/a-good.txt") "no output, and the start of a name first")
    (check-equal? (find "GOOD txt") '("deep/a-good.txt"))
+   (check-equal? (find "good deep") '("deep/a-good.txt") "a directory counts too")
+   (check-equal? (find "deep/a-g") '("deep/a-good.txt"))
    (check-equal? (find "nothing") '())
    (check-equal? (find "" 'directory) '("deep" "deep/goodies")))
 

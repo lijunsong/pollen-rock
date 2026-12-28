@@ -102,6 +102,10 @@ project are the only reasons to look at every file.
   notifications of the operating system, which miss changes on every platform.
 - Which files a page depends on cannot be known, because its code can read any. So any change
   in the project runs the visible page again, and "Render again" uses nothing that was kept.
+- So a tag function that is edited here changes the page beside it, but one that is edited in
+  another program does so only at the next reason to look. We leave it at that, to keep this
+  simple. Look at it again if watching files becomes reliable where people use this (Windows
+  need not be), or if we can know what a page depends on.
 - What is kept in memory is kept with what it was made of (a version or a stamp), and
   compared before use. Never write such things into the project, where git would list them.
 - There is no trash. Writing in Pollen is programming, and we expect projects to be in git.

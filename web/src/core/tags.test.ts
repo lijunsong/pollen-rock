@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TagDetails, TagSummary } from '../protocol/messages';
 import { FakeApi } from './fakeApi';
-import { draftOf, firstChoice, helpAt, nextStop, type Help, type HelpContext } from './help';
+import { draftOf, firstChoice, helpAt, nextStop, wordsToWrap, type Help, type HelpContext } from './help';
 import { TagLibrary } from './library';
+import { parse } from './parser';
 import { ProjectSync } from './sync';
 import { TagIndex } from './tags';
 
@@ -199,6 +200,31 @@ describe('help while typing', () => {
     const [first] = found?.suggestions ?? [];
     expect(found && first && draftOf(text, found, first, '◊')).toEqual({
       text: '😀 say ', example: { source: '◊code[#:start ";; y"]{2.scm}', at: 6, inline: true },
+    });
+  });
+
+  it('goes around the words that are selected, but not around code', () => {
+    const wrapped = (marked: string) => {
+      const from = marked.indexOf('|');
+      const to = marked.indexOf('|', from + 1) - 1;
+      const text = marked.replaceAll('|', '');
+      const words = wordsToWrap(text, parse(text), { from, to });
+      return words && text.slice(words.from, words.to);
+    };
+    expect(wrapped('some |words |here')).toBe('words');
+    expect(wrapped('◊em{|some| words}')).toBe('some');
+    expect(wrapped('|◊em{some} words|')).toBe('◊em{some} words');
+    expect(wrapped('some| |words')).toBeNull();
+    expect(wrapped('◊link["|url|"]{text}')).toBeNull();
+    expect(wrapped('◊(f |x|)')).toBeNull();
+  });
+
+  it('runs a name with the words that were there before it', async () => {
+    const text = 'say ◊{a ◊em{few} words} now';
+    const found = await help('say ◊|{a ◊em{few} words} now');
+    const link = found?.suggestions.find(({ label }) => label === 'link');
+    expect(found && link && draftOf(text, found, link, '◊')).toEqual({
+      text: 'say  now', example: { source: '◊link{a ◊em{few} words}', at: 4, inline: true },
     });
   });
 });

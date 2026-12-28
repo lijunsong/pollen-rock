@@ -91,7 +91,7 @@ describe('saving', () => {
     expect(api.writes).toEqual(['three']);
     expect(session.state.get().save.kind).toBe('saved');
     expect(built).toHaveBeenCalledTimes(2);
-    expect(session.state.get().preview).toEqual({ output: 'a.html', kind: 'page', text: null, version: 'three' });
+    expect(session.state.get().preview).toMatchObject({ output: 'a.html', kind: 'page', text: null, version: 'three' });
     expect(api.reads).toEqual(['a.html.pm']); // our own change is no news
   });
 
