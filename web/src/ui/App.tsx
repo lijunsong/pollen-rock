@@ -6,6 +6,7 @@ import { followAddress } from './address';
 import { isMac } from './controls';
 import { Dialogs } from './Dialogs';
 import { Edges } from './Edges';
+import { followFullScreen } from './fullScreen';
 import { ServerScreen } from './ServerScreen';
 import { SideBar } from './SideBar';
 import { TagsScreen } from './TagsScreen';
@@ -55,6 +56,7 @@ export function App({ workspace }: { workspace: Workspace }) {
     narrow.addEventListener('change', follow);
     return () => { narrow.removeEventListener('change', follow); };
   }, [workspace]);
+  useLayoutEffect(() => followFullScreen(workspace), [workspace]);
   useLayoutEffect(() => followAddress(workspace), [workspace]); // after it is known what there is room for
 
   return (
