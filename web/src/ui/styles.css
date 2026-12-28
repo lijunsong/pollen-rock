@@ -454,17 +454,26 @@ dialog p.problem { color: var(--bad); animation: nudge .3s; }
 [role='tab'][aria-selected='true'] { color: var(--ink); }
 /* All in one place, so that the dialog is as high as the longest and does not jump */
 .panels { display: grid; }
-.panels > div { grid-area: 1 / 1; display: grid; align-content: start; gap: 14px; }
+.panels > div { grid-area: 1 / 1; display: grid; align-content: start; }
 .panels > [data-shown='false'] { visibility: hidden; }
 .panels > [data-shown='true'] { animation: appear var(--settle); }
-.setting { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
-.setting > input, .setting > p { grid-column: 1 / -1; }
-.setting > p { font-size: var(--small); }
-.setting > input[type='number'] { width: 7rem; }
 dialog label { display: grid; gap: 4px; font-weight: 600; }
 dialog label :is(input, select) { font-weight: 450; }
-dialog label.check { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; font-weight: 450; }
-dialog input[type='checkbox'] { accent-color: var(--leaf); }
+/* A row for each setting: its name, and what sets it at the end. A line between two settings, but none before what
+   only says more about the one above. */
+.setting { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; padding: 11px 0; }
+.setting:not(:first-child, [data-part]) { border-top: 1px solid var(--line); }
+.setting[data-part] { padding-top: 0; }
+.setting > label { grid-column: 1; font-weight: 500; }
+.setting[data-part] > label { font-weight: 450; }
+.setting > label::after { content: ''; position: absolute; inset: 0; } /* the whole row can be clicked */
+.setting > :is(input, select, button) { position: relative; }
+.setting > :is(input, select) { grid-column: 3; justify-self: end; width: auto; max-width: 42vw; }
+.setting > input:not([type]) { width: 290px; }
+.setting > input[type='number'] { width: 6rem; }
+.setting > input[type='checkbox'] { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--leaf); }
+.setting > p { grid-column: 1; font-size: var(--small); }
+.setting:has(> p) > :is(input, select, button) { grid-row: 1 / span 2; }
 /* Always in sight, however long the rest is */
 dialog form > footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 12px; margin: -12px 0 -28px; padding: 12px 0 28px; background: var(--panel); }
 dialog form > footer button { font-weight: 600; }
@@ -492,9 +501,9 @@ dialog form > footer button { font-weight: 600; }
 
 /* Any: a tablet with a trackpad is still touched */
 @media (any-pointer: coarse) {
-  button:not(.link, .edge), summary, .tab, .toolbar a, dialog label.check, #found [role='option'] { min-height: 44px; }
+  button:not(.link, .edge), summary, .tab, .toolbar a, .setting, #found [role='option'] { min-height: 44px; }
   .icon-button { min-width: 44px; }
-  dialog label.check, #found [role='option'] { align-items: center; }
+  #found [role='option'] { align-items: center; }
   .row .menu summary { padding: 11px 12px; }
   .edge[data-side='tabs'] { height: 24px; }
   .edge[data-side='sideBar'] { width: 24px; }

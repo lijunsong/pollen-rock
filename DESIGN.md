@@ -506,6 +506,9 @@ What we tried, and why it is gone:
   reads it again.
 - What is rarely needed, such as colours, is in Settings and not in the way. The
   server is mentioned only when it is not running, and saving only when it failed.
+- Each setting is one row: its name, and at the end what sets it. There is a line between two
+  settings, but none before one that says more about the one above, such as what Focus is on.
+  When lists had a line of their own below their name, one could not see what belonged together.
 - Output files are not in the side bar while their source is there. Nobody edits them.
   What Pollen renders comes first, under "Source files", with pagetrees. The rest, such
   as `pollen.rkt` and templates, is under "Other files".
