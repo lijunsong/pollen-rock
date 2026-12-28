@@ -139,11 +139,11 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .tree { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 16px 12px; border-radius: var(--round); }
 .tree[data-over], .row[data-over] { background: var(--pick); }
 .tree ul ul { padding-left: 18px; }
-.row { position: relative; display: flex; align-items: center; border-radius: var(--round); transition: background var(--quick); }
+.row { position: relative; display: flex; align-items: center; border-radius: var(--round-small); transition: background var(--quick); }
 .row[data-selected='true'], .tree .entry[aria-current] { background: var(--pick); }
 .row .entry:hover { background: none !important; }
 .row:hover:not([data-selected='true'], [data-over]) { background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.entry { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--round); font-size: var(--small); text-align: left; white-space: nowrap; }
+.entry { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: var(--round-small); font-size: var(--small); text-align: left; white-space: nowrap; }
 /* Files have room where folders have an arrow */
 .row .entry { padding-left: 24px; }
 .row .entry[aria-expanded] { padding-left: 5px; gap: 7px; }
