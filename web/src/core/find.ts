@@ -1,5 +1,5 @@
 import { commands } from './commands';
-import { joinPath, nameOf } from './paths';
+import { joinPath, nameOf, parentOf } from './paths';
 import { count } from './words';
 import type { Workspace } from './workspace';
 
@@ -16,42 +16,33 @@ const MOST_PER_GROUP = 8;
 /** Everything that matches what was typed in the search box, best matches first. `paths` are those that the server found. */
 export function find(workspace: Workspace, query: string, paths: readonly string[]): Found[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  const best = (candidates: readonly Found[], rankOfOne: (found: Found) => number | null) =>
+  const best = <T>(candidates: readonly T[], rankOfOne: (one: T) => number | null, show: (one: T) => Found) =>
     candidates
-      .flatMap((found) => {
-        const rank = rankOfOne(found);
-        return rank === null ? [] : [{ found, rank }];
+      .flatMap((one) => {
+        const rank = rankOfOne(one);
+        return rank === null ? [] : [{ one, rank }];
       })
       .sort((a, b) => b.rank - a.rank)
       .slice(0, words.length === 0 ? MOST_PER_GROUP / 2 : MOST_PER_GROUP)
-      .map(({ found }) => found);
+      .map(({ one }) => show(one));
 
   const { index } = workspace.library.state.get();
   return [
     ...best(
-      commands
-        .filter((command) => command.hidden !== true && command.isEnabled(workspace))
-        .map((command) => ({
-          id: command.id, group: 'Commands', title: command.title, detail: command.group, run: () => command.run(workspace),
-        })),
-      ({ title, detail }) => rankOf(`${title} ${detail}`, words),
+      commands.filter((command) => command.hidden !== true && command.isEnabled(workspace)),
+      ({ title, group }) => rankOf(`${title} ${group}`, words),
+      (command) => ({ id: command.id, group: 'Commands', title: command.title, detail: command.group, run: () => command.run(workspace) }),
     ),
     ...best(
-      filesOf(workspace, paths).map((path) => ({
-        id: `file ${path}`, group: 'Files', title: nameOf(path), detail: path, run: () => workspace.open(path),
-      })),
+      filesOf(workspace, paths),
       // The directory counts only when the name alone does not have all the words
-      ({ title, detail }) => rankOf(title, words) ?? (rankOf(detail, words) === null ? null : 0),
+      (path) => rankOf(nameOf(path), words) ?? (rankOf(path, words) === null ? null : 0),
+      (path) => ({ id: `file ${path}`, group: 'Files', title: nameOf(path), detail: parentOf(path), run: () => workspace.open(path) }),
     ),
     ...best(
-      index.tags.map((tag) => ({
-        id: `tag ${tag.id}`,
-        group: 'Tags',
-        title: tag.name,
-        detail: count(tag.uses, 'use'),
-        run: () => { workspace.showTag(tag.id); },
-      })),
-      ({ title }) => rankOf(title, words),
+      index.tags,
+      ({ name }) => rankOf(name, words),
+      ({ id, name, uses }) => ({ id: `tag ${id}`, group: 'Tags', title: name, detail: count(uses, 'use'), run: () => { workspace.showTag(id); } }),
     ),
   ];
 }

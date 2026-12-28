@@ -33,7 +33,7 @@ export function ServerScreen({ workspace }: { workspace: Workspace }) {
         <p>Clears what Pollen has saved and loads your Racket code again. Your files are not touched.</p>
         <CommandButton id="server.resetAndRestart" workspace={workspace} className="primary" />
         <p>
-          Or do only one:
+          Or do only one:{' '}
           <CommandButton id="server.reset" workspace={workspace} className="link" />
           <CommandButton id="server.restart" workspace={workspace} className="link" />
         </p>
@@ -44,7 +44,7 @@ export function ServerScreen({ workspace }: { workspace: Workspace }) {
           ? <CommandButton id="project.stopRendering" workspace={workspace} className="outlined" />
           : <CommandButton id="project.render" workspace={workspace} className="outlined" />}
         <p>
-          Pages that Pollen believes to be up to date come from its cache. To render those too:
+          Pages that Pollen believes to be up to date come from its cache. To render those too:{' '}
           <CommandButton id="project.resetAndRender" workspace={workspace} className="link" />
         </p>
         {rendering && <Progress rendering={rendering} problems={[...problems]} workspace={workspace} />}

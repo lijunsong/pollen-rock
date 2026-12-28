@@ -1,7 +1,7 @@
 import type { Workspace } from '../core/workspace';
 import { CommandButton, IconButton, Menu, ModeButton } from './controls';
 import { FileTree } from './FileTree';
-import { Icon } from './icons';
+import { Icon, Nib } from './icons';
 import { TagList } from './TagsScreen';
 import { useStore } from './useStore';
 
@@ -16,7 +16,7 @@ export function SideBar({ workspace }: { workspace: Workspace }) {
           className="project" label={`${name}: the whole project`}
           summary={(
             <>
-              <svg className="logo" viewBox="0 0 16 22" width="14" height="20" aria-hidden="true"><path d="M8 1.5 15 11 8 20.5 1 11Z" /></svg>
+              <Nib />
               <span>{name}</span>
               <Icon name="more" />
             </>

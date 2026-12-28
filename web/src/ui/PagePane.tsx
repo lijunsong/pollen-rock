@@ -44,6 +44,7 @@ export function PagePane({ session, workspace, layout }: {
   const [room, setRoom] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const popover = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
   const widths = useRef<HTMLDivElement>(null);
   /** What was on the page before it was rendered again. */
@@ -94,7 +95,7 @@ export function PagePane({ session, workspace, layout }: {
     const bottom = sheet.top - outer.top + (found?.bottom ?? 0) * scale;
     const left = sheet.left - outer.left + (found?.left ?? 16) * scale;
     const isBelow = outer.height - bottom >= top;
-    const room = (isBelow ? outer.height - bottom : top) - GAP - (isBelow ? TOOLBAR : 0);
+    const room = (isBelow ? (toolbar.current?.offsetTop ?? outer.height) - bottom - GAP : top) - GAP;
     Object.assign(element.style, {
       left: `${String(Math.max(GAP, Math.min(left, outer.width - element.offsetWidth - GAP)))}px`,
       top: isBelow ? `${String(bottom + GAP)}px` : 'auto',
@@ -182,7 +183,7 @@ export function PagePane({ session, workspace, layout }: {
           <CommandCard session={session} workspace={workspace} />
         </div>
       )}
-      <div className="toolbar">
+      <div className="toolbar" ref={toolbar}>
         {isAlone && isPage && <div className="marked" role="group" aria-label="Width of the page" ref={widths}>
           {WIDTHS.map(({ value, title, pixels: wide }) => (
             <button
@@ -235,9 +236,8 @@ function OtherOutput({ preview: { output, kind, text, version } }: { preview: Pr
   return <p className="empty">{nameOf(output)} was rendered, but cannot be shown here. <a href={fileUrl(output)} download>Download it</a></p>;
 }
 
-const GAP = 10;
-/** Kept free at the bottom of the page. */
-const TOOLBAR = 76;
+/** Around the details of a command, as in the style sheet. */
+const GAP = 8;
 
 /** The page with a suggestion in it, over the page as it is. */
 function DraftPage({ html, style, top }: {

@@ -135,7 +135,7 @@ const Row = memo(function Row({ workspace, path, name, kind, isOpen, isCurrent, 
         <span className="stem">{stem}<span className="extension">{extension}</span></span>
       </button>
       {/* The commands are about what is selected, so there is nothing to show before */}
-      <Menu label={`Actions for ${name}`} summary="⋯">
+      <Menu label={`Actions for ${name}`} summary={<Icon name="actions" />}>
         {isSelected && (
           <>
             <CommandButton id="entry.move" workspace={workspace} />
