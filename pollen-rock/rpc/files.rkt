@@ -53,11 +53,13 @@
 
 ;; How the newest pages in a directory begin. A date that is written in the name, or at the
 ;; beginning, says more about their age than the disk does, where cloning a project makes all
-;; files new, and correcting a word an old one. Those without a date are last.
+;; files new, and correcting a word an old one. Those without a date are last. Looks at the
+;; directory again, since a new file is named after what is in it now, and nobody asks twice.
 (define/contract (directory-beginnings directory)
   (-> (or/c "" project-path/c) jsexpr?)
+  (semaphore-wait (look (list directory)))
   (define paths
-    (for/list ([name (hash-ref (project-children (picture-with (list directory) '())) directory '())] #:when (page? name))
+    (for/list ([name (hash-ref (project-children (picture)) directory '())] #:when (page? name))
       (join-path directory name)))
   (define dated
     (for*/list ([path (at-most most-read (sort paths > #:key modified #:cache-keys? #t))]
@@ -284,8 +286,7 @@
      (post "undated.html.pm" (make-string 3000 #\x) 9000)
      (check-equal? (names "posts") '("new.html.pmd" "2020-06-01.html.pm" "undated.html.pm" "older.html.pm"))
      (check-equal? (string-length (hash-ref (third (beginnings "posts")) 'text)) beginning-length)
-     (for ([n 30]) (post (format "~a.html.pm" n) "◊date{2022-01-02}" 1000))
-     (semaphore-wait (look '("posts")))
+     (for ([n 30]) (post (format "~a.html.pm" n) "◊date{2022-01-02}" 1000)) ; which it does not know either
      (check-equal? (length (names "posts")) most-sent)
      (check-equal? (length (hash-ref (directory-beginnings "posts") 'names)) 34 "also of those whose texts are not sent")
      (check-equal? (names "no such directory") '()))
