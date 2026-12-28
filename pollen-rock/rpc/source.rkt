@@ -11,6 +11,7 @@
          "paths.rkt")
 
 (provide analyse
+         with-newlines
          (struct-out facts)
          (struct-out use)
          (struct-out argument)
@@ -50,8 +51,7 @@
 
 (define/contract (analyse path content command-char)
   (-> string? string? char? facts?)
-  ;; Racket counts "\r\n" as one character
-  (define text (if (string-contains? content "\r") (regexp-replace* #rx"\r\n?" content "\n") content))
+  (define text (with-newlines content))
   (cond
     [(> (string-length text) max-text) nothing]
     [(string-suffix? path ".rkt") (analyse-code path text command-char)]
@@ -62,6 +62,11 @@
     [else nothing]))
 
 (define max-text (* 1024 1024))
+
+;; Racket counts "\r\n" as one character
+(define/contract (with-newlines text)
+  (-> string? string?)
+  (if (string-contains? text "\r") (regexp-replace* #rx"\r\n?" text "\n") text))
 
 ;; The first line of a source decides, as in Pollen: "feed.xml.pp" can be plain Racket
 (define/contract (has-commands? path text)

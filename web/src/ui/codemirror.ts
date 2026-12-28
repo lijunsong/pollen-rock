@@ -10,7 +10,7 @@ import {
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { argumentsOf } from '../core/args';
-import { currentTrace, type DocumentSession } from '../core/document';
+import { currentTrace, type DocumentSession, type Goal } from '../core/document';
 import { draftOf, firstChoice, helpAt, nextStop, wordsToWrap, type Help, type HelpContext, type Suggestion } from '../core/help';
 import { isHeading } from '../core/headings';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
@@ -211,7 +211,7 @@ function unfold(view: EditorView): void {
 interface Kept {
   readonly state: EditorState;
   /** Where it went last. A place to go to can be set while the text is not shown. */
-  readonly goal: Span | null;
+  readonly goal: Goal | null;
   readonly scroll: StateEffect<unknown>;
 }
 
@@ -256,7 +256,7 @@ export function createEditor(parent: HTMLElement, session: DocumentSession, work
     const end = view.state.doc.length;
     view.dispatch({
       selection: EditorSelection.single(Math.min(goal.from, end), Math.min(goal.to, end)),
-      effects: EditorView.scrollIntoView(Math.min(goal.from, end), { y: 'center' }),
+      effects: [EditorView.scrollIntoView(Math.min(goal.from, end), { y: 'center' }), ...(goal.stops ? [setStops.of(goal.stops)] : [])],
     });
     view.focus();
   };
@@ -315,6 +315,7 @@ function extensionsFor(session: DocumentSession, workspace: Workspace): Extensio
     definitionsField,
     cardHost,
     exampleField,
+    stopsField,
     Prec.low(editing), // around the marks, which look different in it
     marks,
     focus,
@@ -538,7 +539,35 @@ function choose(view: EditorView, workspace: Workspace, { kind, insert }: Sugges
   if (kind !== 'value') startCompletion(view);
 }
 
+const setStops = StateEffect.define<readonly Span[]>();
+
+/** Where one goes with Tab in a file that was just made. What is typed there is part of it. */
+const stopsField = StateField.define<readonly Span[]>({
+  create: () => [],
+  update(stops, { changes, docChanged, effects }) {
+    for (const effect of effects) if (effect.is(setStops)) return effect.value;
+    return docChanged ? stops.map(({ from, to }) => ({ from: changes.mapPos(from, -1), to: changes.mapPos(to, 1) })) : stops;
+  },
+});
+
+/** Behind what is written there, since that is no example to replace. */
+function goToNextBlank(view: EditorView, backwards: boolean): boolean {
+  const stops = view.state.field(stopsField);
+  const { head } = view.state.selection.main;
+  const now = stops.slice(0, -1).findIndex(({ from, to }) => from <= head && head <= to);
+  const next = now < 0 ? undefined : stops[now + (backwards ? -1 : 1)];
+  if (!next) return false;
+  view.dispatch({
+    selection: { anchor: next.to },
+    // Where the text goes, Tab is for indenting again
+    ...(next === stops.at(-1) && { effects: setStops.of([]) }),
+    scrollIntoView: true,
+  });
+  return true;
+}
+
 function goToStop(view: EditorView, backwards: boolean): boolean {
+  if (goToNextBlank(view, backwards)) return true;
   const { dialect, commandChar } = view.state.field(contextField);
   if (!hasCommands(dialect)) return false;
   const stop = nextStop(view.state.doc.toString(), view.state.selection.main.to, commandChar, backwards);

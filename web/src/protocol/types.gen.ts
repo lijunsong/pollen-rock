@@ -64,6 +64,8 @@ export interface Protocol {
   FileReadResult: FileReadResult;
   FileWriteParams: FileWriteParams;
   FileWriteResult: FileWriteResult;
+  DirectoryBeginningsParams: DirectoryBeginningsParams;
+  DirectoryBeginningsResult: DirectoryBeginningsResult;
   DirectoryCreateParams: DirectoryCreateParams;
   EntryMoveParams: EntryMoveParams;
   EntryDeleteParams: EntryDeleteParams;
@@ -576,6 +578,25 @@ export interface Edit {
 }
 export interface FileWriteResult {
   version: Version;
+}
+export interface DirectoryBeginningsParams {
+  /**
+   * "" for the project itself.
+   */
+  directory: string;
+}
+/**
+ * How the newest markup and Markdown sources right in a directory begin, to begin another one like them. The newest first, and only some of many.
+ */
+export interface DirectoryBeginningsResult {
+  files: Beginning[];
+}
+export interface Beginning {
+  name: string;
+  /**
+   * Up to 1000 characters, so it can end anywhere. Line breaks are always "\n".
+   */
+  text: string;
 }
 export interface DirectoryCreateParams {
   path: Path;

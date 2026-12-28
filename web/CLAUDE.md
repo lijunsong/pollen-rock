@@ -164,6 +164,14 @@ for those who look for them, in tooltips and in the search box.
 - Take what to fill in from what the project does in the same directory, before the project as a
   whole. Directories differ: in one blog, posts in one start with `◊title`, in another with
   `◊draft`, and the tag for links has another name in each.
+- A new page begins with the tags that more than half of the newest ones in its directory begin
+  with. What some of them have is offered. What differs is left blank, for Tab to go through, a
+  date is that of today, and what is always the same is there. All of it is shown before the file
+  is made, and can be left out.
+- The name of a file is asked for, since nobody can guess it. But where the others are named
+  after something in them, such as their title, that is asked first and the name follows from it,
+  until someone types another one. We tell this by comparing names with what the files say, and
+  not by what a tag is called. A title in letters other than A to Z gives no name.
 
 ## Put off
 

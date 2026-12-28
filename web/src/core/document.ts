@@ -37,7 +37,12 @@ export interface DocumentState {
   /** Where the command whose details are shown starts. It moves along when text before it changes. */
   readonly selected: number | null;
   /** Where the cursor should go. A new object each time, even for the same place. */
-  readonly goal: Span | null;
+  readonly goal: Goal | null;
+}
+
+export interface Goal extends Span {
+  /** Where one goes with Tab from there, in a file that was just made. */
+  readonly stops?: readonly Span[];
 }
 
 export interface Preview {
@@ -252,8 +257,8 @@ export class DocumentSession {
     this.state.update({ selected: position });
   }
 
-  goTo(goal: Span | Place): void {
-    this.state.update({ goal: 'line' in goal ? spanOf(this.state.get().text, goal) : { from: goal.from, to: goal.to } });
+  goTo(goal: Goal | Place): void {
+    this.state.update({ goal: 'line' in goal ? spanOf(this.state.get().text, goal) : { ...goal } });
   }
 
   #selectedAfter(text: string): number | null {

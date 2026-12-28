@@ -158,7 +158,7 @@ it('names new files by what they are for', () => {
   expect(new Set(all('x_html.pm'))).toEqual(new Set(['x_html.pm'])); // whoever types it all knows what they want
   const [markup, , , , template] = NEW_KINDS;
   if (!markup || !template) throw new Error('no kinds');
-  expect(newEntry(markup, 'at', 'x.poly', index)).toEqual({ path: 'at/x.poly.pm', text: '#lang pollen\n\n', outputs: ['at/x.html', 'at/x.pdf'] });
+  expect(newEntry(markup, 'at', 'x.poly', index)).toMatchObject({ path: 'at/x.poly.pm', text: '#lang pollen\n\n', outputs: ['at/x.html', 'at/x.pdf'] });
   expect(newEntry(template, 'at', 'template', index).text).toContain('@(->html doc');
   expect(newEntry(template, '', 'template', index).text).toContain('◊(->html doc');
   expect(newEntry(template, '', 'template.ltx', index).text).toBe('');

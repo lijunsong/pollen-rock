@@ -2,7 +2,7 @@ import type { OpenDocument, Role } from '../protocol/messages';
 import { ActivityLog } from './activity';
 import type { Api } from './api';
 import { Bookmarks } from './bookmarks';
-import { currentTrace, DocumentSession, selectedCommand } from './document';
+import { currentTrace, DocumentSession, selectedCommand, type Goal } from './document';
 import { DraftRunner, PreviewQueue } from './draft';
 import { isConflict, isNotFound, messageOf } from './errors';
 import { Headings } from './headings';
@@ -10,7 +10,7 @@ import { startOf } from './languages';
 import { TagLibrary } from './library';
 import type { NewEntry } from './newFile';
 import { ancestors, isSource, isWithin, joinPath, movedPath, nameOf, outputOf, parentOf, stem } from './paths';
-import { editBetween, type Place, type Span } from './positions';
+import { editBetween, type Place } from './positions';
 import { ServerControl } from './server';
 import type { Route } from './route';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -216,12 +216,12 @@ export class Workspace {
   // ------------------------------------------------------------ documents
 
   /** Opens a file, at a place in it if given, after saving the current one. Stays put if that fails. */
-  open(path: string, goal?: Span | Place): Promise<void> {
+  open(path: string, goal?: Goal | Place): Promise<void> {
     return this.#open(path, {}, goal);
   }
 
   /** `change`: what else changes with that, at once. */
-  async #open(path: string, change: Partial<WorkspaceState>, goal?: Span | Place): Promise<void> {
+  async #open(path: string, change: Partial<WorkspaceState>, goal?: Goal | Place): Promise<void> {
     const request = ++this.#opening;
     const { document: previous } = this.state.get();
     const isOther = previous?.path !== path;
@@ -519,12 +519,12 @@ export class Workspace {
     return this.project.state.get().directories.get(parentOf(path))?.get(nameOf(path));
   }
 
-  async create({ path, text }: NewEntry): Promise<void> {
+  async create({ path, text, stops }: NewEntry): Promise<void> {
     const isDone = await this.#answer(() => (text === null ? this.api.createDirectory(path) : this.#write(path, text)));
     if (!isDone) return;
     this.#reveal(path);
     if (text === null) this.select({ path, kind: 'directory' });
-    else await this.open(path);
+    else await this.open(path, { ...(stops.find(({ from, to }) => from === to) ?? { from: 0, to: 0 }), stops });
   }
 
   /** Makes a new file. */

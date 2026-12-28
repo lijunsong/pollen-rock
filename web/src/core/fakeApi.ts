@@ -1,10 +1,10 @@
 import type {
-  Build, DocumentPreviewParams, DocumentPreviewResult, Edit, FileReadResult, FileWriteResult, FinishedBuild, GivenValue, ProjectSyncParams,
+  Beginning, Build, DocumentPreviewParams, DocumentPreviewResult, Edit, FileReadResult, FileWriteResult, FinishedBuild, GivenValue, ProjectSyncParams,
   Rendering, Role, SyncEvent, TagDetails, TagSummary, Use, UsedValue,
 } from '../protocol/messages';
 import type { Api } from './api';
 import { ApiError } from './errors';
-import { ancestors, isSource, isWithin, movedPath, nameOf, outputOf, parentOf } from './paths';
+import { ancestors, isPage, isSource, isWithin, movedPath, nameOf, outputOf, parentOf } from './paths';
 
 export const BUILT: FinishedBuild = {
   status: 'done', version: '', commandChar: '◊', targets: [], calls: [], truncated: false, output: null, error: null,
@@ -155,6 +155,11 @@ export class FakeApi implements Api {
       this.writes.push(version);
       return { version };
     });
+  }
+
+  beginnings(directory: string): Promise<readonly Beginning[]> {
+    return Promise.resolve([...this.files].filter(([path]) => parentOf(path) === directory && isPage(path))
+      .map(([path, text]) => ({ name: nameOf(path), text })));
   }
 
   createDirectory(path: string): Promise<void> {

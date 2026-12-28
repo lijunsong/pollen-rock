@@ -1,6 +1,7 @@
 import {
   parseMessage,
   ProtocolError,
+  type Beginning,
   type DocumentPreviewParams,
   type DocumentPreviewResult,
   type Edit,
@@ -36,6 +37,8 @@ export interface Api {
   read(path: string, known?: string | null): Promise<FileReadResult>;
   /** Changes what is at `baseVersion`, or makes a new file if that is null. */
   write(path: string, baseVersion: string | null, edit: Edit): Promise<FileWriteResult>;
+  /** How the newest markup and Markdown sources in a directory begin, the newest first. */
+  beginnings(directory: string): Promise<readonly Beginning[]>;
   createDirectory(path: string): Promise<void>;
   /** Refuses to replace anything that is at `to`. `deleteOutput`: also delete what was rendered from it. */
   move(from: string, to: string, deleteOutput: boolean): Promise<void>;
@@ -56,7 +59,7 @@ export interface Api {
 /** Longer than the server lets anything take. A connection that is dead does not say so. */
 const TIME_LIMIT = 45_000;
 /** Those that can be asked again if the answer is lost, as nothing changes. A lost one is noticed sooner. */
-const READING: ReadonlySet<keyof Methods> = new Set(['project.find', 'tags.read', 'tags.uses', 'tags.given', 'tags.values', 'file.read']);
+const READING: ReadonlySet<keyof Methods> = new Set(['project.find', 'tags.read', 'tags.uses', 'tags.given', 'tags.values', 'file.read', 'directory.beginnings']);
 const READING_TIME_LIMIT = 15_000;
 const PAUSES = [100, 500, 2000];
 
@@ -95,6 +98,10 @@ export class HttpApi implements Api {
 
   write(path: string, baseVersion: string | null, edit: Edit): Promise<FileWriteResult> {
     return this.#call('file.write', { path, baseVersion, edit }, 'FileWriteResult');
+  }
+
+  async beginnings(directory: string): Promise<readonly Beginning[]> {
+    return (await this.#call('directory.beginnings', { directory }, 'DirectoryBeginningsResult')).files;
   }
 
   async createDirectory(path: string): Promise<void> {

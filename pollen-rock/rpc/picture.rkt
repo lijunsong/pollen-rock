@@ -27,6 +27,7 @@
          look
          look-at-all
          stamp-of
+         unless-gone
          news
          announce)
 

@@ -1,4 +1,8 @@
-import { isSource, joinPath } from './paths';
+import type { Beginning } from '../protocol/messages';
+import { startOf } from './languages';
+import { beginningWith, openingOf, slug, type Naming, type OpeningTag, type Start } from './opening';
+import { isPage, isSource, joinPath } from './paths';
+import type { Span } from './positions';
 import type { TagIndex } from './tags';
 
 /** What the user can make. Those of Pollen have the names that its documentation uses. */
@@ -27,15 +31,76 @@ export interface NewEntry {
   readonly path: string;
   /** Null for a folder. */
   readonly text: string | null;
+  /** Where one goes with Tab in it. The last is where the text goes. */
+  readonly stops: readonly Span[];
   /** What it will be rendered to, if anything. */
   readonly outputs: readonly string[];
 }
 
-/** `name` is that of the output, such as "index.html" or just "index", or of the whole file. */
-export function newEntry(kind: NewKind, directory: string, name: string, index: TagIndex): NewEntry {
+/** What someone chose and typed. */
+export interface NewFileInput {
+  readonly kind: NewKind;
+  readonly directory: string;
+  /** Null until someone types it. Until then it follows what files there are named after. */
+  readonly name: string | null;
+  /** What is written in the blank that files are named after. */
+  readonly named: string;
+  /** Whether to begin with a tag, by its key, where someone chose that. */
+  readonly choices: ReadonlyMap<string, boolean>;
+}
+
+export interface NewFileForm {
+  readonly name: string;
+  /** What files in the directory are named after. Null if that is nothing in them. */
+  readonly naming: Naming;
+  /** Tags to begin with, or not. */
+  readonly offered: readonly { readonly tag: OpeningTag; readonly isChosen: boolean }[];
+  /** What it makes. Without a name, as if it had one. */
+  readonly entry: NewEntry;
+}
+
+/** `beginnings`: of the files in the directory, the newest first. */
+export function newFileForm(
+  { kind, directory, name, named, choices }: NewFileInput, beginnings: readonly Beginning[], index: TagIndex, today: string,
+): NewFileForm {
+  const entry = (written: string, start?: Start) => newEntry(kind, directory, written.trim() || 'name', index, start);
+  const { path } = entry(name ?? '');
+  if (kind.id === 'folder' || !isPage(path)) return { name: name ?? '', naming: null, offered: [], entry: entry(name ?? '') };
+  const { tags, naming } = openingOf(beginnings, index.setupFor(path).commandChar, today);
+  const isChosen = ({ key, isUsual }: OpeningTag) => choices.get(key) ?? isUsual;
+  const asked = naming?.kind === 'blank' ? naming.tag : null;
+  const shown = name ?? nameFrom(naming, named);
+  return {
+    name: shown,
+    naming,
+    offered: tags.filter((tag) => tag !== asked).map((tag) => ({ tag, isChosen: isChosen(tag) })),
+    entry: entry(shown, beginningWith(tags.filter((tag) => tag === asked || isChosen(tag)), naming, named.trim())),
+  };
+}
+
+function nameFrom(naming: Naming, named: string): string {
+  switch (naming?.kind) {
+    case undefined:
+      return '';
+    case 'today':
+      return naming.name;
+    case 'blank':
+      return slug(named, naming.separator);
+    default:
+      return naming satisfies never;
+  }
+}
+
+const NOTHING: Start = { text: '', stops: [{ from: 0, to: 0 }] };
+
+/** `name` is that of the output, such as "index.html" or just "index", or of the whole file. `start`: what a page begins with. */
+export function newEntry(kind: NewKind, directory: string, name: string, index: TagIndex, start = NOTHING): NewEntry {
   const path = joinPath(directory, isComplete(kind, name) ? name : name + (name.includes('.') ? '' : kind.output) + kind.extension);
-  const { commandChar } = index.setupFor(path);
-  return { path, text: kind.id === 'folder' ? null : textFor(kind, path, commandChar), outputs: index.outputsOf(path) };
+  const outputs = index.outputsOf(path);
+  if (kind.id === 'folder') return { path, text: null, stops: [], outputs };
+  const text = textFor(kind, path, index.setupFor(path).commandChar);
+  const at = startOf(text);
+  return { path, text: text + start.text, stops: start.stops.map(({ from, to }) => ({ from: at + from, to: at + to })), outputs };
 }
 
 /** Whoever types a source extension knows what they want. */

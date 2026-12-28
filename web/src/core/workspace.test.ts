@@ -352,6 +352,16 @@ describe('creating', () => {
     expect(openText()).toBe('');
   });
 
+  it('puts the cursor where one writes on', async () => {
+    const [markup] = NEW_KINDS;
+    if (!markup) throw new Error('no kinds');
+    const { index } = workspace.library.state.get();
+    const beginning = { text: '◊a{x}\n◊b{}\n\n', stops: [{ from: 3, to: 4 }, { from: 9, to: 9 }, { from: 12, to: 12 }] };
+    await workspace.create(newEntry(markup, '', 'new', index, beginning));
+    expect(openText()).toBe('#lang pollen\n\n◊a{x}\n◊b{}\n\n');
+    expect(state().document?.state.get().goal).toEqual({ from: 23, to: 23, stops: [{ from: 17, to: 18 }, { from: 23, to: 23 }, { from: 26, to: 26 }] });
+  });
+
   it('makes a directory and selects it', async () => {
     await create('folder', 'notes', 'more');
     expect(await shown()).toContain('notes/more/');
