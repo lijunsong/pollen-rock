@@ -179,7 +179,7 @@
       "required": ["name", "path", "uses", "scopes", "version"],
       "properties": {
         "name": { "type": "string", "minLength": 1 },
-        "path": { "description": "Where its function is defined. null for plain HTML, for which Pollen needs no function.", "anyOf": [{ "$ref": "#/definitions/Path" }, { "type": "null" }] },
+        "path": { "description": "Where its function is defined. null if the project does not define one: it can come from a package, or be plain HTML, for which Pollen needs none.", "anyOf": [{ "$ref": "#/definitions/Path" }, { "type": "null" }] },
         "uses": { "type": "integer", "minimum": 0 },
         "scopes": { "description": "Whose files can use its function: directories in \"setups\". Empty for plain HTML, which all can use.", "type": "array", "items": { "type": "string" } },
         "version": { "description": "Of the answer of tags.read about it.", "type": "string" }

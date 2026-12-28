@@ -69,6 +69,8 @@ What we tried, and why it is gone:
 - Choosing beats remembering. While someone writes a command, offer the ways and values they
   have used before, not a signature to fill in.
 - An error says where it is, and leads there. If nobody can know the place, do not guess one.
+- Say what we found, and not what is so, where we cannot know: "No tag function found", since a
+  package can have one.
 - What is rarely needed is in Settings and not in the way. The server is mentioned only when it
   is not running, and saving only when it failed.
 - Each setting is one row: its name, and at the end what sets it. There is a line between two,
