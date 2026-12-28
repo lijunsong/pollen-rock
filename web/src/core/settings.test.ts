@@ -9,7 +9,7 @@ function memory(initial?: string) {
 it('remembers changes', () => {
   const storage = memory();
   expect(storedSettings(storage).get()).toEqual(DEFAULT_SETTINGS);
-  const changes = { deleteOutput: false, focus: true, maximize: true, maximizeTo: 'screen', editorFont: 'Menlo', lineLength: 100 } as const;
+  const changes = { deleteOutput: false, focus: true, focusOn: 'line', maximize: true, maximizeTo: 'screen', editorFont: 'Menlo', lineLength: 100 } as const;
   storedSettings(storage).update(changes);
   expect(storedSettings(storage).get()).toEqual({ ...DEFAULT_SETTINGS, ...changes });
 });
@@ -22,7 +22,7 @@ it('stores only what is not as usual', () => {
   expect(storage.getItem()).toBe('{"focus":true}');
 });
 
-it.each(['not json', 'null', '[]', '{"deleteOutput":"no"}', '{"colours":"pink"}', '{"maximizeTo":1}', '{"lineLength":"90"}', '{"lineLength":0,"editorFont":7}'])('ignores %s', (stored) => {
+it.each(['not json', 'null', '[]', '{"deleteOutput":"no"}', '{"colours":"pink"}', '{"focusOn":"word","maximizeTo":1}', '{"lineLength":"90"}', '{"lineLength":0,"editorFont":7}'])('ignores %s', (stored) => {
   expect(storedSettings(memory(stored)).get()).toEqual(DEFAULT_SETTINGS);
 });
 

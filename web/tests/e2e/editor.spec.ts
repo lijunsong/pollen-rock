@@ -1040,7 +1040,7 @@ test('dims all but the paragraph at the cursor', async ({ app }) => {
   await app.goToEnd();
   const first = app.editor.locator('.cm-line').first();
   await expect(first).toHaveCSS('opacity', '1');
-  const focus = app.page.getByRole('button', { name: 'Focus on paragraph' });
+  const focus = app.page.getByRole('button', { name: 'Focus', exact: true });
   await focus.click();
   await expect(first).toHaveCSS('opacity', '0.35');
   await app.page.reload();
@@ -1051,6 +1051,23 @@ test('dims all but the paragraph at the cursor', async ({ app }) => {
   await expect(app.editor.locator('.cm-line').last()).toHaveCSS('opacity', '0.35');
   await app.page.keyboard.press('ControlOrMeta+d');
   await expect(app.editor.locator('.cm-line').last()).toHaveCSS('opacity', '1');
+});
+
+test('dims all but the line at the cursor, for those who chose that', async ({ app, server }) => {
+  await writeFile(join(server.root, 'lines.html.pm'), '#lang pollen\n\nOne\nTwo\n');
+  await app.lookAgain();
+  await app.open('lines.html.pm');
+  await app.clickOn('Two');
+  await app.page.getByRole('button', { name: 'Focus', exact: true }).click();
+  const [one, two] = ['One', 'Two'].map((text) => app.editor.locator('.cm-line', { hasText: text }));
+  await expect(app.editor.locator('.cm-line').first()).toHaveCSS('opacity', '0.35');
+  await expect(one ?? app.editor).toHaveCSS('opacity', '1'); // of the same paragraph
+  await app.openSettings();
+  await app.page.getByRole('tab', { name: 'Editor' }).click();
+  await app.page.getByRole('combobox', { name: 'Focus on' }).selectOption({ label: 'The line, up to a line break' });
+  await app.page.getByRole('button', { name: 'Done' }).click();
+  await expect(one ?? app.editor).toHaveCSS('opacity', '0.35');
+  await expect(two ?? app.editor).toHaveCSS('opacity', '1');
 });
 
 test('fills the screen when maximized, for those who chose that', async ({ app, page }) => {

@@ -13,14 +13,17 @@ export interface Settings {
   readonly editorFont: string;
   /** How many characters fit in a line of text to write, if the window has room for them. */
   readonly lineLength: number;
-  /** All but the paragraph with the cursor steps back. */
+  /** All but what the cursor is in steps back. */
   readonly focus: boolean;
+  readonly focusOn: FocusOn;
   /** The side bar and the tabs are there only when someone reaches for them. */
   readonly maximize: boolean;
   readonly maximizeTo: MaximizeTo;
 }
 
 export type Colours = 'system' | 'light' | 'dark';
+/** A line is what is between two line breaks, however often it is wrapped. */
+export type FocusOn = 'paragraph' | 'line';
 /** The screen, if the browser lets us. */
 export type MaximizeTo = 'window' | 'screen';
 
@@ -40,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   editorFont: 'IBM Plex Mono, iA Writer Mono, monospace',
   lineLength: 80,
   focus: false,
+  focusOn: 'paragraph',
   maximize: false,
   maximizeTo: 'window',
 };
@@ -108,6 +112,7 @@ function read(storage: SettingsStorage): Settings {
     editorFont: setting('editorFont', isString),
     lineLength: setting('lineLength', isLineLength),
     focus: setting('focus', isBoolean),
+    focusOn: setting('focusOn', isOneOf<FocusOn>('paragraph', 'line')),
     maximize: setting('maximize', isBoolean),
     maximizeTo: setting('maximizeTo', isOneOf<MaximizeTo>('window', 'screen')),
   };
