@@ -5,8 +5,9 @@ reasons, including what was tried and given up. As in [the other file](../CLAUDE
 something works is explained next to the code. Do not undo a decision without knowing its
 reason, and when one changes, change it here.
 
-It draws on Krug's *Don't Make Me Think*, Tufte's *Envisioning Information*, Saffer's
-*Microinteractions* and the writing app [Paper](https://paper.pro/dev).
+It draws on Krug's *Don't Make Me Think*, Norman's *The Design of Everyday Things*, Tufte's
+*Envisioning Information*, Saffer's *Microinteractions* and the writing app
+[Paper](https://paper.pro/dev).
 
 ## Writing comes first
 
@@ -106,6 +107,18 @@ font, also the pieces of it that the interface shows. There is no setting for th
 since browsers have one for each site. So sizes are in `rem`, and never in pixels. Where there is
 a touch screen, what one touches is at least 44 pixels high.
 
+There are six sizes, at the top of `styles.css`: for the name of a screen, for that of a window or a part of
+a screen, for the text being written and nothing else, for what the interface says, for lists and
+notes, and for code, whose letters look larger than others. Semibold is for what names something and
+for the main button, and regular for the rest. There were eight sizes and five weights. Nobody saw what the
+differences meant, and the largest titles were louder than the text. To make one thing stand out from
+another, try colour and space first.
+
+**Icons** are drawn alike, in `icons.tsx`. Characters such as `×` and `⋯` are no icons, since each
+font draws them in another way. The nib of a pen is the picture of a project, and the same drawing as
+in the logo. It used to be a yellow lozenge, but yellow is for the command at hand, and a lozenge means
+tags.
+
 ## The address says what is in front
 
 Reloading leads to the same place, and Back and Forward to the others. The title of the window
@@ -144,7 +157,66 @@ says it too, with what differs first, because the tabs of browsers are narrow.
 every surface looked like the theme of a desktop. Green is for links and for what one can do.
 Yellow means one thing, the command at hand with its result and the value being edited, and is
 used for nothing else, or it would mean nothing. What frames the content must not compete with
-it: icons and labels are lighter than the text, and there are three sizes of corners.
+it: icons and labels are lighter than the text.
+
+## Space, edges and surfaces
+
+People see what is near each other as one thing before they read a word of it. So space is what
+groups, and a surface, a line or a box is added only where space cannot do it.
+`src/ui/styles.test.ts` checks what a program can see of this and of the sizes of text.
+
+**Space** is one of these, and nothing between, because two distances that are almost the same look
+like a mistake, and nobody can see what they mean:
+
+| Pixels | Between |
+|---|---|
+| 4 | what is read as one: a label and its field, a name and what is said about it, buttons that are alternatives |
+| 8 | the parts of one thing: an icon and its word, a row's text and the row's upper and lower edge (4 in long lists) |
+| 12 | the text and the sides of what can be clicked (8 in the side bar, which is narrow) |
+| 16 | the things in a group, and the text and the edge of a surface |
+| 24 | groups, and what is in a window and its edge |
+| 40 | the parts of a page, and a page and its edge (16 on a phone) |
+| 64 | the end of a page and the end of what scrolls |
+
+- To set things apart, take the next larger one. If all are apart, none are: make what is in the
+  groups closer instead.
+- What is above a heading is more than what is below it, since it belongs to what follows.
+- **Each screen and window has one left edge**, for headings, text, fields and rows. A surface
+  behind some of it, such as the chosen row, reaches out beyond that edge, so that the text in it stays
+  in line with the rest. In a window that is 12, and on a page 16.
+- Numbers and what one does to a row are at the right edge, which is one line too.
+
+**Lines and edges.** A line (`--line`) separates two things in a list, and is faint. An edge
+(`--edge`) goes around what one can type in or choose from, or a button beside a more important one, and
+has a contrast of about 3 to 1, since it says where one can do something. Fields used to have the
+colour of lines, and one field another colour than the rest.
+
+- No edge where the surface says it already: the fields in the yellow card and the search boxes at
+  the top of a list.
+- Nothing else has a box. The kinds of a new file were eight boxes, and the loudest part of the
+  window. They are choices, so now they look like that: a round button before each.
+
+**What can be used looks the same everywhere.**
+
+- It has one of three heights: `--alone` where it stands by itself (a field, the main button, an icon),
+  `--grouped` in a row or a group of a few (a tab, a choice), and `--listed` in a long list. On a touch
+  screen all three are 44 pixels, so a new control need not think of that.
+- Corners have three sizes: small in rows and lists, middle for what stands by itself and for
+  windows, large for what holds a page. In a surface, corners are not larger than its own.
+- What the mouse is on has one tint (`--hover`), and what is chosen another (`--pick`).
+- A window or a screen has one main button, in a window at its end. **What cannot be undone is red**,
+  and named by what it does: "Delete", not "OK". It must not look like the button that one clicks
+  all day.
+
+**Shadows** say how far something is above the desk: the page lies on it, what opens floats for
+a moment, and a window stops everything else. There is one for each.
+
+Do not repeat in a row what its name says. The search box shows the folder of a file, and nothing for
+one that is in none.
+
+To judge a change, take pictures of all screens, wide and as on a phone, in light and dark, and
+compare them with those from before. A number that looks right in one place is often wrong beside
+another.
 
 ## Motion shows where something came from, or what changed
 

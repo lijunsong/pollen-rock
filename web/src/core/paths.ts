@@ -19,7 +19,7 @@ export function ancestors(path: string): string[] {
 
 /** The directory a path is directly in; "" is the project itself. */
 export function parentOf(path: string): string {
-  return ancestors(path).at(-1) ?? '';
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
 
 export function nameOf(path: string): string {

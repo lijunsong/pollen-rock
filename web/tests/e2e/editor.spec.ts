@@ -572,7 +572,7 @@ test('finds files, tags and commands', async ({ app }) => {
   await expect(app.page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('◊link');
   await app.page.keyboard.press('ControlOrMeta+k');
   await app.page.keyboard.type('notes/pl');
-  await app.page.getByRole('option', { name: 'plain.txt notes/plain.txt' }).click();
+  await app.page.getByRole('option', { name: 'plain.txt notes' }).click();
   await expect(app.editor).toHaveText('Just text.');
 });
 
@@ -1103,6 +1103,11 @@ test('has one thing at a time on a narrow screen', async ({ app }) => {
   await app.project('Project server');
   await expect(app.page.getByRole('main').getByRole('button', { name: 'Reset cache and restart' })).toBeVisible();
   expect(await fits()).toBe(true);
+  await app.sideBar.click();
+  await app.newFile();
+  const dialog = app.page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Create file' })).toBeInViewport();
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
 test('writes first, and looks at the page when asked', async ({ app }) => {

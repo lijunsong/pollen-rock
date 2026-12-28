@@ -16,6 +16,7 @@ const ICONS = {
   both: [28, 'M1.500 5H9M1.500 9H9M1.500 13H9M1.500 17H6M15 3h9.500a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM13 7.500h13.500'],
   page: [24, 'M4 3h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM2 7.500h20M5 5.250h.01M7.500 5.250h.01'],
   close: [14, 'M3.500 7.500l7 7M10.500 7.500l-7 7'],
+  actions: [18, 'M4.500 11h.01M9 11h.01M13.500 11h.01'],
   more: [12, 'M3 9.500l3 3 3-3'],
   fit: [22, 'M7 7 3 11l4 4M15 7l4 4-4 4M3.500 11h15'],
   phone: [22, 'M8 3h6a1.500 1.500 0 0 1 1.500 1.500v13A1.500 1.500 0 0 1 14 19H8a1.500 1.500 0 0 1-1.500-1.500v-13A1.500 1.500 0 0 1 8 3ZM10.300 16.300h1.400'],
@@ -37,15 +38,24 @@ export function Icon({ name }: { name: IconName }): ReactNode {
   );
 }
 
-/** The nib of a pen, as in the old editor. It closes the circle it draws, and its hole is Pollen's lozenge. */
+/** Its hole is Pollen's lozenge. */
+const NIB = 'M64 3C62 23 50 44 40 60C35 68 35.5 74 39 80C44 91 46 96 46 112H82C82 96 84 91 89 80C92.5 74 93 68 88 60C78 44 66 23 64 3ZM63.25 20L62.5 60.8L56 71L64 83.5L72 71L65.5 60.8L64.75 20Z';
+
+/** As the picture of a project, in the size of an icon. */
+export function Nib() {
+  return (
+    <svg className="nib" viewBox="35 3 58 109" width="18" height="22" aria-hidden="true">
+      <path fillRule="evenodd" d={NIB} />
+    </svg>
+  );
+}
+
+/** The nib of a pen, as in the old editor. It closes the circle it draws. */
 export function Logo() {
   return (
-    <svg className="nib" viewBox="0 0 128 128" width="112" height="112" aria-hidden="true">
+    <svg className="logo" viewBox="0 0 128 128" width="112" height="112" aria-hidden="true">
       <path className="ring" pathLength="1" d="M74.4 4.9A60 60 0 1 1 53.6 4.9" />
-      <path
-        className="pen" fillRule="evenodd"
-        d="M64 3C62 23 50 44 40 60C35 68 35.5 74 39 80C44 91 46 96 46 112H82C82 96 84 91 89 80C92.5 74 93 68 88 60C78 44 66 23 64 3ZM63.25 20L62.5 60.8L56 71L64 83.5L72 71L65.5 60.8L64.75 20Z"
-      />
+      <path className="pen" fillRule="evenodd" d={NIB} />
     </svg>
   );
 }

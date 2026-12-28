@@ -5,6 +5,7 @@ import { distinctNames } from '../core/paths';
 import type { ServerState } from '../core/server';
 import { shownLayout, showsSideBar, type Workspace } from '../core/workspace';
 import { IconButton, ModeButton } from './controls';
+import { Icon } from './icons';
 import { useGlide, useMarker } from './motion';
 import { useStore } from './useStore';
 
@@ -62,7 +63,7 @@ function Tab({ workspace, tab, label, isCurrent }: {
       <button type="button" title={path} aria-pressed={isCurrent} onClick={() => void workspace.open(path)}>{label}</button>
       {/* It stays when all is saved, to shrink to nothing */}
       <span className="unsaved" data-kind={save.kind} {...(save.kind !== 'saved' && { role: 'img', 'aria-label': 'Not saved yet' })} />
-      <button type="button" className="close" aria-label={`Close ${label}`} onClick={() => void workspace.close(tab)}>×</button>
+      <button type="button" className="close" aria-label={`Close ${label}`} onClick={() => void workspace.close(tab)}><Icon name="close" /></button>
     </div>
   );
 }

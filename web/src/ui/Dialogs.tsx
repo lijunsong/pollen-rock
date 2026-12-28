@@ -61,11 +61,11 @@ function Modal({ workspace, title, className, children }: {
   );
 }
 
-function Buttons({ workspace, submit }: { workspace: Workspace; submit: string }) {
+function Buttons({ workspace, submit, isPermanent = false }: { workspace: Workspace; submit: string; isPermanent?: boolean }) {
   return (
     <footer>
       <button type="button" onClick={() => { workspace.closeDialog(); }}>Cancel</button>
-      <button type="submit" className="primary">{submit}</button>
+      <button type="submit" className={isPermanent ? 'primary permanent' : 'primary'}>{submit}</button>
     </footer>
   );
 }
@@ -203,7 +203,7 @@ function DeleteDialog({ workspace, dialog }: { workspace: Workspace; dialog: Ext
         <p>Only what is committed to git can be recovered.</p>
         {dialog.output !== null && <p>{dialog.output} was rendered from it and will be deleted too.</p>}
         <Problem>{dialog.error}</Problem>
-        <Buttons workspace={workspace} submit="Delete" />
+        <Buttons workspace={workspace} submit="Delete" isPermanent />
       </form>
     </Modal>
   );
