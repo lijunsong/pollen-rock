@@ -64,7 +64,8 @@
                 [text (in-value (unless-gone (λ () (beginning-of path))))]
                 #:when text)
       (cons (or (date-in (name-of path)) (date-in text) "") (hasheq 'name (name-of path) 'text text))))
-  (hasheq 'files (map cdr (at-most most-sent (sort dated string>? #:key car)))))
+  (hasheq 'files (map cdr (at-most most-sent (sort dated string>? #:key car)))
+          'names (map name-of paths)))
 
 (define most-read 500)
 (define most-sent 20)
@@ -286,6 +287,7 @@
      (for ([n 30]) (post (format "~a.html.pm" n) "◊date{2022-01-02}" 1000))
      (semaphore-wait (look '("posts")))
      (check-equal? (length (names "posts")) most-sent)
+     (check-equal? (length (hash-ref (directory-beginnings "posts") 'names)) 34 "also of those whose texts are not sent")
      (check-equal? (names "no such directory") '()))
 
     (test-case

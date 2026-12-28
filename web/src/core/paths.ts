@@ -83,6 +83,13 @@ export function nameParts(name: string): readonly [string, string] {
   return [name.slice(0, name.length - extension.length), extension];
 }
 
+/** The name of a page in three parts: "1.one", ".html" and ".pm" for "1.one.html.pm". */
+export function pageParts(name: string): readonly [stem: string, output: string, extension: string] {
+  const [rest, extension] = nameParts(name);
+  const dot = rest.lastIndexOf('.');
+  return dot > 0 ? [rest.slice(0, dot), rest.slice(dot), extension] : [rest, '', extension];
+}
+
 /** The names of files that are shown together. Those with the same name also say where they are. */
 export function distinctNames(paths: readonly string[]): string[] {
   const names = paths.map(nameOf);

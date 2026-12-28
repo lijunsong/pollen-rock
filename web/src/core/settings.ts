@@ -4,6 +4,8 @@ import { Store } from './store';
 export interface Settings {
   /** Renaming or deleting a source also deletes the file rendered from it. */
   readonly deleteOutput: boolean;
+  /** The window for a new file suggests to begin it like the others in its directory. */
+  readonly suggestBeginning: boolean;
   /** Typing "{" or a quote also types its other half. */
   readonly closeBrackets: boolean;
   /** Typing "@" gives the command character. */
@@ -37,6 +39,7 @@ export function isLineLength(value: unknown): value is number {
 
 export const DEFAULT_SETTINGS: Settings = {
   deleteOutput: true,
+  suggestBeginning: true,
   closeBrackets: true,
   typeWithAt: true,
   colours: 'system',
@@ -91,6 +94,7 @@ function read(storage: BrowserStorage): Settings {
   };
   return {
     deleteOutput: setting('deleteOutput', isBoolean),
+    suggestBeginning: setting('suggestBeginning', isBoolean),
     closeBrackets: setting('closeBrackets', isBoolean),
     typeWithAt: setting('typeWithAt', isBoolean),
     colours: setting('colours', isOneOf<Colours>('system', 'light', 'dark')),

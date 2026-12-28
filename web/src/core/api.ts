@@ -1,7 +1,7 @@
 import {
   parseMessage,
   ProtocolError,
-  type Beginning,
+  type DirectoryBeginningsResult,
   type DocumentPreviewParams,
   type DocumentPreviewResult,
   type Edit,
@@ -38,7 +38,7 @@ export interface Api {
   /** Changes what is at `baseVersion`, or makes a new file if that is null. */
   write(path: string, baseVersion: string | null, edit: Edit): Promise<FileWriteResult>;
   /** How the newest markup and Markdown sources in a directory begin, the newest first. */
-  beginnings(directory: string): Promise<readonly Beginning[]>;
+  beginnings(directory: string): Promise<DirectoryBeginningsResult>;
   createDirectory(path: string): Promise<void>;
   /** Refuses to replace anything that is at `to`. `deleteOutput`: also delete what was rendered from it. */
   move(from: string, to: string, deleteOutput: boolean): Promise<void>;
@@ -100,8 +100,8 @@ export class HttpApi implements Api {
     return this.#call('file.write', { path, baseVersion, edit }, 'FileWriteResult');
   }
 
-  async beginnings(directory: string): Promise<readonly Beginning[]> {
-    return (await this.#call('directory.beginnings', { directory }, 'DirectoryBeginningsResult')).files;
+  beginnings(directory: string): Promise<DirectoryBeginningsResult> {
+    return this.#call('directory.beginnings', { directory }, 'DirectoryBeginningsResult');
   }
 
   async createDirectory(path: string): Promise<void> {

@@ -73,11 +73,30 @@ What we tried, and why it is gone:
   is not running, and saving only when it failed.
 - Each setting is one row: its name, and at the end what sets it. There is a line between two,
   but none before one that says more about the one above. When lists had a line of their own
-  below their name, one could not see what belonged together.
+  below their name, one could not see what belonged together. A heading names what a setting is
+  about where its name alone does not tell.
 - There is no button to refresh the files. Who looks for one unfolds the list that it should be
   in, and that reads it again.
 - Output files are not in the side bar while their source is there, since nobody edits them.
   What Pollen renders comes before the rest.
+
+**Windows and forms.** People see groups before they read words, so what belongs together stands
+together, and what does not stands apart.
+
+- Before drawing one, sort all that it says into what someone must decide, what they may change,
+  and what follows from that. Each is a group with a place of its own. What all else depends on is
+  where one starts to read, what must be decided comes next, with its result right below it, and
+  what may be changed is last.
+- What may be ignored looks like it: on a quieter surface, and it says that it is optional and where
+  it comes from. Otherwise people stop at a value they did not write and wonder if it is right.
+- Ask for each thing once. Two fields of which one follows from the other are one field, with what
+  follows shown as a result. What can be changed as easily later, in the text, needs no control:
+  show it, and offer to leave out all of it.
+- To add something, lay out the whole window anew. One more row for each new thing is how the
+  window for a new file came to have a title, a name and a box to tick for each tag, and nobody
+  could tell how they belonged together.
+- Then look at a picture of it, with the most and the least that it can have in it, and count the
+  things that ask for attention. Take away until each has a reason.
 
 **Fonts and sizes.** A font is a list of names, as in CSS. We do not check that they exist,
 because browsers do not say: the usual ones come after them. All source text has the editor's
@@ -164,14 +183,20 @@ for those who look for them, in tooltips and in the search box.
 - Take what to fill in from what the project does in the same directory, before the project as a
   whole. Directories differ: in one blog, posts in one start with `◊title`, in another with
   `◊draft`, and the tag for links has another name in each.
-- A new page begins with the tags that more than half of the newest ones in its directory begin
-  with. What some of them have is offered. What differs is left blank, for Tab to go through, a
-  date is that of today, and what is always the same is there. All of it is shown before the file
-  is made, and can be left out.
-- The name of a file is asked for, since nobody can guess it. But where the others are named
-  after something in them, such as their title, that is asked first and the name follows from it,
-  until someone types another one. We tell this by comparing names with what the files say, and
-  not by what a tag is called. A title in letters other than A to Z gives no name.
+- A new page is what most of the others in its directory are, such as Markdown or a poly source. It
+  begins with the tags that more than half of the newest ones begin with, up to an empty line: what
+  comes after that is text. What differs is left blank, for Tab to go through, a date is that of
+  today, a number that of the file is the next one, and what is always the same is there. What only
+  some have is not offered, since choosing takes longer than typing it.
+- The name of a file is asked for, since nobody can guess it. But if the others start with a day or
+  are numbered without large gaps, so does it. And if they are named after something in them, such
+  as their title, one types that and the name follows. We tell this by comparing names with what the
+  files say, and not by what a tag is called. What has hyphens and neither
+  spaces nor capitals is a file name.
+- The window for a new file has the folder in its top right corner, on which all else depends, then
+  what to make, a name with what that makes, and apart from those the beginning that is suggested.
+  One click leaves it out for this file, and a setting with the same words for all. What the file is
+  and how it is named still follow the others.
 
 ## Put off
 

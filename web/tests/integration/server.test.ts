@@ -471,10 +471,11 @@ describe('tags', () => {
   });
 
   it('and a directory tells how its pages begin', async () => {
-    const files = await api.beginnings('at');
-    expect(files.map(({ name }) => name)).toEqual(['custom.html.pm']);
+    const { files, names } = await api.beginnings('at');
+    expect(names).toEqual(['custom.html.pm']);
+    expect(files.map(({ name }) => name)).toEqual(names);
     expect(files[0]?.text).toMatch(/^#lang pollen\n/);
-    expect(await api.beginnings('no such directory')).toEqual([]);
+    expect(await api.beginnings('no such directory')).toEqual({ files: [], names: [] });
   });
 
   it('and files are found by name', async () => {

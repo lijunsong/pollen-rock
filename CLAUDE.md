@@ -128,6 +128,9 @@ look like ours.
   at all, and people number files to put them in order.
 - Tags are found by reading code, never by running it. So a function that a macro makes, or a
   package provides, is known only by its uses.
+- What learns from a project is tried on several that are unlike each other: a blog, with a tag for
+  each title and date, and a book, with metas, numbered chapters and poly sources. What was only
+  tried on the first took the number of a chapter for its title. The tests have such examples.
 - Names of tags mean nothing by themselves, and an output need not be a web page.
 - Use the words of Pollen's documentation, such as source file, target, pagetree and tag
   function. If it has none for something, use a plain word.
