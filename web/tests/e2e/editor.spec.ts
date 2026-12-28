@@ -775,6 +775,45 @@ test('is at the same place after a reload', async ({ app, page }) => {
   await expect(page.getByRole('main').getByRole('button', { name: 'Reset cache and restart' })).toBeVisible();
 });
 
+test('returns to the last sentence when opened again', async ({ app, page, server }) => {
+  const path = join(server.root, 'at', 'long.html.pm');
+  const lines = Array.from({ length: 80 }, (_, i) => `Paragraph ${String(i)}`);
+  await writeFile(path, `#lang pollen\n\n${lines.join('\n\n')}\n`);
+  await app.open('at', 'long.html.pm');
+  await app.editor.getByText('Paragraph 3', { exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('End');
+  await page.goto('about:blank');
+  await writeFile(path, `#lang pollen\n\nNew at the top\n\n${lines.join('\n\n')}\n`); // by another program
+
+  await page.goto(`${server.url}/next/`);
+  await expect(app.tab('long.html.pm')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.file('long.html.pm')).toBeVisible();
+  await expect(app.editor.getByText('Paragraph 79', { exact: true })).toBeInViewport();
+  await expect(app.editor).toBeFocused();
+  await page.keyboard.type(', and on');
+  await expect(app.editor.getByText('Paragraph 79, and on', { exact: true })).toBeVisible();
+  await expect(app.saveStatus).toHaveText('Saved');
+
+  // Also in a file that is opened by hand, and by a reload
+  await page.reload();
+  await expect(app.editor.getByText('Paragraph 79, and on', { exact: true })).toBeInViewport();
+  await app.open('index.html.pm');
+  await expect(app.editor).toContainText('Hello');
+  await page.goto('about:blank');
+  await page.goto(`${server.url}/next/`);
+  await expect(app.tab('index.html.pm')).toHaveAttribute('aria-pressed', 'true');
+  await app.open('at', 'long.html.pm');
+  await expect(app.editor.getByText('Paragraph 79, and on', { exact: true })).toBeInViewport();
+
+  // Who closed everything and loads the page again finds it as it was
+  await page.getByRole('button', { name: /^Close / }).first().click();
+  await page.getByRole('button', { name: /^Close / }).first().click();
+  await page.reload();
+  await expect(page.getByText('Choose a file to start writing')).toBeVisible();
+});
+
 test('goes back and forward', async ({ app, page }) => {
   await app.open('index.html.pm');
   await app.openTag('note');

@@ -1,3 +1,4 @@
+import { isString, store, stored, type BrowserStorage } from './storage';
 import { Store } from './store';
 
 export interface Settings {
@@ -68,37 +69,22 @@ export function fontFamily(list: string, usual: string): string {
     .join(', ');
 }
 
-/** The part of localStorage that we use. */
-export interface SettingsStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
 const KEY = 'pollen-rock.settings';
 
 /** Settings that are written to `storage` whenever they change: only what someone chose, so that they get better defaults. */
-export function storedSettings(storage: SettingsStorage): Store<Settings> {
+export function storedSettings(storage: BrowserStorage): Store<Settings> {
   const settings = new Store(read(storage));
   settings.subscribe(() => {
     const usual = new Map<string, unknown>(Object.entries(DEFAULT_SETTINGS));
     const chosen = Object.entries(settings.get()).filter(([name, value]) => value !== usual.get(name));
-    try {
-      storage.setItem(KEY, JSON.stringify(Object.fromEntries(chosen)));
-    } catch {
-      // Browsers can refuse to store anything; then settings last until the page is closed.
-    }
+    store(storage, KEY, Object.fromEntries(chosen));
   });
   return settings;
 }
 
-function read(storage: SettingsStorage): Settings {
-  let stored: unknown;
-  try {
-    stored = JSON.parse(storage.getItem(KEY) ?? '{}');
-  } catch {
-    // unreadable: use the defaults
-  }
-  const given = new Map(Object.entries(typeof stored === 'object' && stored ? stored : {}));
+function read(storage: BrowserStorage): Settings {
+  const chosen = stored(storage, KEY);
+  const given = new Map(Object.entries(typeof chosen === 'object' && chosen ? chosen : {}));
   const setting = <K extends keyof Settings>(name: K, isValid: (value: unknown) => value is Settings[K]): Settings[K] => {
     const value: unknown = given.get(name);
     return isValid(value) ? value : DEFAULT_SETTINGS[name];
@@ -119,5 +105,4 @@ function read(storage: SettingsStorage): Settings {
 }
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
-const isString = (value: unknown): value is string => typeof value === 'string';
 const isOneOf = <T extends string>(...values: readonly T[]) => (value: unknown): value is T => values.some((one) => one === value);

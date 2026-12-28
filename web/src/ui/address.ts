@@ -31,7 +31,18 @@ export function followAddress(workspace: Workspace): () => void {
   document.title = titleOf(routeOf(last));
   const unsubscribe = workspace.state.subscribe(write);
   window.addEventListener('popstate', visit);
+  // Without an address, someone goes on where they were. That is where they start, and no step.
+  if (location.search === '') {
+    const start = address;
+    void workspace.lastRoute().then((route) => {
+      if (!route || address !== start) return; // or they were quicker
+      address = addressOf(route);
+      history.replaceState(null, '', location.pathname + address);
+      void workspace.go(route);
+    });
+  }
   return () => {
+    address = ''; // whoever still looks for the last place need not go there
     unsubscribe();
     window.removeEventListener('popstate', visit);
   };

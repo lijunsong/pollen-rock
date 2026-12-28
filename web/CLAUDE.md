@@ -93,7 +93,12 @@ says it too, with what differs first, because the tabs of browsers are narrow.
 - It is a query and not a path, so the server need not know which places there are.
 - A step back leads to another file, tag or screen. How a file is shown, its new name, or a page
   that was rendered again is not a step.
-- Not in it, and gone after a reload: the other open files, undo, and the place in the text.
+- Not in it, and gone after a reload: the other open files, and undo.
+- Whoever opens the editor without an address is back in the file they were in last, ready to
+  write on. That is where they start, and not a step to go back from. That nothing is open has
+  an address of its own, so that it stays that way after a reload.
+- The browser remembers the place of the cursor in each file, with the words around it. Other
+  programs change files too, so if those words are gone, the file opens at its start.
 - Anyone can write an address, so it is checked like any input from outside.
 
 ## Show the data, next to what explains it
