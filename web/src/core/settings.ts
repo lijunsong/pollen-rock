@@ -17,13 +17,12 @@ export interface Settings {
   readonly focus: boolean;
   /** The side bar and the tabs are there only when someone reaches for them. */
   readonly maximize: boolean;
+  readonly maximizeTo: MaximizeTo;
 }
 
 export type Colours = 'system' | 'light' | 'dark';
-
-export function isColours(value: unknown): value is Colours {
-  return value === 'system' || value === 'light' || value === 'dark';
-}
+/** The screen, if the browser lets us. */
+export type MaximizeTo = 'window' | 'screen';
 
 /** The longest is wider than any window. */
 export const LINE_LENGTH = { min: 30, max: 400 } as const;
@@ -42,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lineLength: 80,
   focus: false,
   maximize: false,
+  maximizeTo: 'window',
 };
 
 const GENERIC_FONT = /^(?:(?:ui-)?(?:serif|sans-serif|monospace)|ui-rounded|system-ui|cursive|fantasy|math)$/;
@@ -103,14 +103,16 @@ function read(storage: SettingsStorage): Settings {
     deleteOutput: setting('deleteOutput', isBoolean),
     closeBrackets: setting('closeBrackets', isBoolean),
     typeWithAt: setting('typeWithAt', isBoolean),
-    colours: setting('colours', isColours),
+    colours: setting('colours', isOneOf<Colours>('system', 'light', 'dark')),
     interfaceFont: setting('interfaceFont', isString),
     editorFont: setting('editorFont', isString),
     lineLength: setting('lineLength', isLineLength),
     focus: setting('focus', isBoolean),
     maximize: setting('maximize', isBoolean),
+    maximizeTo: setting('maximizeTo', isOneOf<MaximizeTo>('window', 'screen')),
   };
 }
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const isString = (value: unknown): value is string => typeof value === 'string';
+const isOneOf = <T extends string>(...values: readonly T[]) => (value: unknown): value is T => values.some((one) => one === value);

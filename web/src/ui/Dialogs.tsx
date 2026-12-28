@@ -3,7 +3,7 @@ import { getCommand } from '../core/commands';
 import { find, type Found } from '../core/find';
 import { NEW_KINDS, newEntry } from '../core/newFile';
 import { stem } from '../core/paths';
-import { DEFAULT_SETTINGS, isColours, isLineLength, LINE_LENGTH } from '../core/settings';
+import { DEFAULT_SETTINGS, isLineLength, LINE_LENGTH } from '../core/settings';
 import type { Dialog, Workspace } from '../core/workspace';
 import { useMarker } from './motion';
 import { useStore } from './useStore';
@@ -174,7 +174,7 @@ type SettingsTab = (typeof SETTINGS_TABS)[number];
 function SettingsDialog({ workspace }: { workspace: Workspace }) {
   const { settings } = workspace;
   const {
-    deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize, interfaceFont, editorFont, lineLength,
+    deleteOutput, closeBrackets, typeWithAt, colours, focus, maximize, maximizeTo, interfaceFont, editorFont, lineLength,
   } = useStore(settings);
   const [current, setCurrent] = useState<SettingsTab>('General');
   const tabs = useRef<HTMLDivElement>(null);
@@ -186,6 +186,12 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
           <input type="checkbox" checked={maximize} onChange={() => { workspace.toggleMaximize(); }} />
           Maximize the editing area. Point at the top or left edge for tabs and files
         </label>
+        {document.fullscreenEnabled && (
+          <Select
+            label="When maximized, it fills" value={maximizeTo} options={{ window: 'This window', screen: 'The whole screen' }}
+            onChange={(value) => { settings.update({ maximizeTo: value }); }}
+          />
+        )}
         <label className="check">
           <input type="checkbox" checked={deleteOutput} onChange={({ target }) => { settings.update({ deleteOutput: target.checked }); }} />
           Renaming or deleting a source also deletes the file rendered from it
@@ -219,17 +225,10 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
           value={interfaceFont} usual={DEFAULT_SETTINGS.interfaceFont}
           onChange={(value) => { settings.update({ interfaceFont: value }); }}
         />
-        <label>
-          Colours
-          <select
-            value={colours}
-            onChange={({ target: { value } }) => { if (isColours(value)) settings.update({ colours: value }); }}
-          >
-            <option value="system">Same as this computer</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
+        <Select
+          label="Colours" value={colours} options={{ system: 'Same as this computer', light: 'Light', dark: 'Dark' }}
+          onChange={(value) => { settings.update({ colours: value }); }}
+        />
       </>
     ),
   };
@@ -266,6 +265,24 @@ function SettingsDialog({ workspace }: { workspace: Workspace }) {
         <footer><button type="submit" className="primary">Done</button></footer>
       </form>
     </Modal>
+  );
+}
+
+/** `options`: the name of each value. */
+function Select<T extends string>({ label, value, options, onChange }: {
+  label: string;
+  value: T;
+  options: Readonly<Record<T, string>>;
+  onChange: (value: T) => void;
+}) {
+  const isOption = (chosen: string): chosen is T => Object.hasOwn(options, chosen);
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={({ target }) => { if (isOption(target.value)) onChange(target.value); }}>
+        {Object.entries<string>(options).map(([option, name]) => <option key={option} value={option}>{name}</option>)}
+      </select>
+    </label>
   );
 }
 

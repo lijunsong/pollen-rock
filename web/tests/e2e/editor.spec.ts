@@ -1053,6 +1053,37 @@ test('dims all but the paragraph at the cursor', async ({ app }) => {
   await expect(app.editor.locator('.cm-line').last()).toHaveCSS('opacity', '1');
 });
 
+test('fills the screen when maximized, for those who chose that', async ({ app, page }) => {
+  await app.open('index.html.pm');
+  await app.openSettings();
+  await page.getByRole('combobox', { name: 'When maximized, it fills' }).selectOption({ label: 'The whole screen' });
+  await page.getByRole('button', { name: 'Done' }).click();
+  const isFull = () => page.evaluate(() => document.fullscreenElement !== null);
+  expect(await isFull()).toBe(false);
+  const maximize = page.getByRole('button', { name: 'Maximize editing area' });
+  await maximize.click();
+  await expect.poll(isFull).toBe(true);
+  await expect(app.tabs).toHaveCount(0);
+
+  // As Escape does, which the browser has for itself
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(app.tabs).toBeVisible();
+  await expect(maximize).toHaveAttribute('aria-pressed', 'false');
+
+  await page.keyboard.press('ControlOrMeta+Shift+F');
+  await expect.poll(isFull).toBe(true);
+  await page.keyboard.press('ControlOrMeta+Shift+F');
+  await expect.poll(isFull).toBe(false);
+  await expect(app.tabs).toBeVisible();
+
+  // No browser goes back to it by itself
+  await maximize.click();
+  await expect.poll(isFull).toBe(true);
+  await page.reload();
+  await expect(app.tabs).toBeVisible();
+  await expect(maximize).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('leaves only the text when maximized, and brings the rest at the edges', async ({ app }) => {
   await app.open('index.html.pm');
   await app.page.getByRole('button', { name: 'Maximize editing area' }).click();

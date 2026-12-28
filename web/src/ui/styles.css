@@ -174,14 +174,15 @@ input:not([type='checkbox'], [type='radio']), select, textarea {
 .app[data-calm] :is(.top > :not(.server-status), .sidebar) { opacity: 0; }
 .app[data-calm], .app[data-calm] :is(.top > *, .sidebar) { transition-duration: .7s; }
 
-/* Around a maximized editing area. The handles say that something is there. The one at the top has a strip of its
+/* Around a maximized editing area. The handles say that something is there, as quietly
+   as a line, since they are beside the text all the time. The one at the top has a strip of its
    own: on a page, which can have any colour, it would get lost. */
 .app:has(> .edge) .desk { padding-top: 16px; }
 .edge { position: absolute; z-index: 8; padding: 0; border-radius: 0; background: none !important; }
 .edge[data-side='tabs'] { inset: 0 0 auto; height: 16px; }
 .edge[data-side='sideBar'] { inset: 0 auto 0 0; width: 10px; }
-.edge::after { content: ''; position: absolute; border-radius: var(--round); background: var(--note); transition: background .15s; }
-.edge:hover::after { background: var(--ink); }
+.edge::after { content: ''; position: absolute; border-radius: var(--round); background: var(--line); transition: background .15s; }
+.edge:hover::after { background: var(--note); }
 .edge[data-side='tabs']::after { top: 6px; left: calc(50% - 28px); width: 56px; height: 4px; }
 .edge[data-side='sideBar']::after { top: calc(50% - 28px); left: 4px; width: 4px; height: 56px; }
 .over { position: absolute; z-index: 9; box-shadow: 0 6px 34px #0004; animation: from-top var(--settle); }
