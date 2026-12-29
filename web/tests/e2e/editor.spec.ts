@@ -155,6 +155,18 @@ test('shows what a command was given and gave, here and on the page', async ({ a
   await expect(app.card).toHaveCount(0);
 });
 
+test('can be clicked while the details of a command unfold', async ({ app }) => {
+  await app.open('index.html.pm');
+  // So slowly that they are still closed
+  await app.page.evaluate(() => {
+    const animate = Element.prototype.animate; // eslint-disable-line @typescript-eslint/unbound-method -- called with an element below
+    Element.prototype.animate = function (frames) { return animate.call(this, frames, { duration: 600_000 }); };
+  });
+  await app.clickOn('◊link');
+  await app.card.getByRole('button', { name: 'Close' }).click({ timeout: 5000 });
+  await expect(app.card).toHaveCount(0);
+});
+
 test('changes a command through its details', async ({ app, server }) => {
   await app.openBeside('index.html.pm');
   await app.clickOn('◊link');
