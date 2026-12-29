@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
-/** What web/CLAUDE.md says of space, edges and surfaces, for what is easily broken by one more number. */
+/** What web/AGENTS.md says of space, edges and surfaces, for what is easily broken by one more number. */
 
 const css = readFileSync(new URL('styles.css', import.meta.url), 'utf8').replace(/\/\*[^]*?\*\//g, '');
 const declarations = [...css.matchAll(/([\w-]+):\s*([^;{}]+)[;}]/g)].map(([, property = '', value = '']) => ({ property, value }));

@@ -8,7 +8,7 @@ A local web server (Racket) and in-browser editor (TypeScript) for
 3. The editor shows what Pollen commands *do*: what each was given and what it returned.
 4. A project can be managed in the browser alone: its text, files, tag functions and server.
 
-**The source is the source of truth.** This file and [web/CLAUDE.md](web/CLAUDE.md) have only
+**The source is the source of truth.** This file and [web/AGENTS.md](web/AGENTS.md) have only
 what the code cannot tell: rules, and decisions with their reasons. How something works is
 explained in comments next to it, so read those before you change it. If the code differs from
 what a file here describes, believe the code and correct the file. Code that breaks a rule is a
@@ -16,11 +16,11 @@ bug. Do not undo a decision without knowing its reason, and when one changes, ch
 
 | Directory | What it is |
 |---|---|
-| `pollen-rock/` | The server. `rpc/` is the API of the editor, `handlers/` the older `/rest` one, which is documented for other programs |
+| `pollen-rock/` | The server. `rpc/` is the API of the editor. `handlers/` is the REST API at `/rest`, which is deprecated |
 | `protocol/` | The schema of every message between the editor and the server |
 | `web/` | The editor, at `/editor` |
 
-**Read [web/CLAUDE.md](web/CLAUDE.md) before you change how something looks, moves, is laid out
+**Read [web/AGENTS.md](web/AGENTS.md) before you change how something looks, moves, is laid out
 or is worded.**
 
 ## Commands
@@ -69,7 +69,7 @@ This server edits files and runs code on the user's machine, so it must obey onl
     a change tried on the Tags screen, runs in its page without being saved;
   - a use of a tag is picked on the Tags screen, or the first one when a tag is opened.
 
-  Never because the cursor moved. The `/rest` API and pages opened directly still
+  Never because the cursor moved. The deprecated REST API and pages opened directly still
   render in the server; do not add to that.
 - Those processes are not a sandbox. A document can do whatever its author can, and scripts
   in its pages have the same origin as the editor. We accept that, because the author's code
@@ -180,6 +180,17 @@ blanked out, instead of a combined mode for each language, which does not scale.
 - Comments say why, or what is surprising. Names say what. A reason that concerns one place
   in the code belongs there.
 - Add a dependency only if it saves real work.
+
+## To remove in 0.9
+
+The REST API at `/rest`. Nothing here uses it any more, but it was documented for other programs, so
+0.8 only says that it is deprecated. Until then, add nothing to it and build nothing on it. With it go:
+
+- `handlers/`, `restful.rkt` and what only they use in `http-util.rkt`; the `/rest` routes in `main.rkt`
+  and `"rest"` in `guard.rkt`. The logger called `rest` stays, since `rpc/` uses it, but needs another name.
+- Its tests in `tests/test.rkt` and `web/tests/integration/server.test.ts`. Keep those for pages that are
+  opened directly.
+- What `pollen-rock.scrbl` marks with `TODO(0.9)`, with `net-doc` in `info.rkt`, and the note in the README.
 
 ## Known gaps
 
