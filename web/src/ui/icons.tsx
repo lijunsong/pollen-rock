@@ -50,7 +50,7 @@ export function Nib() {
   );
 }
 
-/** The nib of a pen, as in the old editor. It closes the circle it draws. */
+/** The nib of a pen. It closes the circle it draws. */
 export function Logo() {
   return (
     <svg className="logo" viewBox="0 0 128 128" width="112" height="112" aria-hidden="true">

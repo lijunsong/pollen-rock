@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 const server = { target: 'http://127.0.0.1:8000', changeOrigin: false };
 
 export default defineConfig({
-  base: '/next/',
+  base: '/editor/',
   plugins: [react()],
   build: {
     chunkSizeWarningLimit: 3000, // it comes from this machine
@@ -23,7 +23,7 @@ export default defineConfig({
       },
     },
   },
-  server: { proxy: { '^/(?!next/|@)': server } },
+  server: { proxy: { '^/(?!editor/|@)': server } },
   test: {
     globalSetup: 'tests/compile-server.ts',
     include: ['src/**/*.test.ts', 'tests/integration/**/*.test.ts'],

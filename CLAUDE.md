@@ -8,20 +8,20 @@ A local web server (Racket) and in-browser editor (TypeScript) for
 3. The editor shows what Pollen commands *do*: what each was given and what it returned.
 4. A project can be managed in the browser alone: its text, files, tag functions and server.
 
-**The source is the source of truth.** This file has only what the code cannot tell: rules,
-and decisions with their reasons. How something works is explained in comments next to it, so
-read those before you change it. If this file describes something that the code does in
-another way, believe the code and correct this file. Code that breaks a rule is a bug.
+**The source is the source of truth.** This file and [web/CLAUDE.md](web/CLAUDE.md) have only
+what the code cannot tell: rules, and decisions with their reasons. How something works is
+explained in comments next to it, so read those before you change it. If the code differs from
+what a file here describes, believe the code and correct the file. Code that breaks a rule is a
+bug. Do not undo a decision without knowing its reason, and when one changes, change it here.
 
 | Directory | What it is |
 |---|---|
-| `pollen-rock/` | The server. `rpc/` is the API of the new editor, `handlers/` the old `/rest` one |
-| `protocol/` | The schema of every message between the new editor and the server |
-| `web/` | The new editor, at `/next/` |
-| `editor/` | The old editor, at `/editor`. Being replaced: fix bugs, add no features |
+| `pollen-rock/` | The server. `rpc/` is the API of the editor, `handlers/` the older `/rest` one, which is documented for other programs |
+| `protocol/` | The schema of every message between the editor and the server |
+| `web/` | The editor, at `/editor` |
 
-**Frontend design is in [web/CLAUDE.md](web/CLAUDE.md).** Read it before you change how
-something looks, moves, is laid out or is worded.
+**Read [web/CLAUDE.md](web/CLAUDE.md) before you change how something looks, moves, is laid out
+or is worded.**
 
 ## Commands
 
@@ -69,7 +69,7 @@ This server edits files and runs code on the user's machine, so it must obey onl
     a change tried on the Tags screen, runs in its page without being saved;
   - a use of a tag is picked on the Tags screen, or the first one when a tag is opened.
 
-  Never because the cursor moved. The old API and pages opened directly still
+  Never because the cursor moved. The `/rest` API and pages opened directly still
   render in the server; do not add to that.
 - Those processes are not a sandbox. A document can do whatever its author can, and scripts
   in its pages have the same origin as the editor. We accept that, because the author's code
@@ -77,8 +77,6 @@ This server edits files and runs code on the user's machine, so it must obey onl
 - Test on a copy of a project, never on a real one: rendering writes files.
 
 ## Decisions
-
-Do not undo these without knowing the reason. When one changes, change it here.
 
 **Protocol.** The editor is used on phones, over connections that are slow and break, and on
 projects with tens of thousands of files.
@@ -102,13 +100,13 @@ project are the only reasons to look at every file.
   notifications of the operating system, which miss changes on every platform.
 - Which files a page depends on cannot be known, because its code can read any. So any change
   in the project runs the visible page again, and "Render again" uses nothing that was kept.
-- So a tag function that is edited here changes the page beside it, but one that is edited in
-  another program does so only at the next reason to look. We leave it at that, to keep this
-  simple. Look at it again if watching files becomes reliable where people use this (Windows
-  need not be), or if we can know what a page depends on.
+- So a tag function that is edited in another program changes the page only at the next reason
+  to look. Reconsider that if watching files becomes reliable (Windows need not be), or if we can
+  know what a page depends on.
 - What is kept in memory is kept with what it was made of (a version or a stamp), and
   compared before use. Never write such things into the project, where git would list them.
-- There is no trash. Writing in Pollen is programming, and we expect projects to be in git.
+- There is no trash, no undoing of a deletion and no history of versions. Writing in Pollen is
+  programming, and we expect projects to be in git.
 
 **Running documents.**
 
@@ -128,10 +126,10 @@ look like ours.
   at all, and people number files to put them in order.
 - Tags are found by reading code, never by running it. So a function that a macro makes, or a
   package provides, is known only by its uses.
-- What learns from a project is tried on several that are unlike each other: a blog, with a tag for
-  each title and date, and a book, with metas, numbered chapters and poly sources. What was only
-  tried on the first took the number of a chapter for its title. The tests have such examples.
-- Names of tags mean nothing by themselves, and an output need not be a web page.
+- What learns from a project is tried on several that are unlike each other, such as a blog, with a
+  tag for each title and date, and a book, with metas, numbered chapters and poly sources.
+- Names of tags mean nothing by themselves: a project chooses its own. An output need not be a web
+  page.
 - Use the words of Pollen's documentation, such as source file, target, pagetree and tag
   function. If it has none for something, use a plain word.
 - In Markdown sources, Pollen turns what commands give into text before it parses that. So a
@@ -180,7 +178,7 @@ blanked out, instead of a combined mode for each language, which does not scale.
 ## Style
 
 - Comments say why, or what is surprising. Names say what. A reason that concerns one place
-  in the code belongs there, and not in this file.
+  in the code belongs there.
 - Add a dependency only if it saves real work.
 
 ## Known gaps

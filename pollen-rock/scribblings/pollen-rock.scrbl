@@ -33,7 +33,7 @@ Pollen-rock is a Pollen web server with a set of RESTful APIs. It comes with a c
 
 @;other-doc['(lib "pollen/scribblings/pollen.scrbl") #:indirect "Pollen"]
 
-Pollen-rock does not change Pollen language's semantics. If you hate Pollen being silent on your undefined tag functions, You'll find Pollen-rock's rendering engine has the same behavior because Pollen-rock reuses Pollen's render functions. However, Pollen-rock's built-in editor has the ability to inform you about undefined tags, so Pollen-rock is more than "just another server."
+Pollen-rock does not change Pollen language's semantics. If you hate Pollen being silent on your undefined tag functions, You'll find Pollen-rock's rendering engine has the same behavior because Pollen-rock reuses Pollen's render functions. However, Pollen-rock's built-in editor shows you what each tag was given and what it returned, so Pollen-rock is more than "just another server."
 
 Internally, Pollen-rock provides RESTful web APIs for querying various information of a Pollen project. If you're interested in writing your tools using the RESTful API, continue to @secref["server-spec"]. If you're interested in Pollen-rock built-in editor, continue to @secref["installation"].
 
@@ -66,7 +66,7 @@ $ raco pollen-rock --start-dir ~/workspace/blog
 And you'll see the following output
 
 @verbatim{
-Welcome to Pollen Rock 0.7.0 (Racket 6.12)
+Welcome to Pollen Rock 0.8 (Racket 9.3)
 Project root is /Users/user/workspace/blog/
 Pollen Editor is running at http://localhost:8000/editor (accessible by only this machine)
 Ctrl-C at any time to terminate Pollen Rock.
@@ -76,48 +76,26 @@ If @code{--start-dir} argument is not specified, the project root is the current
 
 @margin-note{Only your own machine can connect. With @code{--public}, every machine on your network can, and there is no login: anyone who knows your IP address can read, change and remove your project's files, and run code on your machine.}
 
-@subsection{The Editor Overview}
+@subsection{The Editor}
 
-By defeault, the editor is at @code{http://localhost:8000/editor}. You can change the port with @code{-p}.
+The editor is at @code{http://localhost:8000/editor}. You can change the port with @code{-p}.
 
+@(use-image "editor-light.png" 0.4)
 
-@(use-image "side-by-side.png" 0.5)
-
-In the editor, you can
-
-@itemlist[
-@item{Browse project files and directories}
-@item{Edit files in the in-browser editor}
-@item{Preview rendered Pollen source files}
-]
-
-
-@subsection{Use the Editor}
-
-The editor page has a sidebar listing files of the project. Clicking a file will open the file in the editor.
-
-Pollen-rock editor has many supports on source code editing:
+The side bar lists the files of the project. Click one to open it. The editor shows the text alone at first, and the rendered page beside the text or instead of it when you ask for it. It saves your changes whenever you stop typing for a moment.
 
 @itemlist[
- @item{Supports syntax highlight of 100+ languages}
- @item{Shows tag function signatures in Pollen source files}
- @item{Reloads preview only when the Pollen syntax is correct}
- @item{Prevents multiple clients from editing the same document}
- @item{Has focus mode built in}
+ @item{Put the cursor on a tag to see its arguments, what its function returned, and the words it made on the page. When you change an argument there, the text follows.}
+ @item{The Tags screen has the definition of each tag and a table of all its uses. You can try a change there without touching a file.}
+ @item{Files can be created, renamed, moved and deleted. A new page can begin with the tags that the others in its directory begin with.}
+ @item{If a file was changed by another program or in another window, the editor does not overwrite it silently.}
 ]
-
-The editor saves your changes automatically; it's always safe to close the browser because the editor saves all changes before exiting (Different browsers will have different preference on force closing a tab, so what's likely to happen is that your browser would pop up a window to warn you there are unsaved changes, if there are any).
-
-@(use-image "focus-mode.png" 0.5)
 
 @subsection{Render}
 
-In the preview header, you can split the view horizontally or vertically. There is also a refresh button for sending force refresh to the server, and reloading the page.
+When a file is saved while its page is shown, Pollen-rock runs the document and shows the new page. It does that in a process of its own, which is stopped after a minute or when it uses more than a gigabyte of memory. You can change these limits with @code{--build-seconds} and @code{--build-megabytes}.
 
-When Pollen-rock starts to render a file, it actually does two things: It renders and shows the rendered page in the browser, and it watches the source code changes and reloads the rendered page.
-
-There is one thing you should be aware of. Pollen-rock doesn't know the dependencies of your rendered result; if the opened file @tt{file1.html.pm} depends on @tt{style.css}. Any changes behind the scene made to @tt{style.css} are not going to trigger a reload.
-
+Pollen-rock doesn't know which files a page depends on. If you change one in another program, such as @tt{pollen.rkt} or @tt{style.css}, the page doesn't follow by itself. Choose "Render again" to see the change.
 
 @section[#:tag "server-spec"]{Pollen-rock Server Specification}
 
@@ -518,7 +496,7 @@ $ curl http://localhost:8000/rest/render/dir1/file3.html.pm
 @section[#:tag "dev"]{Development}
 Pollen-rock's development is on @hyperlink["http://github.com/lijunsong/pollen-rock" "github"].
 
-Pollen-rock contains server code written in Racket and editor code written in React.
+Pollen-rock contains server code written in Racket and editor code written in TypeScript.
 
 Once you've cloned the Pollen-rock source, you're ready to work on the server. If you're going to work on the server code, make sure you can pass all tests before sending out pull request.
 
@@ -569,5 +547,5 @@ raco setup --doc-index -l pollen-rock
 
 @subsection{The Editor}
 
-Follow steps described in @tt{README.md} in the @tt{editor} folder.
+The editor is in the @tt{web} folder. @tt{README.md} says how to build and test it.
 

@@ -14,9 +14,7 @@
 
 ;;; Runtime root for the whole project
 (define-runtime-path runtimeroot "..")
-(define editor-root (build-path runtimeroot "editor" "build"))
-;; the TypeScript editor that will replace the one above
-(define next-editor-root (build-path runtimeroot "web" "dist"))
+(define editor-root (build-path runtimeroot "web" "dist"))
 
 ;; limits for running one document (see rpc/build.rkt)
 (define build-seconds (make-parameter 60))

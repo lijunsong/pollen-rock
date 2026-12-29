@@ -1,27 +1,54 @@
-# Pollen-Rock
+# Pollen Rock
 
-Pollen-Rock provides an improved rendering server and an in-browser editor for
-[pollen](http://docs.racket-lang.org/pollen/).
+An editor and server for [Pollen](https://docs.racket-lang.org/pollen/) projects, in your
+browser. It shows what your tags do: what each one was given, what it returned, and where that
+ended up on the page.
 
-![pollen-rock editor](./pollen-rock/scribblings/images/side-by-side.png?raw=true "pollen-rockk editor")
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pollen-rock/scribblings/images/editor-dark.png">
+  <img src="pollen-rock/scribblings/images/editor-light.png" alt="A chapter of Flatland in Pollen Rock. In the source on the left, the command ◊newthought is selected. A card below it says that it was given the text “I call” and gives a span element. On the rendered page on the right, the same words are highlighted.">
+</picture>
 
+## Start
 
-## Note
+With [Racket and Pollen](https://docs.racket-lang.org/pollen/Installation.html) installed:
 
-This project is still at its early development stage. Feedback and
-suggestions are welcome.
+    raco pkg install pollen-rock
+    raco pollen-rock --start-dir <your project>
 
-## Documentation
+Then open <http://localhost:8000/editor>.
 
-See [pollen-rock](https://docs.racket-lang.org/pollen-rock/) for documentation.
+Only your own machine can connect. With `--public`, everyone on your network can, and there is no
+login: they can change your files and run code on your machine.
 
+## What it does
 
-# Development
+- **Explains a command where it is written.** Put the cursor on a tag to see its arguments, what
+  its function returned, and the words it made on the page. Change an argument there, and the text
+  follows.
+- **Shows every use of a tag.** The Tags screen has its definition, a table of all uses with their
+  arguments, and a place to try a change without touching a file.
+- **Stays out of the way of writing.** The text comes first, and controls fade while you type. The
+  page is one click away, beside the text or instead of it.
+- **Knows your project's habits.** A new page can begin with the tags that the others in its
+  directory begin with.
+- **Works with any Pollen project:** markup, Markdown, preprocessor and poly sources, with your own
+  command character. It adds no files of its own to your project.
 
-A new editor, written in TypeScript, is being built in [web/](web). It will
-replace the one in `editor/`; until then both are available, at `/next/` and
-`/editor`. [CLAUDE.md](CLAUDE.md) has the rules for working on it, and the
-decisions behind it.
+The [documentation](https://docs.racket-lang.org/pollen-rock/) also describes the REST API, for
+programs of your own.
+
+Feedback is welcome in the [issues](https://github.com/lijunsong/pollen-rock/issues).
+
+## Development
+
+The server is written in Racket. In the repository root:
+
+    raco make pollen-rock/main.rkt
+    racket pollen-rock/main.rkt --start-dir <a copy of a project>
+    raco test pollen-rock    # all its tests
+
+The editor is written in TypeScript, in [web/](web):
 
     cd web
     npm install
@@ -29,14 +56,23 @@ decisions behind it.
     npm run build
     npm run check            # types, lint, unit, integration and browser tests
 
-The server is written in Racket. In the repository root:
+[CLAUDE.md](CLAUDE.md) has the rules for working on both, and the decisions behind them.
 
-    raco make pollen-rock/main.rkt
-    racket pollen-rock/main.rkt --start-dir <project>
-    raco test pollen-rock    # all its tests
+The pictures show *Flatland* by Edwin A. Abbott, from Joel Dueck's
+[try-pollen](https://github.com/otherjoel/try-pollen).
 
-# ChangeLog
-## Unreleased
+## ChangeLog
+### 0.8
+Features
+ - A new editor, which replaces the old one at `/editor`
+   - Shows what a command was given, what it returned and where that is on the page
+   - A Tags screen with the definition and all uses of each tag, where one can try changes
+   - Creates, renames, moves and deletes files, and suggests how a new page begins
+   - Renders the project
+   - Works on phones and slow connections
+ - Documents run in processes of their own, with limits on time and memory
+   (`--build-seconds` and `--build-megabytes`)
+
 Security
  - The server accepts connections from only this machine unless started with `--public`
  - Requests made by other web sites are rejected
@@ -45,7 +81,7 @@ Security
 Bug Fixes
  - Files over 1 MB can be saved
 
-## 0.7.0
+### 0.7.0
 Features
  - Server provides mtime on reads and writes of a file to detect modifictions from multiple clients
  - A new design and rewrite of the front end editor. The editor provides a lot of handy features
@@ -58,12 +94,12 @@ Features
    - Syntax highlight for almost all languages (auto detected by file extensions)
  - The editor can highlight and jump to the corresponding position when a piece of searchable text in preview is selected
 
-## 0.6.0
+### 0.6.0
 Features
  - Server provides RESTful APIs
  - Docs are available. Yea!
 
-## 0.5.0
+### 0.5.0
 Features
  - Support create/rename/delete project files on index page
  - Make editor fonts available locally on the server (network font dependencies are removed)
@@ -74,7 +110,7 @@ Bug Fixes
  - fixed a bug that could cause data lose when user closes browser immediately after typing.
  - fixed a bug that TAB replaces select region with a TAB; TAB now indents a selected region
 
-## 0.4.1
+### 0.4.1
 Features
 
  - Editor can edit Racket and HTML files
@@ -85,7 +121,7 @@ Enhancement
  - Editor parser respects the command char defined in pollen.rkt and pollen/setup.
 
 
-## 0.4.0
+### 0.4.0
 Features
 
  - Implement a simple autocomplete that can autocomplete tag names defined and exported in pollen.rkt
@@ -102,7 +138,7 @@ Break Compatibility
 
  - Removed shell command panel (keep the app simple; not sure how useful it is to others)
 
-## 0.3.2
+### 0.3.2
 
 Features
 
@@ -112,21 +148,21 @@ Enhancement
 
  - upgrade CodeMirror to 5.24
 
-## 0.3.1
+### 0.3.1
 
 Features
 
  - add option (--no-shell) to disable the terminal
  - add checks on unsaved document before browser is closed
 
-## 0.3.0
+### 0.3.0
 
 Features
 
  - add protocol to watch file changes
  - Implement auto-reload rendered pages
 
-## 0.2.0
+### 0.2.0
 
 Features
 

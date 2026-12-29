@@ -61,7 +61,7 @@ const proxy = createServer((client) => {
 });
 await new Promise((resolve) => proxy.listen(port + 1, '127.0.0.1', resolve));
 for (;;) {
-  if (await fetch(`http://127.0.0.1:${port}/next/`).then(({ ok }) => ok, () => false)) break;
+  if (await fetch(`http://127.0.0.1:${port}/editor/`).then(({ ok }) => ok, () => false)) break;
   await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
@@ -86,7 +86,7 @@ const editor = page.getByRole('textbox', { name: 'Document text' });
 const status = page.getByRole('region', { name: 'Editor' }).getByRole('status');
 const TIMEOUT = { timeout: 1_500_000 };
 const load = async () => {
-  await page.goto(`http://127.0.0.1:${port + 1}/next/`, TIMEOUT);
+  await page.goto(`http://127.0.0.1:${port + 1}/editor/`, TIMEOUT);
   await file('part-000').waitFor(TIMEOUT);
 };
 /** As a phone that was locked: the connection breaks, and the page hears that it was hidden. */
