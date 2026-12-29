@@ -259,6 +259,25 @@
    (check-equal? (outcomes one) (returned "html")))
 
   (test-case
+   "a mistake in pollen.rkt is shown, and gone when it is corrected"
+   (make-directory (build-path root "mistake"))
+   (put "mistake/pollen.rkt" "#lang racket/base\n(define oops")
+   (define result (build-text "#lang pollen\n\nhi" "mistake/a.html.pm"))
+   (check-equal? (failure-of result) "document")
+   (check-regexp-match #rx"^mistake/pollen.rkt:2:0: .*expected a `[)]`" (hash-ref (hash-ref result 'error) 'message))
+   (put "mistake/pollen.rkt" "#lang racket/base")
+   (check-false (failure-of (built "mistake/a.html.pm"))))
+
+  (test-case
+   "a mistake in the pollen.rkt of the whole project is shown too"
+   (put "pollen.rkt" "#lang racket/base\n(define oops")
+   (in-project (retire-workers)) ; so that one starts with the mistake there
+   (define result (build-text "#lang pollen\n\nhi"))
+   (delete-file (build-path root "pollen.rkt"))
+   (check-equal? (failure-of result) "document")
+   (check-regexp-match #rx"^pollen.rkt:2:0: .*expected a `[)]`" (hash-ref (hash-ref result 'error) 'message)))
+
+  (test-case
    "large values are cut short"
    (define result (build-text "#lang pollen\n\n◊(define big (make-vector 1000 0))◊(vector-length big)"))
    (define args (append-map (λ (call) (hash-ref call 'args)) (hash-ref result 'calls)))

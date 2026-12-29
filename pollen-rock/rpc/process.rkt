@@ -23,15 +23,20 @@
 
 (define running (make-weak-hasheq))
 
-;; Starts `racket script megabytes` in the current directory
+;; Starts `racket script megabytes project`, where the project is the current directory. It
+;; starts outside of it, because Pollen reads the pollen.rkt of where it is loaded, and a
+;; mistake in that would end the process before it can say so.
 (define/contract (start-worker script)
   (-> path? worker?)
   (define err (current-error-port))
   (define log-port (if (file-stream-port? err) err (open-output-file null-device #:exists 'append)))
+  (define racket (path->complete-path (find-exe)))
+  (define project (current-directory))
   (define-values (process output input _)
     ;; 'kill: the worker dies with the custodian that started it
-    (parameterize ([current-subprocess-custodian-mode 'kill])
-      (subprocess #f #f log-port (find-exe) script (number->string (build-megabytes)))))
+    (parameterize ([current-subprocess-custodian-mode 'kill]
+                   [current-directory (find-system-path 'sys-dir)])
+      (subprocess #f #f log-port racket script (number->string (build-megabytes)) project)))
   (define started (worker process input output))
   (hash-set! running started #t)
   started)

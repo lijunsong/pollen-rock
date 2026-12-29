@@ -198,6 +198,15 @@
    (check-preview (preview broken "◊boom[]") #f "^went wrong$"))
 
   (test-case
+   "shows a mistake in pollen.rkt"
+   (put "pollen.rkt" "#lang racket/base\n(define oops")
+   (stop-previewer)
+   (for ([path '("p.html.pm" "p.poly.pm")])
+     (check-preview (preview lang "◊i{x}" #:path path) #f "^pollen.rkt:2:0: .*expected a `[)]`"))
+   (set-code "hi")
+   (check-preview (preview lang "◊hello[]") "hi" #f))
+
+  (test-case
    "recovers from code that does not end, and notices new code"
    (parameterize ([build-seconds 1])
      (check-preview (preview lang "◊forever[]") #f "Stopped after"))
