@@ -7,9 +7,6 @@
 (require web-server/dispatch)
 
 (require setup/getinfo)
-(require pollen/file)
-(require pollen/render)
-(require (only-in pollen/setup current-project-root))
 (require "config.rkt")
 (require "http-util.rkt")
 (require "guard.rkt")
@@ -24,6 +21,7 @@
 (require "rpc/main.rkt")
 (require "rpc/version.rkt")
 (require "rpc/picture.rkt")
+(require "rpc/render.rkt")
 (require "static.rkt")
 
 (provide start-servlet)
@@ -37,38 +35,15 @@
     (define filepath
       (apply build-path (cons (current-directory) nonempty-urls)))
     ;; "?built=<version>" asks for the output as it is on disk. The editor uses
-    ;; it after a build, which already rendered the file in a process that can be
-    ;; stopped; rendering here again could hang the server.
+    ;; it after a build, which already rendered the file.
     (define built (assq 'built (url-query (request-uri req))))
-    (unless (and built (file-exists? filepath))
-      (render-alone filepath))
-    (or (file-response req filepath
+    (define problem
+      (and (not (and built (file-exists? filepath))) (output? filepath) (render-page filepath)))
+    (or (and problem (response/plain 500 (string-append problem "\n")))
+        (file-response req filepath
                        ;; Only if it is still that version. See `output-at` in rpc/build.rkt
                        (λ (content) (and built (string-prefix? (or (cdr built) "") (substring (version-of content) 0 16)))))
         (next-dispatcher))))
-
-;; A page asks for all its files at once. Rendering them at the same time fails
-;; while the project's code is not loaded yet, such as right after a restart.
-;;
-;; The server kills the thread of a request when the client leaves, even if it
-;; holds a lock. So the lock belongs to a thread that is not part of the request.
-(define render-lock (make-semaphore 1))
-(define server-custodian (current-custodian))
-(define/contract (render-alone path)
-  (-> path? void?)
-  (define problem #f)
-  (define rendering
-    (parameterize ([current-custodian server-custodian])
-      (thread
-       (λ ()
-         (with-handlers ([(λ (e) #t) (λ (e) (set! problem e))])
-           (call-with-semaphore/enable-break
-            render-lock
-            (λ () (render-from-source-or-output-path path))))))))
-  (parameterize ([current-custodian server-custodian])
-    (thread (λ () (unless (sync/timeout (build-seconds) rendering) (break-thread rendering)))))
-  (thread-wait rendering)
-  (when problem (raise problem)))
 
 ;; The editor is a single page; its assets sit next to index.html
 (define/contract (editor-handler req url-parts)
@@ -105,7 +80,6 @@
 
 (define/contract (start-servlet ip port)
   (-> (or/c string? #f) (integer-in 1 65535) any)
-  (current-project-root (current-directory))
   (serve/servlet guarded-dispatch
                  #:command-line? #t
                  #:banner? #f

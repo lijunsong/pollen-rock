@@ -19,11 +19,11 @@
          "picture.rkt"
          "preview.rkt"
          "process.rkt"
+         "render.rkt"
          (only-in "source.rkt" setup-poly-targets)
          "../config.rkt"
          "../guard.rkt"
-         "../logger.rkt"
-         (for-label "trace/renderer.rkt"))
+         "../logger.rkt")
 
 (provide project-clean
          project-render
@@ -32,13 +32,13 @@
          server-state
          server-restart)
 
-(define-runtime-path renderer-script "trace/renderer.rkt")
 (define-runtime-path server-main "../main.rkt")
 
 ;; Forgets everything Pollen has saved, as `raco pollen reset` does
 (define/contract (project-clean)
   (-> jsexpr?)
   (stop-previewer)
+  (stop-renderer)
   (exclusively (λ () (reset-cache/patiently (+ (current-inexact-milliseconds) 5000))))
   (forget-builds)
   (hasheq))
@@ -57,7 +57,7 @@
 ;; before the first time.
 (struct/contract rendering ([state (or/c jsexpr? #f)] [problems hash?]))
 (define latest-rendering (rendering #f (hash)))
-(define renderer #f) ; the thread that renders
+(define rendering-thread #f)
 
 ;; Renders every page, or stops doing so. It goes on when the client is gone.
 (define/contract (project-render start?)
@@ -65,16 +65,16 @@
   (when start? (semaphore-wait (look-at-all)))
   (exclusively
    (λ ()
-     (define running? (and renderer (not (thread-dead? renderer))))
+     (define running? (and rendering-thread (not (thread-dead? rendering-thread))))
      (cond
        [(and start? (not running?))
         (define pages (pages-of (picture)))
-        (set! render-worker #f)
+        (stop-renderer) ; so that nothing is left of what ran before
         (publish-rendering! (rendering-of "running" 0 (length pages)) (hash))
-        (set! renderer (thread (λ () (render-all pages))))]
+        (set! rendering-thread (thread (λ () (render-all pages))))]
        [(and (not start?) running?)
-        (kill-thread renderer)
-        (when render-worker (worker-stop render-worker))
+        (kill-thread rendering-thread)
+        (stop-renderer)
         (publish-rendering! (hash-set (rendering-state latest-rendering) 'status "stopped") (rendering-problems latest-rendering))])))
   (hasheq))
 
@@ -96,28 +96,19 @@
   (set! latest-rendering (rendering state problems))
   (announce))
 
-(define render-worker #f)
-
 ;; One by one. A page that hangs or crashes costs its process, and the next gets a new one.
 (define/contract (render-all pages)
   (-> (listof project-path/c) void?)
   (define-values (problems _)
     (for/fold ([problems (hash)] [told (current-inexact-milliseconds)]) ([path pages] [done (in-naturals 1)])
-      (unless render-worker (set! render-worker (start-worker renderer-script)))
-      (worker-send render-worker path)
-      (define reply (worker-reply render-worker (build-seconds)))
-      (define failed? (and (memq reply '(time_limit crashed)) #t))
-      (when failed?
-        (worker-stop render-worker)
-        (set! render-worker #f))
-      (define problem (if failed? (failure-message reply (build-seconds)) reply))
-      (define now-known (if (string? problem) (hash-set problems path problem) problems))
+      (define problem (render-page path))
+      (define now-known (if problem (hash-set problems path problem) problems))
       ;; Clients need not hear of each of ten thousand pages
       (define now (current-inexact-milliseconds))
       (define tell? (> (- now told) 500))
       (when tell? (publish-rendering! (rendering-of "running" done (length pages)) now-known))
       (values now-known (if tell? now told))))
-  (when render-worker (worker-stop render-worker))
+  (stop-renderer) ; it can have become large
   (publish-rendering! (rendering-of "done" (length pages) (length pages)) problems))
 
 ;; ---------------------------------------------------------------- finding

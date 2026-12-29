@@ -1,6 +1,7 @@
 #lang racket/base
 
-;; Tests that the server is the same, wherever it is started
+;; Tests of the server as a process: that it is the same wherever it is started, and stays
+;; whatever the pages do that are opened in it
 
 (module+ test
   (require compiler/find-exe
@@ -65,6 +66,18 @@
     (test-case
      (format "started ~a, a mistake in pollen.rkt can be corrected in the editor" (car way))
      (put "pollen.rkt" "#lang racket/base\n(define oops")
-     (check-not-false (answers (cadr way) (caddr way) '()))))
+     (put "plain.txt" "text")
+     (define shown (or (answers (cadr way) (caddr way) '("sub/a.html" "plain.txt")) '("" "")))
+     (check-regexp-match "^pollen.rkt:2:0: .*expected a `[)]`" (car shown))
+     (check-equal? (cadr shown) "text" "what needs no code is served")))
+
+  (test-case
+   "a page that ends its process does not end the server"
+   (put "pollen.rkt" "#lang racket/base")
+   (put "exit.html.pm" "#lang pollen\n◊(exit)")
+   (put "fine.html.pm" "#lang pollen\nhi")
+   (define shown (or (answers root '() '("exit.html" "fine.html")) '("" "")))
+   (check-equal? (car shown) "the document called (exit)\n")
+   (check-regexp-match "fine.html$" (cadr shown)))
 
   (delete-directory/files root))
