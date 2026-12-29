@@ -1,7 +1,7 @@
 #lang racket
 
 ;; Tests that every function and struct at the top level of a module has a
-;; contract. See CLAUDE.md for the rule.
+;; contract. See AGENTS.md for the rule.
 
 (require racket/runtime-path
          syntax/modread)

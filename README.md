@@ -35,8 +35,8 @@ login: they can change your files and run code on your machine.
 - **Works with any Pollen project:** markup, Markdown, preprocessor and poly sources, with your own
   command character. It adds no files of its own to your project.
 
-The [documentation](https://docs.racket-lang.org/pollen-rock/) also describes the REST API, for
-programs of your own.
+The REST API at `/rest` is deprecated and will be removed in 0.9. The editor no longer uses it. Until
+then, the [documentation](https://docs.racket-lang.org/pollen-rock/) still describes it.
 
 Feedback is welcome in the [issues](https://github.com/lijunsong/pollen-rock/issues).
 
@@ -56,7 +56,7 @@ The editor is written in TypeScript, in [web/](web):
     npm run build
     npm run check            # types, lint, unit, integration and browser tests
 
-[CLAUDE.md](CLAUDE.md) has the rules for working on both, and the decisions behind them.
+[AGENTS.md](AGENTS.md) has the rules for working on both, and the decisions behind them.
 
 The pictures show *Flatland* by Edwin A. Abbott, from Joel Dueck's
 [try-pollen](https://github.com/otherjoel/try-pollen).
@@ -64,7 +64,7 @@ The pictures show *Flatland* by Edwin A. Abbott, from Joel Dueck's
 ## ChangeLog
 ### 0.8
 Features
- - A new editor, which replaces the old one at `/editor`
+ - A new, rewritten editor, which replaces the old one at `/editor`
    - Shows what a command was given, what it returned and where that is on the page
    - A Tags screen with the definition and all uses of each tag, where one can try changes
    - Creates, renames, moves and deletes files, and suggests how a new page begins
@@ -72,6 +72,9 @@ Features
    - Works on phones and slow connections
  - Documents run in processes of their own, with limits on time and memory
    (`--build-seconds` and `--build-megabytes`)
+
+Deprecated
+ - The REST API at `/rest` still works, but the editor no longer uses it, and it will be removed in 0.9
 
 Security
  - The server accepts connections from only this machine unless started with `--public`

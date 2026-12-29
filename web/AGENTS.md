@@ -1,12 +1,7 @@
 # Frontend design
 
-How the editor looks, moves, is laid out and is worded. [The other file](../CLAUDE.md) says how to
+How the editor looks, moves, is laid out and is worded. [The other file](../AGENTS.md) says how to
 use these files, and has the rules for the code.
-
-It draws on Krug's *Don't Make Me Think*, Norman's *The Design of Everyday Things*, Tufte's
-*Envisioning Information*, Saffer's *Microinteractions*, Butterick's
-[Practical Typography](https://practicaltypography.com) and the writing app
-[Paper](https://paper.pro/dev).
 
 ## Writing comes first
 
@@ -141,7 +136,7 @@ the rest of the interface follows and stays quieter.
   difference that one can see: space first, then colour, then weight, then size.
 - **What is meant to be read can be read.** A sentence that explains something is never in the smallest
   size. If it seems to need that, it is too long or not needed.
-- **Numbers from a book are where to start**, and writing with them for a while decides. Change them for
+- **Usual values are where to start**, and writing with them for a while decides. Change them for
   everything at once, in one place, and not where something looks wrong.
 
 What follows from that:
@@ -151,16 +146,15 @@ What follows from that:
   labels and code. They are in `rem`, and never in pixels, since browsers have a setting for the size of text
   for each site. So we have none.
 - **Lines** are 155 percent of the size of the text apart, everywhere (`--leading`). At 175 the lines of a
-  paragraph fell apart, and 145, the most that Butterick gives, felt tight to write in.
+  paragraph fell apart, and 145 felt tight to write in.
 - **Semibold** is for headings, the names of fields and choices, and buttons that stand by themselves, and regular
   for the rest, also for what is chosen: that has a surface already.
 - **Numbers** in a column are aligned at the right, with digits of the same width and a comma in thousands,
   so that one sees which is larger without reading them.
 - **Fonts.** A font is a list of names, as in CSS. We do not check that they exist, because browsers do
   not say: the usual ones come after them. All source text has the editor's font, also the pieces of it that
-  the interface shows. Its letters have one width, because it is code too, although Butterick advises against
-  such fonts.
-- **Links** are underlined, against his advice too, since not everybody sees their colour. Only the names
+  the interface shows. Its letters have one width, because it is code too.
+- **Links** are underlined, since not everybody sees their colour. Only the names
   of files in a table, where all of a column are links, have the line just when the mouse is on them.
 
 **Icons** are drawn alike, in `icons.tsx`. Characters such as `×` and `⋯` are no icons, since each

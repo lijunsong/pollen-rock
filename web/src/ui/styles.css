@@ -2,7 +2,7 @@
  * Yellow means "the command at hand", its result and the value being edited, and
  * nothing else. Surfaces are told apart by their colour, not by lines around them.
  *
- * What each distance, height and size is for is in web/CLAUDE.md, and styles.test.ts checks this file.
+ * What each distance, height and size is for is in web/AGENTS.md, and styles.test.ts checks this file.
  */
 :root {
   color-scheme: light dark;

@@ -27,15 +27,19 @@
   (let ((path (build-path scribble-root "images" name)))
     (image path #:scale scale)))
 
-@title{Pollen-rock: a RESTful Pollen Server}
+@; TODO(0.9): describe the editor of 0.8 in full. This only has a summary of it.
+@; TODO(0.9): remove the REST API with all that is marked below. See AGENTS.md for the code.
 
-Pollen-rock is a Pollen web server with a set of RESTful APIs. It comes with a convenient in-browser editor that integrates the RESTful API to maximize the editing experience of Pollen project.
+@title{Pollen Rock: a Pollen Server and Editor}
+
+Pollen-rock is a web server for Pollen projects with an editor in your browser. The editor shows what your tags do: what each one was given, what it returned, and where that ended up on the page.
 
 @;other-doc['(lib "pollen/scribblings/pollen.scrbl") #:indirect "Pollen"]
 
-Pollen-rock does not change Pollen language's semantics. If you hate Pollen being silent on your undefined tag functions, You'll find Pollen-rock's rendering engine has the same behavior because Pollen-rock reuses Pollen's render functions. However, Pollen-rock's built-in editor shows you what each tag was given and what it returned, so Pollen-rock is more than "just another server."
+Pollen-rock does not change Pollen language's semantics. If you hate Pollen being silent on your undefined tag functions, You'll find Pollen-rock's rendering engine has the same behavior because Pollen-rock reuses Pollen's render functions.
 
-Internally, Pollen-rock provides RESTful web APIs for querying various information of a Pollen project. If you're interested in writing your tools using the RESTful API, continue to @secref["server-spec"]. If you're interested in Pollen-rock built-in editor, continue to @secref["installation"].
+@; TODO(0.9): remove this paragraph
+Pollen-rock also has a RESTful API, which is deprecated and will be removed in 0.9. Do not use it in new tools. Until then, it is described in @secref["server-spec"].
 
 @local-table-of-contents[]
 
@@ -97,12 +101,10 @@ When a file is saved while its page is shown, Pollen-rock runs the document and 
 
 Pollen-rock doesn't know which files a page depends on. If you change one in another program, such as @tt{pollen.rkt} or @tt{style.css}, the page doesn't follow by itself. Choose "Render again" to see the change.
 
-@section[#:tag "server-spec"]{Pollen-rock Server Specification}
+@; TODO(0.9): remove this section, up to "Development"
+@section[#:tag "server-spec"]{RESTful API (Deprecated)}
 
-Pollen-rock server provides
-a set of RESTful APIs for the front end to query project information.
-
-@margin-note{Note: these APIs and this doc are still under construction. They are subject to changes at this point.}
+@bold{This API is deprecated since 0.8 and will be removed in 0.9.} It still works in 0.8, but the editor no longer uses it, and it will not get new features. If you have a tool that needs it, please say so in the @hyperlink["https://github.com/lijunsong/pollen-rock/issues"]{issues}.
 
 @subsection[#:tag "working-example"]{Query the Server}
 
@@ -220,7 +222,7 @@ $ curl http://localhost:8000/rest/tags/dir1/file3.html.pm
 
 You can tell Pollen-rock can do quite a lot here. Let's dive into the API specification in next section.
 
-@subsection[#:tag "api"]{RESTful API}
+@subsection[#:tag "api"]{Specification}
 
 Pollen-rock supports requests that are form-url-encoded, i.e. requests whose @code{Content-Type} is @code{application/x-www-form-urlencoded}.
 
@@ -524,10 +526,9 @@ $ raco setup -l pollen-rock
 
 to rebuild the package.
 
-@subsection{RESTful API}
+@subsection{Read the Docs Locally}
 
-The documentation of RESTful API is available locally in Racket
-documentation. The above installation will also build it. Run the
+The above installation also builds this documentation. Run the
 following command to open Racket Documentation:
 
 @verbatim|{
