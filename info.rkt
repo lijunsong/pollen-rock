@@ -5,6 +5,7 @@
 (define deps '("base"
                "rackunit-lib"
                "web-server-lib"
+               "at-exp-lib"
                "pollen"
 	       "sugar"))
 

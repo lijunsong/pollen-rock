@@ -7,7 +7,8 @@
          racket/list
          racket/match
          racket/string
-         scribble/reader
+         ;; Not its `read-syntax`, which takes "@" for a command wherever it is
+         (only-in scribble/reader make-at-reader make-at-readtable)
          "paths.rkt")
 
 (provide analyse
@@ -421,6 +422,10 @@
    (check-equal? (definition-source big) "(define big (default-tag-function 'big))")
    (check-equal? (map definition-tag? (list link title big em)) '(#f #t #f #f))
    (check-equal? (map definition-note (list title big em)) '(#f #f #f)))
+
+  (test-case
+   "\"@\" is only a character in code, as in Pollen's tag for splicing"
+   (check-equal? (map definition-name (definitions "(define (a . x) `(@ ,@x))\n(define (b . x) x)")) '("a" "b")))
 
   (test-case
    "code after a mistake is not read, and that before it is"
