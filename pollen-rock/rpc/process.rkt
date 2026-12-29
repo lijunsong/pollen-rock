@@ -15,7 +15,12 @@
          worker-reply
          failure-message
          worker-stop
-         stop-all-workers)
+         stop-all-workers
+         failure?
+         keeper?
+         make-keeper
+         ask
+         stop-keeper)
 
 (struct/contract worker ([process subprocess?]
                          [input output-port?]
@@ -50,11 +55,16 @@
 
 ;; Its next line, or why there is none
 (define failure/c (or/c 'time_limit 'crashed))
+(define/contract (failure? reply)
+  (-> any/c boolean?)
+  (and (memq reply '(time_limit crashed)) #t))
 (define/contract (worker-reply from seconds)
   (-> worker? (and/c real? (>=/c 0)) (or/c jsexpr? failure/c))
   (define line
     (with-handlers ([exn:fail? (λ (_) eof)]) ; it was stopped meanwhile
-      (sync/timeout seconds (read-line-evt (worker-output from)))))
+      (sync/timeout seconds
+                    (read-line-evt (worker-output from))
+                    (wrap-evt (port-closed-evt (worker-output from)) (λ (_) eof)))))
   (cond
     [(string? line) (string->jsexpr line)]
     [(eof-object? line) 'crashed]
@@ -77,5 +87,117 @@
   (-> void?)
   (for ([one (hash-keys running)]) (worker-stop one)))
 
+;; ---------------------------------------------------------------- one that stays
+
+;; Keeps a process for one message after another, because loading Racket and Pollen takes most
+;; of the time. It starts with the first one.
+;;
+;; One thread owns the process and gives it one message at a time. The web server may kill the
+;; thread of a request at any moment, so requests cannot hold a lock.
+(struct/contract keeper ([script path?] [thread (or/c thread? #f)] [worker (or/c worker? #f)]) #:mutable)
+
+(define/contract (make-keeper script)
+  (-> path? keeper?)
+  (define new (keeper script #f #f))
+  (set-keeper-thread! new (thread (λ () (keep new))))
+  new)
+
+(struct/contract question ([message jsexpr?] [seconds real?] [asker thread?] [directory path?] [reply channel?]))
+
+;; The answer to a message, or why there is none. The current directory is the project.
+(define/contract (ask whom message seconds)
+  (-> keeper? jsexpr? real? (or/c jsexpr? failure/c))
+  (define reply (make-channel))
+  (thread-send (keeper-thread whom) (question message seconds (current-thread) (current-directory) reply))
+  (channel-get reply))
+
+(define/contract (keep one)
+  (-> keeper? none/c)
+  (define next (thread-receive))
+  (define asker (question-asker next))
+  (unless (thread-dead? asker) ; nobody waits for it any more
+    (define reply (parameterize ([current-directory (question-directory next)]) (answer one next)))
+    (sync (channel-put-evt (question-reply next) reply) (thread-dead-evt asker)))
+  (keep one))
+
+(define/contract (answer one next)
+  (-> keeper? question? (or/c jsexpr? failure/c))
+  (define used (keeper-worker one))
+  (define worker (or used (with-handlers ([exn:fail? (λ (_) #f)]) (start-worker (keeper-script one)))))
+  (set-keeper-worker! one worker)
+  (define reply
+    (with-handlers ([exn:fail? (λ (_) 'crashed)]) ; it ended within a line
+      (cond [worker (worker-send worker (question-message next))
+                    (worker-reply worker (question-seconds next))]
+            [else 'crashed])))
+  (define stopped? (not (eq? worker (keeper-worker one)))) ; by `stop-keeper`
+  (when (failure? reply) (stop-keeper one))
+  ;; It can also have run out of memory because of the messages before
+  (if (and (eq? reply 'crashed) (or used stopped?) (not (thread-dead? (question-asker next))))
+      (answer one next)
+      reply))
+
+;; Ends its process, whatever that does now. The next message starts a new one.
+(define/contract (stop-keeper one)
+  (-> keeper? void?)
+  (define current (keeper-worker one))
+  (set-keeper-worker! one #f)
+  (when current (worker-stop current)))
+
 (define null-device
   (if (eq? (system-type) 'windows) "NUL" "/dev/null"))
+
+(module+ test
+  (require rackunit
+           racket/file)
+
+  (define directory (make-temporary-directory))
+  (define script (build-path directory "script.rkt"))
+  (define allowed (build-path directory "allowed"))
+  ;; Answers with how many messages it had, unless one makes it end or wait for the file `allowed`
+  (display-to-file
+   (format "#lang racket/base
+(for ([line (in-lines)] [n (in-naturals 1)])
+  (when (or (equal? line \"\\\"end\\\"\") (and (equal? line \"\\\"end if used\\\"\") (> n 1))) (exit))
+  (when (equal? line \"\\\"end within a line\\\"\") (write-string \"[1,\") (flush-output) (exit))
+  (when (equal? line \"\\\"wait\\\"\") (let loop () (unless (file-exists? ~s) (sleep 0.02) (loop))))
+  (write n) (newline) (flush-output))" (path->string allowed))
+   script)
+  (define one (make-keeper script))
+  (define (say message [seconds 30]) (ask one message seconds))
+
+  (test-case
+   "one process answers all"
+   (check-equal? (list (say "a") (say "b")) '(1 2)))
+
+  (test-case
+   "when that has ended, a new one gets the message, but only once"
+   (check-equal? (say "end if used") 1)
+   (check-equal? (say "end") 'crashed)
+   (check-equal? (say "end within a line") 'crashed)
+   (check-equal? (say "a") 1))
+
+  (test-case
+   "stops one that takes too long"
+   (check-equal? (say "wait" 0.5) 'time_limit)
+   (check-equal? (say "a") 1))
+
+  (test-case
+   "when it is stopped, those who still wait get their answer from a new one"
+   (define gone (thread (λ () (say "wait"))))
+   (sleep 0.2)
+   (kill-thread gone)
+   (define answer #f)
+   (define waiting (thread (λ () (set! answer (say "a")))))
+   (stop-keeper one)
+   (thread-wait waiting)
+   (check-equal? answer 1)
+   (define interrupted (thread (λ () (set! answer (say "wait")))))
+   (sleep 0.2)
+   (display-to-file "" allowed)
+   (stop-keeper one)
+   (thread-wait interrupted)
+   (check-equal? answer 1))
+
+  (stop-keeper one)
+  (delete-directory/files directory))

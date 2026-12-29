@@ -21,6 +21,7 @@
          stop-previewer)
 
 (define-runtime-path previewer-script "trace/previewer.rkt")
+(define previewer (make-keeper previewer-script))
 
 ;; People wait for this while they type
 (define preview-seconds 10)
@@ -44,10 +45,8 @@
     (cond [edit (text-after page base-version edit)]
           [(file-exists? page) (file->string page)]
           [else ""]))
-  (define reply (make-channel))
-  (thread-send (current-keeper) (cons reply (hasheq 'path page 'text text 'example example)))
-  (define result (channel-get reply))
-  (hash-set (if (symbol? result)
+  (define result (ask previewer (hasheq 'path page 'text text 'example example) (seconds-allowed)))
+  (hash-set (if (failure? result)
                 (hasheq 'html (json-null) 'value (json-null) 'error (failure-message result (seconds-allowed)))
                 result)
             'path page))
@@ -56,50 +55,10 @@
   (-> real?)
   (min preview-seconds (build-seconds)))
 
-;; ---------------------------------------------------------------- the process
-
-;; One thread owns the process and gives it one page at a time. The web server
-;; may kill the thread of a request at any moment, so requests cannot hold a lock.
-(define keeper #f)
-(define keeper-lock (make-semaphore 1))
-(define/contract (current-keeper)
-  (-> thread?)
-  (call-with-semaphore
-   keeper-lock
-   (λ ()
-     (unless (and keeper (not (thread-dead? keeper)))
-       (set! keeper (parameterize ([current-custodian server-custodian]) (thread keep))))
-     keeper)))
-
-;; Each request has a custodian of its own, which ends with it. This one lasts.
-(define server-custodian (current-custodian))
-
-(define/contract (keep)
-  (-> none/c)
-  (let loop ([worker #f])
-    (define message (thread-receive))
-    (cond
-      [(eq? message 'stop)
-       (when worker (worker-stop worker))
-       (loop #f)]
-      [else
-       (define current (or worker (start-worker previewer-script)))
-       (worker-send current (cdr message))
-       (define reply (worker-reply current (seconds-allowed)))
-       (channel-put* (car message) reply)
-       (cond
-         [(symbol? reply) (worker-stop current) (loop #f)]
-         [else (loop current)])])))
-
-;; Does not wait for a request that is gone
-(define/contract (channel-put* channel value)
-  (-> channel? any/c void?)
-  (void (thread (λ () (sync/timeout 5 (channel-put-evt channel value))))))
-
+;; Ends the process, and with it all that it knows
 (define/contract (stop-previewer)
   (-> void?)
-  (thread-send (current-keeper) 'stop)
-  (void))
+  (stop-keeper previewer))
 
 (module+ test
   (require rackunit

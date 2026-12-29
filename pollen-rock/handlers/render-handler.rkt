@@ -3,12 +3,12 @@
 (require json)
 (require net/url-string)
 (require (prefix-in pollen: pollen/file))
-(require (prefix-in pollen: pollen/render))
 (require web-server/http/request-structs)
 (require racket/exn)
 
 (require "../logger.rkt")
 (require "../http-util.rkt")
+(require (only-in "../rpc/render.rkt" render-page))
 
 (provide render-handler do-render)
 
@@ -47,8 +47,9 @@
 
 (define/contract (do-render source-path)
   (-> path? boolean?)
-  (pollen:render-to-file-if-needed source-path)
-  true)
+  (define problem (render-page source-path))
+  (when problem (log-rest-debug "~a: ~a" source-path problem))
+  (not problem))
 
 
 (module+ test

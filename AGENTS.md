@@ -67,10 +67,11 @@ This server edits files and runs code on the user's machine, so it must obey onl
   - the user asks, such as with "Render project";
   - a command is being edited, after a short pause in typing: a suggestion, or
     a change tried on the Tags screen, runs in its page without being saved;
-  - a use of a tag is picked on the Tags screen, or the first one when a tag is opened.
+  - a use of a tag is picked on the Tags screen, or the first one when a tag is opened;
+  - an output is opened directly, by its address.
 
-  Never because the cursor moved. The deprecated REST API and pages opened directly still
-  render in the server; do not add to that.
+  Never because the cursor moved. The deprecated REST API still
+  runs `pollen.rkt` in the server, for `/rest/config` and `/rest/tags`; do not add to that.
 - Those processes are not a sandbox. A document can do whatever its author can, and scripts
   in its pages have the same origin as the editor. We accept that, because the author's code
   runs here anyway.
