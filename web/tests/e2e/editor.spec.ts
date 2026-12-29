@@ -1518,3 +1518,11 @@ test('moves nothing for those who prefer that', async ({ app, page }) => {
   await app.settings('Editor');
   expect(await moved()).toEqual([]);
 });
+
+test('has rows in lists of one height, whatever the space between lines', async ({ app, page }) => {
+  const height = async () => (await app.file('index.html.pm').boundingBox())?.height;
+  await expect(app.file('index.html.pm')).toBeVisible();
+  const before = await height();
+  await page.evaluate(() => { document.documentElement.style.setProperty('--leading', '1.75'); });
+  expect(await height()).toBe(before);
+});

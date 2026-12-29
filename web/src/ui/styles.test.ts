@@ -46,9 +46,14 @@ describe('the style sheet', () => {
   });
 
   test('has few sizes of text, which follow that of the browser', () => {
-    const isSize = (value: string) => /^(inherit|-apple-system-body|var\(--(title|heading|writing|regular|small|tiny)\).*)$/.test(value);
+    const isSize = (value: string) => /^(inherit|-apple-system-body|var\(--(title|heading|writing|regular|small)\).*)$/.test(value);
     expect(wrong(/^font(-size)?$/, isSize)).toEqual([]);
-    expect(wrong(/^--(title|heading|writing|regular|small|tiny)$/, (value) => /^[\d.]+rem$/.test(value))).toEqual([]);
+    expect(wrong(/^--(title|heading|writing|regular|small)$/, (value) => /^[\d.]+rem$/.test(value))).toEqual([]);
+  });
+
+  test('has the same space between all lines', () => {
+    expect(wrong(/^line-height$/, (value) => /var\(--leading\)|^inherit$/.test(value))).toEqual([]);
+    expect(wrong(/^font$/, (value) => !value.includes('/') || value.includes('/var(--leading)'))).toEqual([]);
   });
 
   test('has two weights', () => {

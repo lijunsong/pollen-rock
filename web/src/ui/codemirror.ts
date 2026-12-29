@@ -601,7 +601,7 @@ function drawSuggestion({ kind, label, count: times, here }: Suggestion, command
   else code.textContent = label;
   if (kind === 'value') code.className = 'pr-string';
   const detail = document.createElement('span');
-  detail.textContent = here ? 'in this file' : String(times);
+  detail.textContent = here ? 'in this file' : times.toLocaleString();
   row.append(code, detail);
   return row;
 }
