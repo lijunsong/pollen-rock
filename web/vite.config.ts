@@ -9,6 +9,7 @@ export default defineConfig({
   base: '/editor/',
   plugins: [react()],
   build: {
+    license: { fileName: 'licenses.md' }, // those of the libraries and fonts in `dist`, which must come with them
     chunkSizeWarningLimit: 3000, // it comes from this machine
     rolldownOptions: {
       output: {
