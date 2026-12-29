@@ -10,7 +10,7 @@
 
 ;; Half of the processors, but no more than four: people do other things on their machine too
 (define threads
-  (if (version<=? "8.18" (version)) ; before, all threads shared one processor
+  (if (version<=? "9.0" (version)) ; before, all threads shared one processor
       (max 1 (min 4 (quotient (processor-count) 2)))
       1))
 (define worthwhile 32) ; starting threads for fewer items takes longer than it saves

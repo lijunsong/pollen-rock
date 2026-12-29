@@ -107,7 +107,8 @@
   (display-to-file "other" page #:exists 'truncate)
   (check-equal? (code known) 200)
 
-  (check-regexp-match #rx#"immutable" (header-of (ask page (λ (content) (equal? content #"other"))) #"Cache-Control"))
+  ;; Not `check-regexp-match`, which takes only strings in some versions of Racket
+  (check-true (regexp-match? #rx#"immutable" (header-of (ask page (λ (content) (equal? content #"other"))) #"Cache-Control")))
   (check-false (ask page #:headers (list (header #"Range" #"bytes=0-1"))))
   (check-false (ask (build-path root "none.html")))
   (check-false (ask root))

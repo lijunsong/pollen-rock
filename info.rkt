@@ -2,7 +2,7 @@
 
 (define collection "pollen-rock")
 
-(define deps '("base"
+(define deps '(["base" #:version "8.5"]
                "rackunit-lib"
                "web-server-lib"
                "at-exp-lib"
