@@ -203,7 +203,9 @@ const bracketsToClose = (workspace: Workspace): Extension => EditorState.languag
 
 /** When a command is chosen, its details unfold below it, and the marker is drawn over its name. */
 function unfold(view: EditorView): void {
-  move(view.state.field(cardHost), [{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0)' }]);
+  // A mask, since what is clipped cannot be clicked, and one may already be on the way to a button in it
+  const mask = 'linear-gradient(#000, #000) no-repeat';
+  move(view.state.field(cardHost), [{ mask, maskSize: '100% 0%' }, { mask, maskSize: '100% 100%' }]);
   const name = view.contentDOM.querySelector('.pr-chosen');
   if (name) move(name, [{ backgroundSize: '0% 100%' }, { backgroundSize: '100% 100%' }]);
 }
