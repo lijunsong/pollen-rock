@@ -486,8 +486,8 @@ function FindDialog({ workspace }: { workspace: Workspace }) {
                   ref={one === current ? (element) => { element?.scrollIntoView({ block: 'nearest' }); } : undefined}
                   onClick={() => { run(one); }}
                 >
-                  <strong>{one.title}</strong>
-                  <span>{one.detail}</span>
+                  <span className="title">{one.title}</span>
+                  <span className="detail">{one.detail}</span>
                 </div>
               ))}
             </div>

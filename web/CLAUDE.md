@@ -6,7 +6,8 @@ something works is explained next to the code. Do not undo a decision without kn
 reason, and when one changes, change it here.
 
 It draws on Krug's *Don't Make Me Think*, Norman's *The Design of Everyday Things*, Tufte's
-*Envisioning Information*, Saffer's *Microinteractions* and the writing app
+*Envisioning Information*, Saffer's *Microinteractions*, Butterick's
+[Practical Typography](https://practicaltypography.com) and the writing app
 [Paper](https://paper.pro/dev).
 
 ## Writing comes first
@@ -101,24 +102,6 @@ together, and what does not stands apart.
 - Then look at a picture of it, with the most and the least that it can have in it, and count the
   things that ask for attention. Take away until each has a reason.
 
-**Fonts and sizes.** A font is a list of names, as in CSS. We do not check that they exist,
-because browsers do not say: the usual ones come after them. All source text has the editor's
-font, also the pieces of it that the interface shows. There is no setting for the size of text,
-since browsers have one for each site. So sizes are in `rem`, and never in pixels. Where there is
-a touch screen, what one touches is at least 44 pixels high.
-
-There are six sizes, at the top of `styles.css`: for the name of a screen, for that of a window or a part of
-a screen, for the text being written and nothing else, for what the interface says, for lists and
-notes, and for code, whose letters look larger than others. Semibold is for what names something and
-for the main button, and regular for the rest. There were eight sizes and five weights. Nobody saw what the
-differences meant, and the largest titles were louder than the text. To make one thing stand out from
-another, try colour and space first.
-
-**Icons** are drawn alike, in `icons.tsx`. Characters such as `×` and `⋯` are no icons, since each
-font draws them in another way. The nib of a pen is the picture of a project, and the same drawing as
-in the logo. It used to be a yellow lozenge, but yellow is for the command at hand, and a lozenge means
-tags.
-
 ## The address says what is in front
 
 Reloading leads to the same place, and Back and Forward to the others. The title of the window
@@ -159,6 +142,47 @@ Yellow means one thing, the command at hand with its result and the value being 
 used for nothing else, or it would mean nothing. What frames the content must not compete with
 it: icons and labels are lighter than the text.
 
+## Typography
+
+Type is there to be read, and here for hours by the person who writes. So the text being written
+comes first: its size, the space between its lines and their length are chosen for it, and
+the rest of the interface follows and stays quieter.
+
+- **A difference must mean something.** Each size, weight and colour of text says what kind of
+  thing it is, so there are few of them, and what is alike looks alike. There were eight sizes and five
+  weights. Nobody saw what the differences meant, and the largest titles were louder than the text.
+- **Emphasis is contrast.** When all rows of a list are bold, none stands out. Use the smallest
+  difference that one can see: space first, then colour, then weight, then size.
+- **What is meant to be read can be read.** A sentence that explains something is never in the smallest
+  size. If it seems to need that, it is too long or not needed.
+- **Numbers from a book are where to start**, and writing with them for a while decides. Change them for
+  everything at once, in one place, and not where something looks wrong.
+
+What follows from that:
+
+- **Sizes.** There are five, at the top of `styles.css`: for the name of a screen, for that of a window or a
+  part of a screen, for the text being written and nothing else, for what the interface says, and for lists,
+  labels and code. They are in `rem`, and never in pixels, since browsers have a setting for the size of text
+  for each site. So we have none.
+- **Lines** are 155 percent of the size of the text apart, everywhere (`--leading`). At 175, as it was
+  for the text being written, fewer lines were in sight, and the lines of a paragraph fell apart. Butterick gives 120
+  to 145, but 145 felt tight to write in.
+- **Semibold** is for headings, the names of fields and choices, and buttons that stand by themselves, and regular
+  for the rest, also for what is chosen: that has a surface already.
+- **Numbers** in a column are aligned at the right, with digits of the same width and a comma in thousands,
+  so that one sees which is larger without reading them.
+- **Fonts.** A font is a list of names, as in CSS. We do not check that they exist, because browsers do
+  not say: the usual ones come after them. All source text has the editor's font, also the pieces of it that
+  the interface shows. Its letters have one width, because it is code too, although Butterick advises against
+  such fonts.
+- **Links** are underlined, against his advice too, since not everybody sees their colour. Only the names
+  of files in a table, where all of a column are links, have the line just when the mouse is on them.
+
+**Icons** are drawn alike, in `icons.tsx`. Characters such as `×` and `⋯` are no icons, since each
+font draws them in another way. The nib of a pen is the picture of a project, and the same drawing as
+in the logo. It used to be a yellow lozenge, but yellow is for the command at hand, and a lozenge means
+tags.
+
 ## Space, edges and surfaces
 
 People see what is near each other as one thing before they read a word of it. So space is what
@@ -171,7 +195,7 @@ like a mistake, and nobody can see what they mean:
 | Pixels | Between |
 |---|---|
 | 4 | what is read as one: a label and its field, a name and what is said about it, buttons that are alternatives |
-| 8 | the parts of one thing: an icon and its word, a row's text and the row's upper and lower edge (4 in long lists) |
+| 8 | the parts of one thing: an icon and its word, a row's text and the row's upper and lower edge (in long lists, whatever the height of a row leaves) |
 | 12 | the text and the sides of what can be clicked (8 in the side bar, which is narrow) |
 | 16 | the things in a group, and the text and the edge of a surface |
 | 24 | groups, and what is in a window and its edge |
@@ -186,7 +210,8 @@ like a mistake, and nobody can see what they mean:
   in line with the rest. In a window that is 12, and on a page 16.
 - Numbers and what one does to a row are at the right edge, which is one line too.
 
-**Lines and edges.** A line (`--line`) separates two things in a list, and is faint. An edge
+**Lines and edges.** A line (`--line`) separates two things where space is not enough, as between
+settings that have one or two lines each, and is faint. The rows of a table have space and no lines. An edge
 (`--edge`) goes around what one can type in or choose from, or a button beside a more important one, and
 has a contrast of about 3 to 1, since it says where one can do something. Fields used to have the
 colour of lines, and one field another colour than the rest.
@@ -201,6 +226,8 @@ colour of lines, and one field another colour than the rest.
 - It has one of three heights: `--alone` where it stands by itself (a field, the main button, an icon),
   `--grouped` in a row or a group of a few (a tab, a choice), and `--listed` in a long list. On a touch
   screen all three are 44 pixels, so a new control need not think of that.
+  What has one line of text has that height by itself, and not from space above and below the text, or
+  it would change with the space between lines.
 - Corners have three sizes: small in rows and lists, middle for what stands by itself and for
   windows, large for what holds a page. In a surface, corners are not larger than its own.
 - What the mouse is on has one tint (`--hover`), and what is chosen another (`--pick`).
