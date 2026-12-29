@@ -181,6 +181,14 @@ blanked out, instead of a combined mode for each language, which does not scale.
   in the code belongs there.
 - Add a dependency only if it saves real work.
 
+## Pull requests
+
+- `info.rkt` names the oldest version of Racket that we support. Before you push, install the package
+  from a clean clone and run `raco test -p pollen-rock` on every release from that one to the latest.
+  A package that installs can still be broken: a function that is new, or returns something else,
+  shows only when it runs.
+- Commit messages say what changed and why, and nothing else: no `Co-Authored-By` or similar lines.
+
 ## To remove in 0.9
 
 The REST API at `/rest`. Nothing here uses it any more, but it was documented for other programs, so

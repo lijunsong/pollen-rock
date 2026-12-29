@@ -11,7 +11,8 @@ ended up on the page.
 
 ## Start
 
-With [Racket and Pollen](https://docs.racket-lang.org/pollen/Installation.html) installed:
+With [Racket and Pollen](https://docs.racket-lang.org/pollen/Installation.html) installed (Racket 8.5 or
+later):
 
     raco pkg install pollen-rock
     raco pollen-rock --start-dir <your project>

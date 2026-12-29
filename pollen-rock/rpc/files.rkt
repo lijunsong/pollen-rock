@@ -111,7 +111,7 @@
 (define/contract (touch path [old-seconds 0])
   (->* (project-path/c) (exact-integer?) void?)
   (set! latest-seconds (max (current-seconds) (add1 latest-seconds) (add1 old-seconds)))
-  (file-or-directory-modify-seconds path latest-seconds))
+  (void (file-or-directory-modify-seconds path latest-seconds))) ; it gives #t in some versions of Racket
 
 (define/contract (exists? path)
   (-> project-path/c boolean?)
