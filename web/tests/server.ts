@@ -33,7 +33,7 @@ export async function startServer(): Promise<TestServer> {
 
   const url = `http://127.0.0.1:${String(port)}`;
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(`${url}/next/`).catch(() => null);
+    const response = await fetch(`${url}/editor/`).catch(() => null);
     if (response) break;
     if (child.exitCode !== null || attempt > 100) {
       child.kill('SIGKILL');

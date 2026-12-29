@@ -13,7 +13,7 @@ const test = base.extend<{ server: TestServer; app: App }>({
   app: async ({ page, server }, provide) => {
     const problems: string[] = [];
     page.on('pageerror', (error) => problems.push(error.message));
-    await page.goto(`${server.url}/next/`);
+    await page.goto(`${server.url}/editor`); // as the server prints it, without a slash at the end
     await provide(new App(page));
     expect(problems).toEqual([]);
   },
@@ -896,7 +896,7 @@ test('returns to the last sentence when opened again', async ({ app, page, serve
   await page.goto('about:blank');
   await writeFile(path, `#lang pollen\n\nNew at the top\n\n${lines.join('\n\n')}\n`); // by another program
 
-  await page.goto(`${server.url}/next/`);
+  await page.goto(`${server.url}/editor`);
   await expect(app.tab('long.html.pm')).toHaveAttribute('aria-pressed', 'true');
   await expect(app.file('long.html.pm')).toBeVisible();
   await expect(app.editor.getByText('Paragraph 79', { exact: true })).toBeInViewport();
@@ -911,7 +911,7 @@ test('returns to the last sentence when opened again', async ({ app, page, serve
   await app.open('index.html.pm');
   await expect(app.editor).toContainText('Hello');
   await page.goto('about:blank');
-  await page.goto(`${server.url}/next/`);
+  await page.goto(`${server.url}/editor`);
   await expect(app.tab('index.html.pm')).toHaveAttribute('aria-pressed', 'true');
   await app.open('at', 'long.html.pm');
   await expect(app.editor.getByText('Paragraph 79, and on', { exact: true })).toBeInViewport();
@@ -951,9 +951,9 @@ test('goes back and forward', async ({ app, page }) => {
 });
 
 test('starts as usual from an address that makes no sense', async ({ app, page, server }) => {
-  await page.goto(`${server.url}/next/?file=../secret`);
+  await page.goto(`${server.url}/editor?file=../secret`);
   await expect(app.file('index.html.pm')).toBeVisible();
-  await page.goto(`${server.url}/next/?file=gone.html.pm`);
+  await page.goto(`${server.url}/editor?file=gone.html.pm`);
   await expect(page.getByRole('main').getByRole('alert')).toContainText('no such file');
   await app.open('index.html.pm');
   await expect(app.editor).toContainText('Hello');

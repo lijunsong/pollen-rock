@@ -198,7 +198,7 @@ describe('requests from elsewhere', () => {
   });
 
   it('rejects encoded paths that leave the project, for the old API too', async () => {
-    for (const path of ['/rest/fs/%2e%2e/x', '/rest/fs/..%2Fx', '/%2e%2e/x', '/next/..%2Fx']) {
+    for (const path of ['/rest/fs/%2e%2e/x', '/rest/fs/..%2Fx', '/%2e%2e/x', '/editor/..%2Fx']) {
       expect(await send(path, {})).toBe(403);
     }
   });

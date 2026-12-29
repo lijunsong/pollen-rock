@@ -13,10 +13,10 @@
                      "scribble-lib" "racket-doc"))
 (define scribblings '(("pollen-rock/scribblings/pollen-rock.scrbl" (multi-page))))
 (define pkg-desc "pollen-rock is a Pollen server and an in-browser editor for Pollen publishing system.")
-(define version "0.7")
+(define version "0.8")
 (define pkg-authors '("Junsong Li"))
 
-;; the new editor's sources, tests and sample project are not part of the collection
+;; the editor's sources, tests and sample project are not part of the collection
 (define compile-omit-paths '("web"))
 (define test-omit-paths '("web"))
 
