@@ -3,7 +3,7 @@
 ;; Runs Pollen documents and reports what happens, as one JSON object per line on stdout,
 ;; which build.rkt puts together.
 ;;
-;;   racket worker.rkt MEGABYTES      (current directory: project root)
+;;   racket worker.rkt MEGABYTES PROJECT
 ;;
 ;; Each line on stdin asks for a run: {"path": ..., "target": ...}. `target` says which of its
 ;; targets to render a poly source to; null is the first.

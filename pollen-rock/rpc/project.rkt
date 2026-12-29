@@ -240,6 +240,26 @@
    (check-equal? (file->string (build-path root "good.html")) "<p><root><em>hi</em></root></p>"))
 
   (test-case
+   "a poly source is rendered to the first target of the project"
+   (define code (file->string (build-path root "pollen.rkt")))
+   (write-file "pollen.rkt" (string-append code "\n(module setup racket/base (provide poly-targets) (define poly-targets '(txt html)))"))
+   (write-file "template.txt.p" "text")
+   (write-file "many.poly.pm" "#lang pollen\nhi")
+   (render)
+   (check-true (file-exists? (build-path root "many.txt")))
+   (check-false (file-exists? (build-path root "many.html")))
+   (for ([name '("many.poly.pm" "many.txt" "template.txt.p")]) (delete-file (build-path root name)))
+   (write-file "pollen.rkt" code))
+
+  (test-case
+   "says what is wrong with pollen.rkt"
+   (define code (file->string (build-path root "pollen.rkt")))
+   (write-file "pollen.rkt" "#lang racket/base\n(define oops")
+   (render)
+   (write-file "pollen.rkt" code)
+   (check-regexp-match #rx"^pollen.rkt:2:0: .*expected a `[)]`" (hash-ref (render-problems) "good.html.pm" "no problem")))
+
+  (test-case
    "a page that never ends does not stop the others"
    (write-file "bad.html.pm" "#lang pollen\n◊(let loop () (loop))")
    (parameterize ([build-seconds 2])

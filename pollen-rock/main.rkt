@@ -1,5 +1,6 @@
 #lang racket
 
+(require "started-in.rkt") ; first, see there
 (require web-server/servlet
          web-server/servlet-env)
 (require web-server/dispatchers/dispatch)
@@ -8,6 +9,7 @@
 (require setup/getinfo)
 (require pollen/file)
 (require pollen/render)
+(require (only-in pollen/setup current-project-root))
 (require "config.rkt")
 (require "http-util.rkt")
 (require "guard.rkt")
@@ -25,6 +27,8 @@
 (require "static.rkt")
 
 (provide start-servlet)
+
+(current-directory started-in)
 
 (define/contract (static-file-handler req url-parts)
   (-> request? (listof string?) response?)
@@ -101,6 +105,7 @@
 
 (define/contract (start-servlet ip port)
   (-> (or/c string? #f) (integer-in 1 65535) any)
+  (current-project-root (current-directory))
   (serve/servlet guarded-dispatch
                  #:command-line? #t
                  #:banner? #f

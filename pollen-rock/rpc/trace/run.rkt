@@ -1,10 +1,11 @@
 #lang racket/base
 
 ;; What the processes that run the project's code have in common. Each is started
-;; as `racket script MEGABYTES`, in the project's directory.
+;; as `racket script MEGABYTES PROJECT`, outside the project (see started-in.rkt).
 
 (require json
          racket/contract
+         racket/match
          racket/path
          syntax/modread
          pollen/file
@@ -39,7 +40,12 @@
   (parameterize ([current-namespace ns]) (namespace-require 'racket/base))
   ns)
 
-(define project-directory (path->directory-path (simplify-path (current-directory))))
+;; The current directory is in it only while a source is used (`call-with-source`)
+(define project-directory
+  (match (current-command-line-arguments)
+    [(vector _ project) (path->directory-path (simplify-path (string->path project)))]
+    [_ (current-directory)])) ; `raco test` loads this without a project
+(current-directory-for-user project-directory) ; from which Racket names files in its messages
 
 ;; Keeps the document from using all memory, from ending the process, and from
 ;; printing into the JSON that we write
@@ -107,7 +113,7 @@
     [(memq wanted targets) wanted]
     [(pair? targets) (car targets)]
     [extension (string->symbol (substring (bytes->string/utf-8 extension) 1))]
-    [else (current-poly-target)]))
+    [else (car (setup:poly-targets (path-only source)))]))
 
 ;; Reads a document from `in` and declares it as the module `source`, without
 ;; running it. `change` can put something else in its place.

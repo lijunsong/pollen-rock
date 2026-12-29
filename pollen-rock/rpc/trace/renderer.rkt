@@ -3,7 +3,7 @@
 ;; Renders the pages whose paths come in on stdin, a JSON string per line, and
 ;; answers each with null, or with a string that says what went wrong.
 ;;
-;;   racket renderer.rkt MEGABYTES      (current directory: project root)
+;;   racket renderer.rkt MEGABYTES PROJECT
 
 (require json
          racket/contract
@@ -21,7 +21,8 @@
      (λ (source)
        (unless ((setup:omitted-path?) source)
          (compile-code-for source)
-         (render-to-file-if-needed source))))
+         (parameterize ([current-poly-target (target-for source #f)])
+           (render-to-file-if-needed source)))))
     (json-null)))
 
 (module+ main

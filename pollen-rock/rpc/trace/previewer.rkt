@@ -2,7 +2,7 @@
 
 ;; Renders pages from text that is not saved, without writing any file.
 ;;
-;;   racket previewer.rkt MEGABYTES      (current directory: project root)
+;;   racket previewer.rkt MEGABYTES PROJECT
 ;;
 ;; For each line on stdin, a document.preview request, it writes one line, the
 ;; PreviewResult of protocol/schema.json. It stays in between, because loading Racket and
@@ -11,6 +11,7 @@
 (require json
          racket/contract
          racket/list
+         racket/path
          racket/string
          pollen/setup
          pollen/file
@@ -110,7 +111,7 @@
   ;; Calls `failed` with a message if the text does not work
   (define (attempt text failed)
     (define page
-      (with-handlers ([(λ (e) (not (exn:break? e))) error-text])
+      (with-handlers ([(λ (e) (not (exn:break? e))) (λ (e) (error-text e source))])
         (define-values (doc html) (render-page text source))
         (result (with-example-shown html doc) (encode (find-example doc)) (json-null))))
     (if (string? page) (failed page) page))
@@ -126,19 +127,27 @@
                       'error (λ (example-problem) (if (string? example-problem) example-problem page-problem)))
          (no-result message)))))
 
-;; Without the position, which is one in the text that we put together
-(define/contract (error-text e)
-  (-> any/c string?)
-  (regexp-replace #px"^[^\\s:]+:\\d+:\\d+: " (raised-message e) ""))
+;; Without a position in the page, which is one in the text that we put together. One in
+;; another file, such as pollen.rkt, says where the mistake is.
+(define/contract (error-text e source)
+  (-> any/c complete-path? string?)
+  (define message (raised-message e))
+  (define position (regexp-match #px"^([^\\s:]+):\\d+:\\d+: " message))
+  (if (and position (equal? (file-name-from-path (cadr position)) (file-name-from-path source)))
+      (substring message (string-length (car position)))
+      message))
 
 (define/contract (respond request)
   (-> jsexpr? jsexpr?)
   (call-with-source
    (hash-ref request 'path)
    (λ (source)
-     ;; The editor shows a page, whichever target it renders otherwise
-     (parameterize ([current-poly-target (target-for source 'html)])
-       (preview (hash-ref request 'text) source (hash-ref request 'example))))))
+     ;; The settings of the project are read here, and there can be a mistake in them
+     (with-handlers ([(λ (e) (not (exn:break? e)))
+                      (λ (e) (hasheq 'html (json-null) 'value (json-null) 'error (error-text e source)))])
+       ;; The editor shows a page, whichever target it renders otherwise
+       (parameterize ([current-poly-target (target-for source 'html)])
+         (preview (hash-ref request 'text) source (hash-ref request 'example)))))))
 
 (module+ main
   (answer-lines respond))
