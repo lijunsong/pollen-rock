@@ -60,7 +60,9 @@
   (define root (simplify-path (path->complete-path (make-temporary-directory))))
   (define setup (build-path root "pollen.rkt"))
   (define page (build-path root "index.html.pm"))
-  (define (compiled?) (file-exists? (build-path root "compiled" "pollen_rkt.zo")))
+  ;; Not always in compiled/ next to the source: see PLTCOMPILEDROOTS
+  (define (bytecode) (get-compilation-bytecode-file setup))
+  (define (compiled?) (file-exists? (bytecode)))
   (display-to-file "#lang pollen\nhi" page)
   (parameterize ([current-directory root])
     (check-not-exn (λ () (compile-code-for page)) "no code at all")
@@ -71,7 +73,7 @@
     (file-or-directory-modify-seconds setup (- (current-seconds) 5))
     (compile-code-for page)
     (check-true (compiled?))
-    (check-equal? (file-or-directory-modify-seconds (build-path root "compiled" "pollen_rkt.zo"))
+    (check-equal? (file-or-directory-modify-seconds (bytecode))
                   (file-or-directory-modify-seconds setup))
     (test-case
      "code that requires what changes again within a second"
