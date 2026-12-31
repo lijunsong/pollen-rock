@@ -2,7 +2,7 @@ import type { TagDetails, UsedValue } from '../protocol/messages';
 import { argumentsOf, formKeyOf, namesOf, type Argument } from './args';
 import type { Draft } from './draft';
 import type { Question } from './library';
-import { allCommands, commandFrom, commandsAt, isInCode, parse, type Command, type ParseResult } from './parser';
+import { commandFrom, commandsAt, isInCode, parse, type Command, type ParseResult } from './parser';
 import { applyChange, lineEnd, lineStart, read, toCodePoints, type Span } from './positions';
 import type { Tag, TagIndex } from './tags';
 
@@ -97,8 +97,9 @@ function tagHelp(text: string, { from, to }: Span, lookup: Lookup): Help | null 
   if (tags.length === 0) return null;
   const nameOnly = /^[[{]/.test(text.slice(from));
   const each = nameOnly ? 1 : Math.max(1, Math.min(MOST_USES_PER_TAG, Math.floor(MOST_ROWS / tags.length)));
+  const local = nameOnly ? null : usesIn(text, commandChar, tags, from);
   const suggestions = tags.flatMap((tag): Suggestion[] => {
-    const forms = nameOnly ? [] : formsOf(tag, lookup.details(tag.id), usesIn(text, commandChar, tag.name, from));
+    const forms = nameOnly ? [] : formsOf(tag, lookup.details(tag.id), local?.get(tag.name) ?? []);
     const insert = nameOnly ? tag.name : `${tag.name}{}`;
     const all = forms.length > 0 ? forms : [{ insert, count: tag.uses }];
     return all.slice(0, each).map((form) => ({ group: tag.name, kind: 'use', label: form.insert, here: false, ...form }));
@@ -114,14 +115,17 @@ interface Use {
 }
 
 /** All but those that are being written, at `position`. */
-function usesIn(text: string, commandChar: string, name: string, position: number | null): Use[] {
-  return allCommands(parse(text, commandChar).nodes)
-    .filter(({ from, to, head, datums, body }) => head && read(text, head) === name && (datums ?? body)
-      && !(position !== null && from < position && position <= to))
-    .map((command) => ({
+function usesIn(text: string, commandChar: string, tags: readonly Tag[], position: number | null): Map<string, Use[]> {
+  const found = new Map<string, Use[]>(tags.map(({ name }) => [name, []]));
+  for (const command of parse(text, commandChar).commands) {
+    const { from, to, head, datums, body } = command;
+    if (!head || !(datums ?? body) || (position !== null && from < position && position <= to)) continue;
+    found.get(read(text, head))?.push({
       source: read(text, command),
       args: argumentsOf(text, command).map(({ keyword, kind, span }) => ({ keyword, kind, source: read(text, span) })),
-    }));
+    });
+  }
+  return found;
 }
 
 /** The ways to use a tag, the most common first. Examples from this file are closest to what is needed. */
@@ -162,24 +166,25 @@ function argumentHelp(text: string, selected: Span, lookup: Lookup): Help | null
     const current = read(text, span);
     const typed = isSelected ? '' : text.slice(span.from, selected.from);
     const isAll = typed === '' || distinct <= values.length;
-    const here = usesIn(text, commandChar, tag.name, isSelected ? null : selected.from).flatMap((use) => {
+    const here = (usesIn(text, commandChar, [tag], isSelected ? null : selected.from).get(tag.name) ?? []).flatMap((use) => {
       const itsNames = namesOf(use.args, params);
       return use.args.filter((other, n) => itsNames[n] === name && other.kind === kind).map(({ source }) => source);
     });
     const counts = new Map<string, number>();
     for (const source of here) counts.set(source, (counts.get(source) ?? 0) + 1);
+    const local = new Set(counts.keys());
     for (const value of [...values, ...(isAll ? [] : lookup.values(tag.id, name, typed))]) {
       if (value.kind === kind) counts.set(value.source, Math.max(value.uses, counts.get(value.source) ?? 0));
     }
     // What is written comes first while all of it is selected, so that Tab keeps it. Then this file's values.
-    const rank = (source: string) => (isSelected && source === current ? 2 : here.includes(source) ? 1 : 0);
+    const rank = (source: string) => (isSelected && source === current ? 2 : local.has(source) ? 1 : 0);
     const suggestions = [...counts]
       .filter(([source]) => source.trim() !== '') // a row without a word in it
       .filter(([source]) => isSelected || (source !== current && source.includes(typed)))
       .sort(([a, x], [b, y]) => rank(b) - rank(a) || y - x)
       .slice(0, MOST_ROWS)
       .map(([source, count]): Suggestion =>
-        ({ group: name, kind: 'value', label: source, insert: source, count, here: here.includes(source) }));
+        ({ group: name, kind: 'value', label: source, insert: source, count, here: local.has(source) }));
     if (suggestions.length === 0) return null;
     return { ...span, suggestions, about: { name, optional, distinct: Math.max(distinct, counts.size), uses }, command };
   }

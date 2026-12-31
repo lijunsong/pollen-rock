@@ -35,218 +35,79 @@ const isWritingProse = (workspace: Workspace) => {
     && isProse(document.path, dialectOf(document.path, document.text));
 };
 
+type Options = Partial<Pick<AppCommand, 'shortcut' | 'hidden' | 'isEnabled'>>;
+
+function group(group: AppCommand['group']) {
+  return <Id extends string>(id: Id, title: string, run: AppCommand['run'], options: Options = {}) =>
+    ({ id, title, group, run, isEnabled: always, ...options });
+}
+
+const server = group('Server');
+const file = group('File');
+const view = group('View');
+const documentCommand = group('Document');
+
 const list = [
   // The search box shows the first ones before anything is typed
-  {
-    id: 'server.resetAndRestart',
-    title: 'Reset cache and restart',
-    group: 'Server',
-    isEnabled: isRunning,
-    run: (workspace) => workspace.resetAndRestart(),
-  },
-  {
-    id: 'project.render',
-    title: 'Render project',
-    group: 'Server',
-    isEnabled: canRender,
-    run: (workspace) => {
-      workspace.showScreen('server');
-      return workspace.server.render();
-    },
-  },
-  {
-    id: 'entry.create',
-    title: 'New file or folder',
-    group: 'File',
-    isEnabled: always,
-    run: (workspace) => { workspace.askForNew(); },
-  },
-  {
-    id: 'view.page',
-    title: 'Output only',
-    group: 'View',
-    shortcut: 'Mod+E',
-    isEnabled: isOnPage,
-    run: (workspace) => { workspace.toggleLayout('page'); },
-  },
-  {
-    id: 'find',
-    title: 'Find a file, tag or command',
-    group: 'View',
-    shortcut: 'Mod+K',
-    hidden: true,
-    isEnabled: always,
-    run: (workspace) => { workspace.openDialog('find'); },
-  },
-  {
-    id: 'document.save',
-    title: 'Save',
-    group: 'Document',
+  server('server.resetAndRestart', 'Reset cache and restart', (w) => w.resetAndRestart(), { isEnabled: isRunning }),
+  server('project.render', 'Render project', (w) => {
+    w.showScreen('server');
+    return w.server.render();
+  }, { isEnabled: canRender }),
+  file('entry.create', 'New file or folder', (w) => { w.askForNew(); }),
+  view('view.page', 'Output only', (w) => { w.toggleLayout('page'); }, { shortcut: 'Mod+E', isEnabled: isOnPage }),
+  view('find', 'Find a file, tag or command', (w) => { w.openDialog('find'); }, { shortcut: 'Mod+K', hidden: true }),
+  documentCommand('document.save', 'Save', async (w) => w.state.get().document?.save(), {
     shortcut: 'Mod+S',
-    isEnabled: (workspace) => ['unsaved', 'failed'].includes(saveKind(workspace) ?? ''),
-    run: async (workspace) => workspace.state.get().document?.save(),
-  },
-  {
-    id: 'document.build',
-    title: 'Render again',
-    group: 'Document',
+    isEnabled: (w) => ['unsaved', 'failed'].includes(saveKind(w) ?? ''),
+  }),
+  documentCommand('document.build', 'Render again', (w) => w.buildAgain(), {
     shortcut: 'Mod+Enter',
-    isEnabled: (workspace) => {
-      const state = workspace.state.get();
+    isEnabled: (w) => {
+      const state = w.state.get();
       return state.page !== null && showsResult(state, state.page);
     },
-    run: (workspace) => workspace.buildAgain(),
-  },
-  {
-    id: 'document.close',
-    title: 'Close this file',
-    group: 'Document',
-    isEnabled: (workspace) => workspace.state.get().document !== null,
-    run: async (workspace) => {
-      const { document } = workspace.state.get();
-      if (document) await workspace.close(document);
-    },
-  },
-  {
-    id: 'document.reload',
-    title: 'Load the version on disk',
-    group: 'Document',
-    hidden: true,
-    isEnabled: inConflict,
-    run: async (workspace) => workspace.state.get().document?.load(),
-  },
-  {
-    id: 'document.keepMine',
-    title: 'Keep my version',
-    group: 'Document',
-    hidden: true,
-    isEnabled: inConflict,
-    run: async (workspace) => workspace.state.get().document?.keepMine(),
-  },
-  {
-    id: 'entry.move',
-    title: 'Rename or move',
-    group: 'File',
-    isEnabled: hasSelection,
-    run: (workspace) => { workspace.askForMove(); },
-  },
-  {
-    id: 'entry.duplicate',
-    title: 'Duplicate',
-    group: 'File',
-    isEnabled: (workspace) => workspace.state.get().selected?.kind === 'file',
-    run: (workspace) => workspace.duplicate(),
-  },
-  {
-    id: 'entry.delete',
-    title: 'Delete',
-    group: 'File',
-    isEnabled: hasSelection,
-    run: (workspace) => { workspace.askForDelete(); },
-  },
-  {
-    id: 'view.both',
-    title: 'Side by side',
-    group: 'View',
+  }),
+  documentCommand('document.close', 'Close this file', async (w) => {
+    const { document } = w.state.get();
+    if (document) await w.close(document);
+  }, { isEnabled: (w) => w.state.get().document !== null }),
+  documentCommand('document.reload', 'Load the version on disk', async (w) => w.state.get().document?.load(),
+    { hidden: true, isEnabled: inConflict }),
+  documentCommand('document.keepMine', 'Keep my version', async (w) => w.state.get().document?.keepMine(),
+    { hidden: true, isEnabled: inConflict }),
+  file('entry.move', 'Rename or move', (w) => { w.askForMove(); }, { isEnabled: hasSelection }),
+  file('entry.duplicate', 'Duplicate', (w) => w.duplicate(), { isEnabled: (w) => w.state.get().selected?.kind === 'file' }),
+  file('entry.delete', 'Delete', (w) => { w.askForDelete(); }, { isEnabled: hasSelection }),
+  view('view.both', 'Side by side', (w) => { w.toggleLayout('both'); }, {
     shortcut: 'Mod+\\',
-    isEnabled: (workspace) => hasPage(workspace) && !workspace.state.get().isNarrow,
-    run: (workspace) => { workspace.toggleLayout('both'); },
-  },
-  {
-    id: 'view.sideBar',
-    title: 'Files',
-    group: 'View',
-    shortcut: 'Mod+B',
-    isEnabled: always,
-    run: (workspace) => { workspace.toggleSideBar(); },
-  },
-  {
-    id: 'view.focus',
-    title: 'Focus',
-    group: 'View',
-    shortcut: 'Mod+D',
-    isEnabled: isWritingProse,
-    run: (workspace) => { workspace.toggleFocus(); },
-  },
-  {
-    id: 'view.maximize',
-    title: 'Maximize editing area',
-    group: 'View',
+    isEnabled: (w) => hasPage(w) && !w.state.get().isNarrow,
+  }),
+  view('view.sideBar', 'Files', (w) => { w.toggleSideBar(); }, { shortcut: 'Mod+B' }),
+  view('view.focus', 'Focus', (w) => { w.toggleFocus(); }, { shortcut: 'Mod+D', isEnabled: isWritingProse }),
+  view('view.maximize', 'Maximize editing area', (w) => { w.toggleMaximize(); }, {
     shortcut: 'Mod+Shift+F',
-    isEnabled: (workspace) => canMaximize(workspace.state.get()),
-    run: (workspace) => { workspace.toggleMaximize(); },
-  },
-  {
-    id: 'document.editSelected',
-    title: 'Edit in the text',
-    group: 'Document',
+    isEnabled: (w) => canMaximize(w.state.get()),
+  }),
+  documentCommand('document.editSelected', 'Edit in the text', (w) => w.editSelected(), {
     hidden: true,
-    isEnabled: (workspace) => {
-      const state = workspace.state.get();
+    isEnabled: (w) => {
+      const state = w.state.get();
       return shownLayout(state) === 'page' && state.page?.state.get().selected !== null;
     },
-    run: (workspace) => workspace.editSelected(),
-  },
-  {
-    id: 'view.write',
-    title: 'Back to writing',
-    group: 'View',
-    isEnabled: always,
-    run: (workspace) => { workspace.setLayout('text'); },
-  },
-  {
-    id: 'view.tags',
-    title: 'Tags',
-    group: 'View',
-    isEnabled: always,
-    run: (workspace) => { workspace.showScreen(workspace.state.get().screen === 'tags' ? 'write' : 'tags'); },
-  },
-  {
-    id: 'view.server',
-    title: 'Project server',
-    group: 'View',
-    isEnabled: always,
-    run: (workspace) => { workspace.showScreen('server'); },
-  },
-  {
-    id: 'settings',
-    title: 'Settings',
-    group: 'View',
-    isEnabled: always,
-    run: (workspace) => { workspace.openDialog('settings'); },
-  },
-  {
-    id: 'server.reset',
-    title: 'Reset cache',
-    group: 'Server',
-    isEnabled: isRunning,
-    run: (workspace) => workspace.resetCache(),
-  },
-  {
-    id: 'server.restart',
-    title: 'Restart server',
-    group: 'Server',
-    isEnabled: isRunning,
-    run: (workspace) => workspace.restartServer(),
-  },
-  {
-    id: 'project.resetAndRender',
-    title: 'Reset cache and render project',
-    group: 'Server',
-    isEnabled: canRender,
-    run: (workspace) => {
-      workspace.showScreen('server');
-      return workspace.resetAndRender();
-    },
-  },
-  {
-    id: 'project.stopRendering',
-    title: 'Stop rendering',
-    group: 'Server',
-    isEnabled: isRendering,
-    run: (workspace) => workspace.server.stopRendering(),
-  },
-] as const satisfies readonly AppCommand[];
+  }),
+  view('view.write', 'Back to writing', (w) => { w.setLayout('text'); }),
+  view('view.tags', 'Tags', (w) => { w.showScreen(w.state.get().screen === 'tags' ? 'write' : 'tags'); }),
+  view('view.server', 'Project server', (w) => { w.showScreen('server'); }),
+  view('settings', 'Settings', (w) => { w.openDialog('settings'); }),
+  server('server.reset', 'Reset cache', (w) => w.resetCache(), { isEnabled: isRunning }),
+  server('server.restart', 'Restart server', (w) => w.restartServer(), { isEnabled: isRunning }),
+  server('project.resetAndRender', 'Reset cache and render project', (w) => {
+    w.showScreen('server');
+    return w.resetAndRender();
+  }, { isEnabled: canRender }),
+  server('project.stopRendering', 'Stop rendering', (w) => w.server.stopRendering(), { isEnabled: isRendering }),
+];
 
 export type CommandId = (typeof list)[number]['id'];
 

@@ -36,11 +36,12 @@ export function applyChange(text: string, { from, to, insert }: Change): string 
   return text.slice(0, from) + insert + text.slice(to);
 }
 
+// Match UTF-16 pairs as two code units, so an unpaired surrogate still counts as one.
+const PAIR = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+
 /** Counts in code points, as the server does. */
 export function toCodePoints(text: string, position: number): number {
-  let count = position;
-  for (let i = 0; i < position; i++) if (isInsideCharacter(text, i)) count--;
-  return count;
+  return position - (text.slice(0, position).match(PAIR)?.length ?? 0);
 }
 
 /** The change that turns `before` into `after`, for the server. */
@@ -71,12 +72,7 @@ export function spanOf(text: string, { line, words }: Place): Span {
  */
 export function rangeToSpan(text: string): (range: Range) => Span {
   // code point index of every character that takes two units
-  const wide: number[] = [];
-  let index = 0;
-  for (const char of text) {
-    if (char.length === 2) wide.push(index);
-    index++;
-  }
+  const wide = Array.from(text.matchAll(PAIR), (match, i) => match.index - i);
   const convert = (position: number): number => {
     let low = 0;
     let high = wide.length;

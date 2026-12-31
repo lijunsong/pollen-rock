@@ -1,5 +1,5 @@
 import type { Call as SentCall, FinishedBuild } from '../protocol/messages';
-import { allCommands, parse, type Command } from './parser';
+import { parse, type Command } from './parser';
 import { rangeToSpan, type Span } from './positions';
 
 /** What happened when one saved version of a document ran. */
@@ -44,7 +44,7 @@ export function reportedSpan(command: Command): Span | null {
 }
 
 export function commandOfSpan(text: string, commandChar: string, { from, to }: Span): Command | undefined {
-  return allCommands(parse(text, commandChar).nodes).find((command) => {
+  return parse(text, commandChar).commands.find((command) => {
     const span = reportedSpan(command);
     return span?.from === from && span.to === to;
   });

@@ -7,7 +7,7 @@ import { HttpApi, previewUrl } from '../../src/core/api';
 import { ApiError } from '../../src/core/errors';
 import { ServerControl } from '../../src/core/server';
 import { ActivityLog } from '../../src/core/activity';
-import { allCommands, parse } from '../../src/core/parser';
+import { parse } from '../../src/core/parser';
 import { editBetween } from '../../src/core/positions';
 import { ProjectSync, type ProjectState, type View } from '../../src/core/sync';
 import { callsOf, traceOf, type Trace } from '../../src/core/trace';
@@ -261,7 +261,7 @@ describe('document.build', () => {
   it('gives each command in the text its calls', async () => {
     const { trace } = await build('features.html.pm');
     const counts: Record<string, number> = {};
-    for (const command of allCommands(parse(trace.text).nodes)) {
+    for (const command of parse(trace.text).commands) {
       counts[trace.text.slice(command.from, command.to)] = callsOf(trace, command).length;
     }
     expect(counts).toMatchObject({
@@ -325,7 +325,7 @@ describe('document.build', () => {
     const { trace, result } = await build('at/custom.html.pm');
     expect(result.commandChar).toBe('@');
     expect(summary(trace)).toEqual(['@em{another character} => (em "another character")']);
-    expect(allCommands(parse(trace.text, '@').nodes)).toHaveLength(1);
+    expect(parse(trace.text, '@').commands).toHaveLength(1);
   });
 
   it('handles preprocessor files', async () => {

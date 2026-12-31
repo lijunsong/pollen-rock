@@ -13,6 +13,8 @@ import type { Span } from './positions';
 export interface ParseResult {
   /** What is outside of any other command, in order. */
   readonly nodes: readonly Node[];
+  /** In source order, including nested commands. */
+  readonly commands: readonly Command[];
   readonly errors: readonly ParseError[];
 }
 
@@ -55,8 +57,14 @@ export interface ParseError extends Span {
 
 export const DEFAULT_COMMAND_CHAR = '◊';
 
+// Highlighting, completion and the command card often ask for the same revision.
+let last: { text: string; commandChar: string; result: ParseResult } | undefined;
+
 export function parse(text: string, commandChar = DEFAULT_COMMAND_CHAR): ParseResult {
-  return new Parser(text, commandChar).document();
+  if (last?.text !== text || last.commandChar !== commandChar) {
+    last = { text, commandChar, result: new Parser(text, commandChar).document() };
+  }
+  return last.result;
 }
 
 /** The expressions of a Racket file, or those inside a list or vector in it. */
@@ -75,9 +83,8 @@ export function commandsAt(result: ParseResult, position: number): Command[] {
   const path: Command[] = [];
   let nodes: readonly Node[] = result.nodes;
   for (;;) {
-    const inside = nodes.filter((node) => node.from <= position && position <= node.to);
     // Between two adjacent commands, prefer the one that starts here.
-    const node = inside.at(-1);
+    const node = nodes.findLast(({ from, to }) => from <= position && position <= to);
     if (!node || node.kind === 'comment') return path;
     if (node.kind === 'command') path.push(node);
     nodes = node.children;
@@ -86,16 +93,7 @@ export function commandsAt(result: ParseResult, position: number): Command[] {
 
 /** The command that starts at a position. */
 export function commandFrom(result: ParseResult, position: number): Command | undefined {
-  return allCommands(result.nodes).find(({ from }) => from === position);
-}
-
-/** Every command in the document, outer ones before those inside them. */
-export function allCommands(nodes: readonly Node[]): Command[] {
-  return nodes.flatMap((node) => {
-    if (node.kind === 'comment') return [];
-    const inside = allCommands(node.children);
-    return node.kind === 'command' ? [node, ...inside] : inside;
-  });
+  return commandsAt(result, position).find(({ from }) => from === position);
 }
 
 /** The source of a command without its text: both ends of it, or all if it has no body. */
@@ -130,11 +128,16 @@ class Parser {
   document(): ParseResult {
     this.position = LANG_LINE.exec(this.text)?.[0].length ?? 0;
     const nodes: Node[] = [];
-    while (this.position < this.text.length) {
-      if (this.at(this.commandChar)) this.commandInText(nodes);
-      else this.position++;
+    while (this.commandChar && (this.position = this.text.indexOf(this.commandChar, this.position)) >= 0) {
+      this.commandInText(nodes);
     }
-    return { nodes, errors: this.errors };
+    const commands: Command[] = [];
+    function visit(node: Node): void {
+      if (node.kind === 'command') commands.push(node);
+      if (node.kind !== 'comment') node.children.forEach(visit);
+    }
+    nodes.forEach(visit);
+    return { nodes, commands, errors: this.errors };
   }
 
   expressions(list?: Span): Datum[] {

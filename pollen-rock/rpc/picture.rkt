@@ -21,6 +21,7 @@
 
 (provide (struct-out project)
          project-indexing?
+         output-predicate
          picture
          picture-with
          settled-picture
@@ -165,11 +166,8 @@
 (define/contract (after-look before question)
   (-> project? asking? project?)
   (match-define (asking paths files written _) question)
-  (match-define (project old-stamps _ index unread fresh changes) before)
-  (define-values (stamps children) (survey before paths written))
-  (define changed ; and what is gone
-    (append (for/list ([(path stamp) (in-hash stamps)] #:unless (equal? stamp (hash-ref old-stamps path #f))) path)
-            (for/list ([path (in-hash-keys old-stamps)] #:unless (hash-has-key? stamps path)) path)))
+  (match-define (project _ _ index unread fresh changes) before)
+  (define-values (stamps children changed) (survey before paths written))
   (define asked (set-of files))
   (define looked-at (if (eq? paths 'all) #f (set-of paths)))
   (define (looked-at? path) (or (not looked-at) (hash-has-key? looked-at path) (hash-has-key? looked-at (parent-of path))))
@@ -180,11 +178,7 @@
                     (filter-not known? files))))
   (define all (hash-keys (for/fold ([all to-read]) ([path unread]) (hash-set all path #t))))
   ;; Then a change to it is no news for any page
-  (define outputs (make-hash)) ; directory -> names
-  (define (made-by-pollen? path)
-    (define directory (parent-of path))
-    (define (outputs-in-it) (output-names (hash-ref children directory '()) (setup-poly-targets (setup-for index path))))
-    (hash-has-key? (hash-ref! outputs directory outputs-in-it) (name-of path)))
+  (define made-by-pollen? (output-predicate children index))
   ;; What there is can be shown before all is read. The code decides which tags there are.
   (define (urgent? path) (or (hash-has-key? asked path) (string-suffix? path ".rkt") (not (hash-has-key? stamps path))))
   (define-values (now later)
@@ -193,6 +187,16 @@
    (struct-copy project before [stamps stamps] [children children]
                 [changes (if (andmap made-by-pollen? changed) changes (add1 changes))])
    now later written))
+
+;; A directory can have thousands of sources. Compute their outputs once per directory
+;; visited, using the setup in effect for this snapshot.
+(define/contract (output-predicate children index)
+  (-> hash? index? (-> string? boolean?))
+  (define outputs (make-hash)) ; directory -> names
+  (λ (path)
+    (define directory (parent-of path))
+    (define (outputs-in-it) (output-names (hash-ref children directory '()) (setup-poly-targets (setup-for index path))))
+    (hash-has-key? (hash-ref! outputs directory outputs-in-it) (name-of path))))
 
 (define/contract (set-of paths)
   (-> (listof string?) hash?)
@@ -242,30 +246,40 @@
 ;; Links to directories are not followed, since they can lead around in circles, except to
 ;; those that someone opened.
 (define/contract (survey before paths written)
-  (-> project? (or/c 'all (listof string?)) hash? (values hash? hash?))
+  (-> project? (or/c 'all (listof string?)) hash? (values hash? hash? (listof string?)))
   (define all? (eq? paths 'all))
-  (define stamps (if all? (hash) (project-stamps before)))
+  (define old (project-stamps before))
+  (define stamps (if all? (hash) old))
   (define children (if all? (hash) (project-children before)))
-  (define (forget! path)
-    (when (eq? (hash-ref stamps path #f) 'directory)
-      (define (outside? one) (not (within? one path)))
-      (set! stamps (for/hash ([(one stamp) (in-hash stamps)] #:when (outside? one)) (values one stamp)))
-      (set! children (for/hash ([(one names) (in-hash children)] #:when (outside? one)) (values one names))))
-    (set! stamps (hash-remove stamps path)))
+  ;; A partial look need only compare the paths it touched. Compare their final states
+  ;; because a request can name both a directory and a file in it.
+  (define changed (make-hash))
+  (define (compare! path stamp)
+    (if (equal? stamp (hash-ref old path #f)) (hash-remove! changed path) (hash-set! changed path #t)))
+  (define (record! path stamp)
+    (define was (hash-ref stamps path #f))
+    (unless (equal? was stamp)
+      (when (eq? was 'directory)
+        ;; A hidden file opened directly need not be in its parent's listing.
+        (for ([one (in-hash-keys stamps)] #:when (within? one path))
+          (compare! one #f)
+          (set! stamps (hash-remove stamps one)))
+        (for ([one (in-hash-keys children)] #:when (within? one path))
+          (set! children (hash-remove children one))))
+      (set! stamps (if stamp (hash-set stamps path stamp) (hash-remove stamps path))))
+    (compare! path stamp))
   ;; At the entries of a directory, and at all in those directories that are new
   (define (list! directory)
     (define names (filter-not ignored? (names-in directory)))
     (define still (set-of names))
-    (for ([name (hash-ref children directory '())] #:unless (hash-has-key? still name)) (forget! (join-path directory name)))
+    (for ([name (hash-ref children directory '())] #:unless (hash-has-key? still name)) (record! (join-path directory name) #f))
     (set! children (hash-set children directory names))
     (for ([name names])
       (define path (join-path directory name))
       (define stamp (stamp-of path))
-      (define was (hash-ref stamps path #f))
-      (unless (equal? stamp was)
-        (when was (forget! path))
-        (when stamp (set! stamps (hash-set stamps path stamp)))
-        (when (and (eq? stamp 'directory) (not (link-exists? path))) (list! path)))))
+      (define new? (not (eq? (hash-ref stamps path #f) 'directory)))
+      (record! path stamp)
+      (when (and new? (eq? stamp 'directory) (not (link-exists? path))) (list! path))))
   (define (look-at! path)
     (define stamp (stamp-of path))
     (define-values (directory name) (values (parent-of path) (name-of path)))
@@ -274,11 +288,8 @@
     (define names (hash-ref children directory #f))
     (when (and names (not (ignored? name)) (not (eq? there? (and (member name names) #t))))
       (set! children (hash-set children directory (if there? (sort (cons name names) string<?) (remove name names)))))
-    (cond
-      [there?
-       (set! stamps (hash-set stamps path stamp))
-       (when (eq? stamp 'directory) (list! path))]
-      [else (forget! path)]))
+    (record! path (and there? stamp))
+    (when (and there? (eq? stamp 'directory)) (list! path)))
   (cond
     [(not all?) (for ([path paths]) (if (string=? path "") (list! "") (look-at! path)))]
     [else
@@ -288,10 +299,9 @@
            #:unless (hash-has-key? children directory)
            #:when (directory-exists? directory))
        (list! directory))
-     (for ([path (in-hash-keys (project-stamps before))] #:unless (hash-has-key? stamps path))
-       (define stamp (stamp-of path))
-       (when stamp (set! stamps (hash-set stamps path stamp))))])
-  (values stamps children))
+     (for ([path (in-hash-keys old)] #:unless (hash-has-key? stamps path))
+       (record! path (stamp-of path)))])
+  (values stamps children (hash-keys changed)))
 
 ;; -> 'directory, or what identifies the state of a file, and when it was last changed in
 ;; milliseconds; or #f and 0. The time of a change, unlike that of a modification, cannot
@@ -399,6 +409,19 @@
      (check-equal? (paths) '("X" "a.html.pm"))
      (delete-file "X")
      (check-equal? (paths (after (look '("X" "never/was")))) '("a.html.pm")))
+
+    (test-case
+     "a file replacing a directory removes its former children and tags"
+     (make-directory "chapter")
+     (put "chapter/page.pm" "◊old{x}")
+     (check-equal? (uses "#old" (whole)) 1)
+     (delete-directory/files "chapter")
+     (put "chapter" "text")
+     (define seen (after (look '("chapter"))))
+     (check-false (hash-has-key? (project-children seen) "chapter"))
+     (check-false (hash-has-key? (project-stamps seen) "chapter/page.pm"))
+     (check-false (uses "#old" seen))
+     (delete-file "chapter"))
 
     (test-case
      "what we wrote is not read again"

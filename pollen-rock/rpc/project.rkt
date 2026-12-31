@@ -8,6 +8,7 @@
          racket/contract
          racket/list
          racket/runtime-path
+         racket/sequence
          racket/string
          (only-in pollen/cache reset-cache)
          "build.rkt"
@@ -20,7 +21,6 @@
          "preview.rkt"
          "process.rkt"
          "render.rkt"
-         (only-in "source.rkt" setup-poly-targets)
          "../config.rkt"
          "../guard.rkt"
          "../logger.rkt")
@@ -120,32 +120,40 @@
 ;; are edited through their source.
 (define/contract (project-find query kind)
   (-> string? (or/c 'file 'directory) jsexpr?)
-  (define words (string-split (string-downcase query)))
+  (define words (map (compose regexp regexp-quote) (string-split (string-downcase query))))
   (define project (picture))
-  (define outputs (make-hash)) ; directory -> names
-  (define (output? path)
-    (define directory (parent-of path))
-    (define (outputs-in-it)
-      (output-names (hash-ref (project-children project) directory '()) (setup-poly-targets (setup-for (project-index project) path))))
-    (hash-has-key? (hash-ref! outputs directory outputs-in-it) (name-of path)))
+  (define output? (output-predicate (project-children project) (project-index project)))
+  (define (eligible? pair)
+    (define path (cdr pair))
+    (and (safe-relative-path? path) (not (output? path))))
+  ;; Stable sort keeps ties in path order. Only check for outputs until we have enough.
+  (define stamps (project-stamps project))
+  (define entries
+    (hash-ref! searches stamps
+               (λ ()
+                 (sort (for/list ([(path state) (in-hash stamps)])
+                         (define full (string-downcase path))
+                         (list path (if (eq? state 'directory) 'directory 'file) full (name-of full)))
+                       string<? #:key car))))
   (define found
-    (sort (for*/list ([(path state) (in-hash (project-stamps project))]
-                      #:when (eq? (eq? state 'directory) (eq? kind 'directory))
-                      ;; The path first, because few have the words even there
-                      [rank (in-value (and (rank-of (string-downcase path) words)
-                                           (or (rank-of (string-downcase (name-of path)) words) 0)))]
-                      #:when (and rank (safe-relative-path? path) (not (output? path))))
-            (cons rank path))
-          (λ (a b) (or (> (car a) (car b)) (and (= (car a) (car b)) (string<? (cdr a) (cdr b)))))))
-  (hasheq 'paths (map cdr (take found (min (length found) (hash-ref most-found kind))))))
+    (for/list ([entry (in-list entries)]
+               #:when (eq? (cadr entry) kind)
+               #:when (for/and ([word words]) (regexp-match? word (caddr entry))))
+      (cons (or (rank-of (cadddr entry) words) 0) (car entry))))
+  (hasheq 'paths (for/list ([pair (sequence-filter eligible? (sort found > #:key car))]
+                            [_ (hash-ref most-found kind)])
+                   (cdr pair))))
+
+;; Consecutive keystrokes search the same immutable file list.
+(define searches (make-weak-hasheq)) ; stamps -> sorted (path kind lowercase-path lowercase-name)
 
 ;; #f if a word is missing. More if words are found at the start of a name, or of a part of it.
 ;; `rankOf` in core/find.ts does the same for what the browser knows.
 (define/contract (rank-of name words)
-  (-> string? (listof string?) (or/c exact-integer? #f))
+  (-> string? (listof regexp?) (or/c exact-integer? #f))
   (for/fold ([rank 1]) ([word words])
     #:break (not rank)
-    (define at (caar (or (regexp-match-positions (regexp-quote word) name) '((#f . #f)))))
+    (define at (caar (or (regexp-match-positions word name) '((#f . #f)))))
     (and at (+ rank (cond [(zero? at) 3]
                           [(let ([before (string-ref name (sub1 at))]) (or (char-alphabetic? before) (char-numeric? before))) 1]
                           [else 2])))))
@@ -276,7 +284,16 @@
    (check-equal? (find "good deep") '("deep/a-good.txt") "a directory counts too")
    (check-equal? (find "deep/a-g") '("deep/a-good.txt"))
    (check-equal? (find "nothing") '())
-   (check-equal? (find "" 'directory) '("deep" "deep/goodies")))
+   (check-equal? (find "" 'directory) '("deep" "deep/goodies"))
+   (for ([n 12]) (write-file (format "deep/[~a].txt" n) ""))
+   (define expected '("deep/[0].txt" "deep/[10].txt" "deep/[11].txt" "deep/[1].txt"
+                      "deep/[2].txt" "deep/[3].txt" "deep/[4].txt" "deep/[5].txt"))
+   (check-equal? (find "[") expected "literal query, in path order, limited to eight")
+   (in-project
+    (check-equal? (hash-ref (project-find "]" 'file) 'paths) expected)
+    (delete-file "deep/[0].txt")
+    (semaphore-wait (look '("deep/[0].txt")))
+    (check-equal? (hash-ref (project-find "[" 'file) 'paths) (append (cdr expected) '("deep/[6].txt")))))
 
   (test-case
    "forgets what Pollen saved"

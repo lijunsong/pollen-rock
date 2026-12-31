@@ -983,6 +983,8 @@ test('remembers settings', async ({ app, server }) => {
 
 test('shows each setting in one row, also on a narrow screen', async ({ app, page }) => {
   await app.openSettings();
+  // Compare bounding boxes only after the dialog has finished scaling into view.
+  await expect.poll(() => page.getByRole('dialog').evaluate((dialog) => dialog.getAnimations().length)).toBe(0);
   await page.setViewportSize({ width: 390, height: 760 });
   for (const tab of ['General', 'Editor', 'Interface'] as const) {
     const panel = await app.settings(tab);

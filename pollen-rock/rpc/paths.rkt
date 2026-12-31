@@ -29,7 +29,7 @@
 
 (define/contract (name-of path)
   (-> string? string?)
-  (car (regexp-match #rx"[^/]*$" path)))
+  (regexp-replace #rx"^.*/" path ""))
 
 (define/contract (join-path directory name)
   (-> string? string? string?)

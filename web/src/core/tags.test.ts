@@ -149,6 +149,11 @@ describe('help while typing', () => {
     expect(await labels('no command|')).toBeUndefined();
   });
 
+  it('keeps nested uses separate for each suggested tag', async () => {
+    const offered = await labels('◊em{◊margin{inside}} ◊m|');
+    expect(offered).toEqual(['margin{inside}', 'em{◊margin{inside}}']);
+  });
+
   it('offers names before anything else is known', () => {
     const { help: found, isComplete } = helpAt('◊co', { from: 3, to: 3 }, context('sicp/d.html.pm'));
     expect(found?.suggestions).toMatchObject([{ label: 'code{}', count: 4 }]);

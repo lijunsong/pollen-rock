@@ -15,7 +15,7 @@ import { draftOf, firstChoice, helpAt, nextStop, wordsToWrap, type Help, type He
 import { isHeading } from '../core/headings';
 import { racketTokens, syntaxOf, tokensOf } from '../core/highlight';
 import { dialectOf, hasCommands, isProse, startOf, type Dialect } from '../core/languages';
-import { allCommands, commandFrom, commandsAt, isInCode, markupOf, parse, type Command, type ParseResult } from '../core/parser';
+import { commandFrom, commandsAt, isInCode, markupOf, parse, type Command, type ParseResult } from '../core/parser';
 import { applyChange, difference, paragraphAround, read, type Span } from '../core/positions';
 import { isPage } from '../core/paths';
 import type { FocusOn } from '../core/settings';
@@ -57,7 +57,7 @@ const contextField = StateField.define<Context>({
   },
 });
 
-const NOTHING: ParseResult = { nodes: [], errors: [] };
+const NOTHING: ParseResult = { nodes: [], commands: [], errors: [] };
 
 const parseField = StateField.define<ParseResult>({
   create: () => NOTHING,
@@ -105,7 +105,7 @@ const marks = EditorView.decorations.compute([parseField, definitionsField, cont
     return makes;
   };
   const isText = isProse(path, dialect);
-  for (const command of allCommands(parsed.nodes)) {
+  for (const command of parsed.commands) {
     const { head, body } = command;
     if (isText && head && body && makesHeading(read(text, head))) mark(body.content, 'pr-heading');
     const name = nameOf(state, command);
@@ -404,7 +404,7 @@ function openOnClick(session: DocumentSession, workspace: Workspace): Extension 
         const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
         if (position === null) return false;
         const names = [
-          ...allCommands(view.state.field(parseField).nodes).flatMap((command) => nameOf(view.state, command) ?? []),
+          ...view.state.field(parseField).commands.flatMap((command) => nameOf(view.state, command) ?? []),
           ...view.state.field(definitionsField),
         ];
         const name = names.find(({ from, to }) => from <= position && position <= to);

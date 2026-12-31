@@ -1,5 +1,5 @@
 import type { Value } from '../protocol/messages';
-import { allCommands, parse } from './parser';
+import { parse } from './parser';
 import { read } from './positions';
 import { Store } from './store';
 import type { TagIndex } from './tags';
@@ -19,7 +19,7 @@ export class Headings {
     const outcomes = new Map(trace.calls.map(({ span, outcome }) => [span.from, outcome]));
     const known = this.state.get();
     const seen = new Map<string, boolean>();
-    for (const { from, head, body } of allCommands(parse(trace.text, index.setupFor(path).commandChar).nodes)) {
+    for (const { from, head, body } of parse(trace.text, index.setupFor(path).commandChar).commands) {
       const outcome = outcomes.get(from);
       if (!head || !body || outcome?.kind !== 'returned') continue;
       seen.set(index.idFor(read(trace.text, head), path), madeHeading(outcome.values[0]));

@@ -14,7 +14,8 @@ export class TagIndex {
   /** The most used first. */
   readonly tags: readonly Tag[];
   readonly #byId: ReadonlyMap<string, Tag>;
-  readonly #byName = new Map<string, Tag[]>();
+  readonly #byScope = new Map<string, Map<string, Tag>>();
+  #visible?: { home: string | null; tags: readonly Tag[] };
 
   constructor(
     tags: ReadonlyMap<string, TagSummary> = new Map(),
@@ -24,9 +25,11 @@ export class TagIndex {
     this.tags = [...tags].map(([id, tag]) => ({ ...tag, id })).sort((a, b) => b.uses - a.uses || (a.name < b.name ? -1 : 1));
     this.#byId = new Map(this.tags.map((tag) => [tag.id, tag]));
     for (const tag of this.tags) {
-      const others = this.#byName.get(tag.name);
-      if (others) others.push(tag);
-      else this.#byName.set(tag.name, [tag]);
+      for (const scope of tag.scopes) {
+        const names = this.#byScope.get(scope) ?? new Map<string, Tag>();
+        if (!names.has(tag.name)) names.set(tag.name, tag);
+        this.#byScope.set(scope, names);
+      }
     }
   }
 
@@ -36,9 +39,11 @@ export class TagIndex {
 
   /** What a name means in a file. */
   lookUp(name: string, path: string): Tag | undefined {
-    const home = this.#homeOf(path);
-    const isHere = ({ scopes }: Tag) => home !== null && scopes.includes(home);
-    return this.#byName.get(name)?.find(isHere) ?? this.#byId.get(`#${name}`);
+    return this.#resolve(name, this.#homeOf(path));
+  }
+
+  #resolve(name: string, home: string | null): Tag | undefined {
+    return (home === null ? undefined : this.#byScope.get(home)?.get(name)) ?? this.#byId.get(`#${name}`);
   }
 
   /** Which tag a name stands for in a file, even if nothing else is known about it. */
@@ -47,8 +52,12 @@ export class TagIndex {
   }
 
   /** The tags that a file can use. */
-  tagsFor(path: string): Tag[] {
-    return this.tags.filter((tag) => this.lookUp(tag.name, path) === tag);
+  tagsFor(path: string): readonly Tag[] {
+    const home = this.#homeOf(path);
+    if (this.#visible?.home !== home) {
+      this.#visible = { home, tags: this.tags.filter((tag) => this.#resolve(tag.name, home) === tag) };
+    }
+    return this.#visible.tags;
   }
 
   /** The directories in which a tag can be used, and all that are in them. */

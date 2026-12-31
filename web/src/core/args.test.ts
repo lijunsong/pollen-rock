@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Param } from '../protocol/messages';
 import { argumentsOf, fieldsOf, formKeyOf, setField, strayKeywords } from './args';
-import { allCommands, parse } from './parser';
+import { parse } from './parser';
 import { applyChange } from './positions';
 
 const PARAMS: Param[] = [
@@ -11,7 +11,7 @@ const PARAMS: Param[] = [
 ];
 
 function commandIn(text: string) {
-  const [command] = allCommands(parse(text).nodes);
+  const [command] = parse(text).commands;
   if (!command) throw new Error('no command');
   return command;
 }

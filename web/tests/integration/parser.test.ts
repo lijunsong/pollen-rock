@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { allCommands, parse } from '../../src/core/parser';
+import { parse } from '../../src/core/parser';
 import { rangeToSpan, type Span } from '../../src/core/positions';
 import { reportedSpan } from '../../src/core/trace';
 
@@ -91,10 +91,10 @@ function compare(text: string, theirs: ReaderCommand[]) {
   const line = (span: Span | null, datums: number | null, body: boolean) =>
     `${text.slice(span?.from, span?.to)} @${String(span?.from)} ${String(datums)} ${String(body)}`;
   const toSpan = rangeToSpan(text);
-  const { nodes, errors } = parse(text);
+  const { commands, errors } = parse(text);
   return {
     errors: errors.map(({ message }) => message),
-    ours: allCommands(nodes)
+    ours: commands
       .map((command) => line(reportedSpan(command), command.datums?.length ?? null, command.body !== null))
       .sort(),
     theirs: theirs.map(({ range, datums, body }) => line(toSpan(range), datums, body)).sort(),
