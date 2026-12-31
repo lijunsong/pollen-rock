@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, 'ci/**'] # ci/ is for trying changes to this file
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  racket:
+    name: Racket ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['8.5', stable] # the oldest is the one that info.rkt names
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Bogdanp/setup-racket@v1.16
+        with:
+          version: ${{ matrix.version }}
+      - run: raco pkg install --auto --batch --name pollen-rock
+      - run: raco test -p pollen-rock
+
+  web:
+    name: Editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Bogdanp/setup-racket@v1.16 # the tests run the real server
+      - run: raco pkg install --auto --batch --no-docs --name pollen-rock
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps
+        working-directory: web
+      - run: npm run check
+        working-directory: web
+      - name: The committed web/dist is what the sources build
+        run: |
+          git add --all web/dist
+          git diff --cached --stat --exit-code -- web/dist
