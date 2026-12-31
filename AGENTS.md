@@ -185,9 +185,11 @@ blanked out, instead of a combined mode for each language, which does not scale.
 ## Pull requests
 
 - `info.rkt` names the oldest version of Racket that we support. Before you push, install the package
-  from a clean clone and run `raco test -p pollen-rock` on every release from that one to the latest.
+  from a clean clone and run `raco test -p pollen-rock` on that one and on the latest.
   A package that installs can still be broken: a function that is new, or returns something else,
   shows only when it runs.
+- CI (`.github/workflows/ci.yml`) does the same for every pull request, runs `npm run check`, and
+  fails if `web/dist` is not what the sources build. When the oldest version changes, change it there too.
 - Commit messages say what changed and why, and nothing else: no `Co-Authored-By` or similar lines.
 
 ## To remove in 0.9
